@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Final
 
 from pydantic import JsonValue, ValidationError
@@ -20,7 +21,13 @@ from leagueasymode.inference.contests import objective_contests
 from leagueasymode.inference.cooldowns import MarkedSpell, marked_cooldown, running_cooldowns
 from leagueasymode.inference.experience import ExperienceTracker
 from leagueasymode.inference.fights import FIGHT_RULES, FightRules, team_fight
-from leagueasymode.inference.gold import GoldTracker, PlayerKey, player_key, team_gold
+from leagueasymode.inference.gold import (
+    NEW_GAME_SLACK_SECONDS,
+    GoldTracker,
+    PlayerKey,
+    player_key,
+    team_gold,
+)
 from leagueasymode.inference.jungle_path import JunglePathTracker
 from leagueasymode.inference.objectives import (
     buff_timers,
@@ -316,8 +323,59 @@ def _locations_by_key(
     return {key: location for key, location in locations.items() if location is not None}
 
 
+@dataclass(frozen=True)
+class GameSeen:
+    """The game the engine last had an answer from: its clock then, and who played in it."""
+
+    game_time_seconds: float
+    # Each player's team, champion and name; empty while the loading screen names nobody.
+    player_names: frozenset[str]
+
+    def is_another_game_than(self, snapshot: GameSnapshot) -> bool:
+        """Return whether an answer is from another game than this one.
+
+        A game that stopped answering for a while and comes back has the same players and a
+        clock that went on. Another game's clock starts over, or, when the overlay first sees it
+        later than it saw the last, has other players.
+
+        Args:
+            snapshot: The answer.
+
+        Returns:
+            Whether the answer is a new game's.
+        """
+        has_clock_started_over = (
+            snapshot.game_data.game_time_seconds < self.game_time_seconds - NEW_GAME_SLACK_SECONDS
+        )
+        player_names = _player_names_of(snapshot)
+        has_other_players = (
+            bool(player_names) and bool(self.player_names) and player_names != self.player_names
+        )
+        return has_clock_started_over or has_other_players
+
+
+def _player_names_of(snapshot: GameSnapshot) -> frozenset[str]:
+    """Return each player of an answer by team, champion and name, to tell two games apart.
+
+    Args:
+        snapshot: The answer.
+
+    Returns:
+        One text per player; empty on the loading screen.
+    """
+    return frozenset(
+        f"{player.team}:{player.champion_alias()}:{player.riot_id or player.summoner_name}"
+        for player in snapshot.players
+    )
+
+
 class OverlayEngine:
     """Keeps the overlay's state current and passes each new state to its subscribers.
+
+    One unanswered poll is not the game's end: the state stands until several in a row had no
+    answer (`PollingRules`). A game that answers again after a longer silence is the same game,
+    by its clock and its players (`GameSeen`), and keeps its marked cooldowns, its players'
+    records and the callouts already made; only a new game starts without them.
 
     The state of one answer is worked out on its own (`compute_overlay_state`); the callouts, which
     depend on what changed since the last answer, are added by the engine, which remembers. The
@@ -387,6 +445,9 @@ class OverlayEngine:
         # The last answer of the game, which a mark is read against.
         self._last_payload: JsonValue | None = None
         self._cooldown_timers: list[CooldownTimer] = []
+        # The game last answered from, and how many polls in a row have had no answer since.
+        self._game_seen: GameSeen | None = None
+        self._unanswered_poll_count = 0
         # Each starts over by itself when a new game's clock begins.
         self._gold_tracker: Final = GoldTracker(rules=tuning.gold)
         self._experience_tracker: Final = ExperienceTracker(rules=tuning.experience)
@@ -576,6 +637,12 @@ class OverlayEngine:
         no_answer = self.game_api.last_no_answer
         if payload is None and no_answer is not None:
             self.status.note_no_answer(no_answer)
+        snapshot = _snapshot_or_none(payload)
+        is_new_game = snapshot is not None and (
+            self._game_seen is None or self._game_seen.is_another_game_than(snapshot)
+        )
+        if is_new_game:
+            self._forget_the_last_game()
         computed_state = compute_overlay_state(
             payload,
             self._item_catalog,
@@ -604,10 +671,24 @@ class OverlayEngine:
             if self._preferences.show_experimental_estimates
             else without_unproven_estimates(computed_state)
         )
+        if snapshot is None and self._current_state.is_game_running:
+            self._unanswered_poll_count += 1
+            polls_before_no_game = self.tuning.polling.unanswered_polls_before_no_game
+            if self._unanswered_poll_count < polls_before_no_game:
+                # Too few misses to call the game over: the last state stands.
+                return
+        if snapshot is not None:
+            self._unanswered_poll_count = 0
+            self._game_seen = GameSeen(
+                game_time_seconds=snapshot.game_data.game_time_seconds,
+                player_names=_player_names_of(snapshot)
+                or (self._game_seen.player_names if self._game_seen is not None else frozenset()),
+            )
         self._last_payload = payload if answer_state.is_game_running else None
-        if answer_state.is_game_running and not self._current_state.is_game_running:
+        if answer_state.is_game_running and (
+            is_new_game or not self._current_state.is_game_running
+        ):
             self._start_loading_the_games_data()
-        snapshot = _snapshot_or_none(payload) if answer_state.is_game_running else None
         self._moments.update(snapshot, answer_state.players)
         self._team_calls.update(answer_state, snapshot)
         # Each new moment and call starts its take at once, so it is ready when ⌃⌥C is pressed.
@@ -636,14 +717,23 @@ class OverlayEngine:
             self._current_state = new_state
             self._publish(new_state)
 
-    def _start_loading_the_games_data(self) -> None:
-        """Load the patch's data and the players' records in the background, once per game start.
+    def _forget_the_last_game(self) -> None:
+        """Drop what belongs to one game, when an answer is a new game's.
 
         The last game's players are forgotten at once, so that none of them is shown as one of
-        this game's; the patch's data keeps its last value until the new one arrives.
+        this game's, and so are its marked cooldowns and the callouts made in it.
         """
         self._player_records = None
         self._cooldown_timers = []
+        self._callouts.forget_the_game()
+
+    def _start_loading_the_games_data(self) -> None:
+        """Load the patch's data and the players' records in the background.
+
+        Once when a game starts, and again when a game answers after a silence long enough to
+        have counted as its end: the players already looked up are kept and not asked about
+        twice, and the patch's data keeps its last value until the new one arrives.
+        """
         is_loading = self._game_data_task is not None and not self._game_data_task.done()
         if is_loading:
             return
