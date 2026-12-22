@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T05:56:29Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T06:10:43Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -227,8 +227,12 @@ first recorded game confirms them.[^player-intel]
 It listens on 127.0.0.1 only, on a free port, and refuses any request whose `Host` is not
 `127.0.0.1` or `localhost`, so that a web page elsewhere cannot reach it by pointing a domain at
 127.0.0.1. It serves the page (`/`), its script and style, the state as JSON (`/state`) and as
-server-sent events (`/events`): the current state at once, then each new one, and a keep-alive
-comment every 15 seconds. It takes marks at `POST /marks`, `{"enemy_slot": 1-5, "spell":
+server-sent events (`/events`): the current state at once, then each new one, and after every two
+seconds without one a sign of life, an event of its own named `alive`
+(`KEEPALIVE_INTERVAL_SECONDS`). It is an event and not a comment because a page hears events only,
+and it comes that often because the page takes five seconds without a word for a stopped engine:
+with a comment, or a longer wait, every game whose clock stands still would dim ("The widgets",
+below). It takes marks at `POST /marks`, `{"enemy_slot": 1-5, "spell":
 "flash" | "summoner" | "ultimate"}`, only with the header `X-LeagueasyMode-Request: mark`, which a
 web page elsewhere cannot send without a preflight the server never answers. When the server shuts
 down, open streams end at once, so quitting does not wait on a page that is still
@@ -265,7 +269,8 @@ Where the player moved the widgets (the macOS app's "Edit layout") travels the s
 movable widget's offset from its usual place, as shares of the overlay's width and height, sent
 with `PUT /layout` only with the header `X-LeagueasyMode-Request: layout`, sent back with every
 state, and kept in `layout.json` (`LEAGUEASYMODE_LAYOUT` moves it). A file that cannot be read
-puts every widget in its usual place.
+puts every widget in its usual place. The server pulls back an offset past
+every place a drag can reach, which only the sliders can send (`WIDGET_OFFSET_LIMITS`).
 
 The owner's friends list (phase 11.5) is kept apart from both: their Riot IDs, written on the
 settings page one a line and saved with `PUT /friends` (header `X-LeagueasyMode-Request:
@@ -446,8 +451,20 @@ the post-game window's options were "overwhelming"; "can it be done through the 
 TypeScript in `overlay/web/src/`, under `strict` and every stricter check TypeScript has,
 compiled by `npm run build` (in `overlay/web/`) into `src/leagueasymode/overlay_web/`, so running
 the overlay never needs Node; the compiled files are committed and CI checks they are current.
-Between two states the countdown moves on from the time the last one arrived, by at most two
-seconds, so it ticks smoothly without running down during a pause.[^widgets]
+Between two states the countdown moves on from the time the last one arrived, so it ticks smoothly:
+only while the game's clock runs, by no more than the last two states were apart and by at most two
+seconds, so it does not run ahead during a pause.[^widgets]
+
+**A stopped engine.** Five seconds without a state or a sign of life during a game, and the page
+dims every widget and takes its colors away (`data-engine="away"` on the body, `overlay.css`), for
+their timers stand still then and must not pass for running ones. The next word from the engine
+brings them back. A state the page cannot read, from an engine of another build, is left out, with
+the reason once in the console.[^widgets]
+
+**Pills left out of the objective strip.** A strip wider than the window would lose its first and
+last pills, so whole pills are left out until it fits, the least urgent first: turrets down, then
+inhibitors, buffs, a monster's contest, a monster up or close, and the numbers window last
+(`PILL_DROP_RANKS`). The dragon always stays.[^widgets]
 
 **Inside the window.** A widget's place is kept as shares of the window and its size is in points,
 so what it holds now, or a smaller window, can put part of it outside. It is then shown just
