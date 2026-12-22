@@ -22,7 +22,7 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict
 
 from leagueasymode.game_state import GameEvent, GameSnapshot
-from leagueasymode.inference.gold import CHAMPION_KILL_EVENT, TURRET_KILLED_EVENT
+from leagueasymode.inference.gold import CHAMPION_KILL_EVENT, OTHER_TEAM, TURRET_KILLED_EVENT
 from leagueasymode.inference.objectives import (
     BARON_KILL_EVENT,
     DRAGON_KILL_EVENT,
@@ -40,6 +40,8 @@ from leagueasymode.scoring import (
 
 SECONDS_PER_MINUTE: Final = 60.0
 SHOWN_SWING_COUNT: Final = 3
+# How the feed names a minion that killed something: "Minion_T200L1S04N0007", its team first.
+MINION_NAME_PREFIX: Final = "Minion_"
 MONSTER_BY_EVENT: Final[dict[str, tuple[Literal["baron", "herald", "voidgrubs"], str]]] = {
     BARON_KILL_EVENT: ("baron", "Baron"),
     "HeraldKill": ("herald", "the Herald"),
@@ -241,20 +243,41 @@ def _event_moments(event: GameEvent, snapshot: GameSnapshot, ally_team: str) -> 
     """
     if event.event_name == CHAMPION_KILL_EVENT:
         return _kill_moments(event, snapshot, ally_team)
-    killer_team = snapshot.team_of(event.killer_name)
+    taking_team = _taking_team(event, snapshot)
     taken = _what_was_taken(event, ally_team)
-    if killer_team is None or taken is None:
+    if taking_team is None or taken is None:
         return []
     kind, words = taken
-    team_words = "your team" if killer_team == ally_team else "their team"
+    team_words = "your team" if taking_team == ally_team else "their team"
     return [
         SummaryMoment(
             game_time_seconds=event.event_time_seconds,
             kind=kind,
-            side="ally" if killer_team == ally_team else "enemy",
+            side="ally" if taking_team == ally_team else "enemy",
             text=f"{team_words} took {words}",
         )
     ]
+
+
+def _taking_team(event: GameEvent, snapshot: GameSnapshot) -> str | None:
+    """Return the team a monster or a structure fell to.
+
+    Args:
+        event: An entry of the feed.
+        snapshot: The game's state, for who is who.
+
+    Returns:
+        The killer's team; for a structure a minion killed, the team that does not own it; None
+        when nobody took it, as a turret that Swiftplay fells by itself.
+    """
+    killer_team = snapshot.team_of(event.killer_name)
+    if killer_team is not None:
+        return killer_team
+    structure = read_turret_name(event.turret_killed_name) or read_inhibitor_name(
+        event.inhibitor_killed_name
+    )
+    is_minions_kill = (event.killer_name or "").startswith(MINION_NAME_PREFIX)
+    return OTHER_TEAM[structure.team] if structure is not None and is_minions_kill else None
 
 
 def _kill_moments(event: GameEvent, snapshot: GameSnapshot, ally_team: str) -> list[SummaryMoment]:
