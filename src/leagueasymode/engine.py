@@ -2,8 +2,10 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
-from typing import Final
+from collections import Counter
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from typing import Final, Self
 
 from pydantic import JsonValue, ValidationError
 
@@ -20,7 +22,13 @@ from leagueasymode.inference.contests import objective_contests
 from leagueasymode.inference.cooldowns import MarkedSpell, marked_cooldown, running_cooldowns
 from leagueasymode.inference.experience import ExperienceTracker
 from leagueasymode.inference.fights import FIGHT_RULES, FightRules, team_fight
-from leagueasymode.inference.gold import GoldTracker, PlayerKey, player_key, team_gold
+from leagueasymode.inference.gold import (
+    NEW_GAME_SLACK_SECONDS,
+    GoldTracker,
+    PlayerKey,
+    player_key,
+    team_gold,
+)
 from leagueasymode.inference.jungle_path import JunglePathTracker
 from leagueasymode.inference.objectives import (
     buff_timers,
@@ -28,7 +36,12 @@ from leagueasymode.inference.objectives import (
     inhibitor_timers,
     objective_timers,
 )
-from leagueasymode.inference.players import numbers_window, player_cards, team_item_gold
+from leagueasymode.inference.players import (
+    numbers_window,
+    player_cards,
+    players_in_card_order,
+    team_item_gold,
+)
 from leagueasymode.inference.sightings import SightingTracker
 from leagueasymode.inference.structures import lane_structures
 from leagueasymode.inference.wards import WardTracker
@@ -50,12 +63,20 @@ from leagueasymode.overlay_state import (
     PositionEstimate,
 )
 from leagueasymode.patch_data import GAME_VERSION_PATH, ITEMS_PATH, ItemCatalog, game_version_of
+from leagueasymode.player_forms import (
+    PlayerFormTracker,
+    PlayerIdentity,
+    champions_by_identity,
+)
 from leagueasymode.player_intel import (
     DEFAULT_PAUSE_SECONDS,
+    DEFAULT_RETRY_SECONDS,
+    MOST_TRIES_PER_PLAYER,
     PlayerRecord,
     PlayerRecords,
     jungle_starts_of,
     load_player_records,
+    records_told_apart,
 )
 from leagueasymode.problem_report import player_identities
 from leagueasymode.refit import ModelWeights
@@ -73,7 +94,7 @@ logger = logging.getLogger(__name__)
 
 
 def compute_overlay_state(
-    payload: JsonValue | None,
+    payload: JsonValue | GameSnapshot | None,
     item_catalog: ItemCatalog | None = None,
     *,
     patch_stats: PatchStats | None = None,
@@ -97,7 +118,8 @@ def compute_overlay_state(
     """Return what the overlay shows for one answer of the game's API.
 
     Args:
-        payload: The answer, or None when no game answered.
+        payload: The answer, as it came or read already, or None when no game answered. The engine
+            gives it read, with every player as themselves (`player_forms.py`).
         item_catalog: The patch's items, for the item facts; None while unknown.
         patch_stats: The patch's champion and item stats, for the combat stats; None while
             unknown.
@@ -138,6 +160,11 @@ def compute_overlay_state(
     # nor are the gold, experience and backs models and the win chance, which were set for the
     # Rift's income, levels and fountain, until they are tuned on other maps' games.
     on_the_rift = snapshot.game_data.is_summoners_rift
+    # Asked of the scoreboard too: the client's list leaves out the bots.
+    records_of_known_players = records_told_apart(
+        player_records or {},
+        ((player.team, player.champion_alias().lower()) for player in snapshot.players),
+    )
     gold_estimates = (
         gold_tracker.update(snapshot, item_catalog)
         if gold_tracker is not None and on_the_rift
@@ -165,7 +192,7 @@ def compute_overlay_state(
                 player_key(player): move_speed_of(snapshot, player, patch_stats)
                 for player in snapshot.players
             },
-            jungle_starts=jungle_starts_of(player_records or {}),
+            jungle_starts=jungle_starts_of(records_of_known_players),
         )
         if jungle_tracker is not None and on_the_rift
         else ([], [])
@@ -174,7 +201,7 @@ def compute_overlay_state(
         snapshot,
         item_catalog,
         patch_stats=patch_stats,
-        player_records=player_records,
+        player_records=records_of_known_players,
         gold_estimates=gold_estimates,
         level_estimates=level_estimates,
         last_backs=last_backs,
@@ -186,9 +213,12 @@ def compute_overlay_state(
         friend_riot_ids=friend_riot_ids,
     )
     # The win chance reads the dragons taken, none off the Rift; only the Rift shows the timer.
+    # Swiftplay shows no dragon or epic monster timer, and so announces, suggests and weighs
+    # none: its recorded games contradict the standard Rift's spawn rules, the only ones known.
+    has_objective_timers = snapshot.game_data.has_standard_rift_objectives
     dragons_taken = dragon_timer(snapshot, tuning.dragon)
-    dragon = dragons_taken if on_the_rift else None
-    objectives = objective_timers(snapshot) if on_the_rift else []
+    dragon = dragons_taken if has_objective_timers else None
+    objectives = objective_timers(snapshot) if has_objective_timers else []
     buffs = buff_timers(snapshot) if on_the_rift else []
     # Off the Rift only the inhibitors are timed (the owner, 2026-10-29: "no ARAM timers except
     # inhib"), at ARAM's own respawn time, which the owner's recorded ARAMs set.
@@ -240,7 +270,7 @@ def compute_overlay_state(
                 patch_stats=patch_stats,
                 rules=tuning.contests,
             )
-            if on_the_rift
+            if has_objective_timers
             else []
         ),
         you=(
@@ -249,7 +279,7 @@ def compute_overlay_state(
                 holding_gold_seconds=you_tracker.update(snapshot),
                 item_catalog=item_catalog,
                 patch_stats=patch_stats,
-                player_records=player_records,
+                player_records=records_of_known_players,
                 cards=cards,
                 rules=tuning.you,
             )
@@ -297,24 +327,110 @@ def _locations_by_key(
 
     Args:
         snapshot: The game's state.
-        cards: Every player's card.
+        cards: Every player's card, as `player_cards` lists them.
 
     Returns:
         The positions; a player without one is left out.
     """
-    ally_team = snapshot.ally_team()
-    location_by_card = {(card.side, card.champion_name): card.location for card in cards}
-    locations = {
-        player_key(player): location_by_card.get(
-            ("ally" if player.team == ally_team else "enemy", player.champion_name)
-        )
-        for player in snapshot.players
+    return {
+        player_key(player): card.location
+        for player, card in zip(players_in_card_order(snapshot), cards, strict=True)
+        if card.location is not None
     }
-    return {key: location for key, location in locations.items() if location is not None}
+
+
+@dataclass(frozen=True)
+class GameTrackers:
+    """What follows one game from answer to answer: made anew when a new game starts."""
+
+    player_forms: PlayerFormTracker
+    gold: GoldTracker
+    experience: ExperienceTracker
+    backs: BackTracker
+    clues: ClueTracker
+    sightings: SightingTracker
+    jungle_path: JunglePathTracker
+    wards: WardTracker
+    you: YouTracker
+
+    @classmethod
+    def starting_over(cls, tuning: Tuning) -> Self:
+        """Return trackers that have seen no game.
+
+        Args:
+            tuning: The hand-set thresholds, as `tuning.json` sets them.
+
+        Returns:
+            The trackers.
+        """
+        return cls(
+            player_forms=PlayerFormTracker(),
+            gold=GoldTracker(rules=tuning.gold),
+            experience=ExperienceTracker(rules=tuning.experience),
+            backs=BackTracker(rules=tuning.backs),
+            clues=ClueTracker(),
+            sightings=SightingTracker(),
+            jungle_path=JunglePathTracker(rules=tuning.jungle_path),
+            wards=WardTracker(),
+            you=YouTracker(rules=tuning.you),
+        )
+
+
+@dataclass(frozen=True)
+class GameSeen:
+    """The game the engine last had an answer from: its clock then, and who played what in it."""
+
+    game_time_seconds: float
+    # Each player's champion, by who they are; empty while the loading screen names nobody.
+    champion_by_player: Mapping[PlayerIdentity, str]
+
+    def is_another_game_than(self, snapshot: GameSnapshot, *, is_after_a_silence: bool) -> bool:
+        """Return whether an answer is from another game than this one.
+
+        Another game's clock starts over, or, when the overlay first sees it later than it saw
+        the last, fewer than half of its players were in the last. Half, because one game's
+        players change a little: a bot added in the Practice Tool is one more, and a champion in
+        another form (`player_forms.py`) is a player on another champion. While the game keeps
+        answering no other game can start: a champion says nothing then, and a list that still
+        holds everyone known before is the same game, however many bots the Practice Tool added
+        at once. After a silence both count: the champion tells a game from the same people's
+        next one, and the list tells the Practice Tool from the real game played after it.
+
+        Args:
+            snapshot: The answer.
+            is_after_a_silence: Whether the game had stopped answering for long enough to count
+                as over.
+
+        Returns:
+            Whether the answer is a new game's.
+        """
+        has_clock_started_over = (
+            snapshot.game_data.game_time_seconds < self.game_time_seconds - NEW_GAME_SLACK_SECONDS
+        )
+        champions_now = champions_by_identity(snapshot)
+        known_player_count = sum(
+            1
+            for player, champion in champions_now.items()
+            if player in self.champion_by_player
+            and (not is_after_a_silence or self.champion_by_player[player] == champion)
+        )
+        is_everyone_still_here = known_player_count == len(self.champion_by_player)
+        has_other_players = (
+            bool(self.champion_by_player)
+            and known_player_count * 2 < len(champions_now)
+            and (is_after_a_silence or not is_everyone_still_here)
+        )
+        return has_clock_started_over or has_other_players
 
 
 class OverlayEngine:
     """Keeps the overlay's state current and passes each new state to its subscribers.
+
+    One unanswered poll is not the game's end: the state stands until several in a row had no
+    answer (`PollingRules`). A game that answers again after a longer silence is the same game,
+    by its clock and its players (`GameSeen`), and keeps its marked cooldowns, its players'
+    records and the callouts, moments and team calls already made; only a new game starts
+    without them.
 
     The state of one answer is worked out on its own (`compute_overlay_state`); the callouts, which
     depend on what changed since the last answer, are added by the engine, which remembers. The
@@ -330,6 +446,7 @@ class OverlayEngine:
         load_patch_stats: PatchStatsLoader | None = None,
         intel_pause_seconds: float = DEFAULT_PAUSE_SECONDS,
         *,
+        intel_retry_seconds: float = DEFAULT_RETRY_SECONDS,
         minimap_layout: MinimapLayout | None = None,
         model_weights: ModelWeights | None = None,
         preferences: OverlayPreferences | None = None,
@@ -350,6 +467,8 @@ class OverlayEngine:
             load_patch_stats: Returns the stats of the game's patch, for the combat stats; None to
                 go without them.
             intel_pause_seconds: The pause after each question about a player.
+            intel_retry_seconds: The wait before the client is asked about the players again,
+                when it gave no record of any.
             minimap_layout: Where League draws its minimap, from its settings; None while
                 unknown.
             model_weights: The refit models' weights; None for the hand-set ones.
@@ -372,27 +491,26 @@ class OverlayEngine:
         self.connect_to_client: Final = connect_to_client
         self.load_patch_stats: Final = load_patch_stats
         self.intel_pause_seconds: Final = intel_pause_seconds
+        self.intel_retry_seconds: Final = intel_retry_seconds
         self.minimap_layout: Final = minimap_layout
         self.model_weights: Final = model_weights or ModelWeights()
         self.status: Final = status or StatusBoard()
         self._item_catalog: ItemCatalog | None = None
         self._patch_stats: PatchStats | None = None
         self._player_records: PlayerRecords | None = None
-        # Every player looked up so far, by PUUID, so that none is asked about twice.
+        # Every player looked up in this game, by PUUID, so that none is asked about twice in it.
         self._record_cache: Final[dict[str, PlayerRecord]] = {}
+        # How many times this game the client has not answered for each player, by PUUID.
+        self._refusal_counts: Final[Counter[str]] = Counter()
         self._game_data_task: asyncio.Task[None] | None = None
         # The last answer of the game, which a mark is read against.
-        self._last_payload: JsonValue | None = None
+        self._last_snapshot: GameSnapshot | None = None
         self._cooldown_timers: list[CooldownTimer] = []
-        # Each starts over by itself when a new game's clock begins.
-        self._gold_tracker: Final = GoldTracker(rules=tuning.gold)
-        self._experience_tracker: Final = ExperienceTracker(rules=tuning.experience)
-        self._back_tracker: Final = BackTracker(rules=tuning.backs)
-        self._clue_tracker: Final = ClueTracker()
-        self._sighting_tracker: Final = SightingTracker()
-        self._jungle_tracker: Final = JunglePathTracker(rules=tuning.jungle_path)
-        self._ward_tracker: Final = WardTracker()
-        self._you_tracker: Final = YouTracker(rules=tuning.you)
+        # The game last answered from, and how many polls in a row have had no answer since.
+        self._game_seen: GameSeen | None = None
+        self._unanswered_poll_count = 0
+        # Made anew for each game (`_forget_the_last_game`).
+        self._trackers = GameTrackers.starting_over(tuning)
         self._preferences = preferences or OverlayPreferences()
         self._friends = friends or FriendsList()
         self.claude_take: Final = claude_take or ClaudeTake(ClaudeTakeSettings(), command=None)
@@ -450,8 +568,10 @@ class OverlayEngine:
         """Return this game's moments and team calls as approved, in the order they were made.
 
         Each kind only while its switch is on; neither is ever on screen, so the switch says
-        whether ⌃⌥C copies it.
+        whether ⌃⌥C copies it. None while no game runs.
         """
+        if self._last_snapshot is None:
+            return []
         preferences = self.preferences
         made = [
             *(
@@ -516,13 +636,9 @@ class OverlayEngine:
             The timer, or None when no game runs, there is no such enemy, or the patch's
             cooldowns are not known yet.
         """
-        if self._last_payload is None:
+        if self._last_snapshot is None:
             return None
-        try:
-            snapshot = GameSnapshot.model_validate(self._last_payload)
-        except ValidationError:
-            return None
-        timer = marked_cooldown(snapshot, enemy_slot, spell, self._patch_stats)
+        timer = marked_cooldown(self._last_snapshot, enemy_slot, spell, self._patch_stats)
         if timer is not None:
             self._cooldown_timers = [*self._cooldown_timers, timer]
             logger.info("marked %s's %s", timer.champion_name, timer.spell_name)
@@ -573,20 +689,31 @@ class OverlayEngine:
         no_answer = self.game_api.last_no_answer
         if payload is None and no_answer is not None:
             self.status.note_no_answer(no_answer)
+        answer = _snapshot_or_none(payload)
+        is_new_game = answer is not None and (
+            self._game_seen is None
+            or self._game_seen.is_another_game_than(
+                answer, is_after_a_silence=not self._current_state.is_game_running
+            )
+        )
+        if is_new_game:
+            self._forget_the_last_game()
+        # Every player as themselves, before anything is worked out or remembered about them.
+        snapshot = self._trackers.player_forms.in_own_forms(answer) if answer is not None else None
         computed_state = compute_overlay_state(
-            payload,
+            snapshot if snapshot is not None else payload,
             self._item_catalog,
             patch_stats=self._patch_stats,
             player_records=self._player_records,
             cooldown_timers=self._cooldown_timers,
-            gold_tracker=self._gold_tracker,
-            experience_tracker=self._experience_tracker,
-            back_tracker=self._back_tracker,
-            clue_tracker=self._clue_tracker,
-            sighting_tracker=self._sighting_tracker,
-            jungle_tracker=self._jungle_tracker,
-            ward_tracker=self._ward_tracker,
-            you_tracker=self._you_tracker,
+            gold_tracker=self._trackers.gold,
+            experience_tracker=self._trackers.experience,
+            back_tracker=self._trackers.backs,
+            clue_tracker=self._trackers.clues,
+            sighting_tracker=self._trackers.sightings,
+            jungle_tracker=self._trackers.jungle_path,
+            ward_tracker=self._trackers.wards,
+            you_tracker=self._trackers.you,
             minimap=self.minimap_layout,
             win_rules=self.model_weights.win_rules,
             fight_rules=self.model_weights.fight_rules,
@@ -601,12 +728,33 @@ class OverlayEngine:
             if self._preferences.show_experimental_estimates
             else without_unproven_estimates(computed_state)
         )
-        self._last_payload = payload if answer_state.is_game_running else None
-        if answer_state.is_game_running and not self._current_state.is_game_running:
+        if snapshot is None and self._current_state.is_game_running:
+            self._unanswered_poll_count += 1
+            polls_before_no_game = self.tuning.polling.unanswered_polls_before_no_game
+            if self._unanswered_poll_count < polls_before_no_game:
+                # Too few misses to call the game over: the last state stands.
+                return
+        if snapshot is not None:
+            self._unanswered_poll_count = 0
+            # A new game's loading screen names nobody, and the last game's players are not its.
+            last_champion_by_player = (
+                self._game_seen.champion_by_player
+                if self._game_seen is not None and not is_new_game
+                else {}
+            )
+            self._game_seen = GameSeen(
+                game_time_seconds=snapshot.game_data.game_time_seconds,
+                champion_by_player=champions_by_identity(snapshot) or last_champion_by_player,
+            )
+        self._last_snapshot = snapshot if answer_state.is_game_running else None
+        if answer_state.is_game_running and (
+            is_new_game or not self._current_state.is_game_running
+        ):
             self._start_loading_the_games_data()
-        snapshot = _snapshot_or_none(payload) if answer_state.is_game_running else None
-        self._moments.update(snapshot, answer_state.players)
-        self._team_calls.update(answer_state, snapshot)
+        if snapshot is not None:
+            # Not told of a silence, since they would forget a game that may answer again.
+            self._moments.update(snapshot, answer_state.players)
+            self._team_calls.update(answer_state, snapshot)
         # Each new moment and call starts its take at once, so it is ready when ⌃⌥C is pressed.
         self._champion_names = frozenset(card.champion_name for card in answer_state.players)
         for approved_line in self._approved_lines_to_copy():
@@ -633,23 +781,53 @@ class OverlayEngine:
             self._current_state = new_state
             self._publish(new_state)
 
-    def _start_loading_the_games_data(self) -> None:
-        """Load the patch's data and the players' records in the background, once per game start.
+    def _forget_the_last_game(self) -> None:
+        """Drop what belongs to one game, when an answer is a new game's.
 
         The last game's players are forgotten at once, so that none of them is shown as one of
-        this game's; the patch's data keeps its last value until the new one arrives.
+        this game's, and so are its marked cooldowns and the callouts, moments and team calls
+        made in it. A player met again is asked about again: their rank, their record and their
+        streak have moved since, by that very game for one. Lookups still running, as a client
+        slow to answer leaves them, are stopped: they ask about the last game's players, and
+        would be shown as this game's.
+
+        Every tracker starts over: each does so by itself when the clock starts over, but not when
+        a new game is first seen later than the last was (after a remake, or a game left early),
+        where a player on the same champion would inherit the last game's gold, creeps and trips.
         """
+        if self._game_data_task is not None:
+            self._game_data_task.cancel()
+            self._game_data_task = None
         self._player_records = None
+        self._record_cache.clear()
+        self._refusal_counts.clear()
         self._cooldown_timers = []
+        self._callouts.forget_the_game()
+        self._moments.forget_the_game()
+        self._team_calls.forget_the_game()
+        self._trackers = GameTrackers.starting_over(self.tuning)
+
+    def _start_loading_the_games_data(self) -> None:
+        """Load the patch's data and the players' records in the background.
+
+        Once when a game starts, and again when a game answers after a silence long enough to
+        have counted as its end: the players already looked up are kept and not asked about
+        twice, whether the client then lists the game or not, and the patch's data keeps its last
+        value until the new one arrives.
+        """
         is_loading = self._game_data_task is not None and not self._game_data_task.done()
         if is_loading:
             return
-        self._game_data_task = asyncio.create_task(self._load_the_games_data_safely())
+        self._game_data_task = asyncio.create_task(self._load_safely(self._load_the_games_data))
 
-    async def _load_the_games_data_safely(self) -> None:
-        """Load the game's data; an error costs that data, never the engine, and is reported."""
+    async def _load_safely(self, load: Callable[[], Awaitable[None]]) -> None:
+        """Load some of the game's data; an error costs that data alone, and is reported.
+
+        Args:
+            load: Loads the data.
+        """
         try:
-            await self._load_the_games_data()
+            await load()
         except Exception as error:
             if self.on_error is not None:
                 self.on_error("loading the game's data", error)
@@ -660,7 +838,8 @@ class OverlayEngine:
         """Ask the client for the items and the game's version, then the stats and the players.
 
         The patch's stats and the players' records are loaded side by side, so that a slow
-        download of the stats does not hold back the players.
+        download of the stats does not hold back the players, and each safely, so that an error
+        in one does not leave the other running on its own, past the end of the game.
         """
         client = await self.connect_to_client() if self.connect_to_client is not None else None
         item_count = await self._load_the_item_catalog(client) if client is not None else None
@@ -670,8 +849,12 @@ class OverlayEngine:
             else None
         )
         self._note_the_client(client, item_count, game_version)
+        has_items = item_count is not None
         await asyncio.gather(
-            self._load_the_patch_stats(game_version), self._load_the_player_records(client)
+            self._load_safely(lambda: self._load_the_patch_stats(game_version)),
+            self._load_safely(
+                lambda: self._ask_the_client_until_it_answers(client, has_items=has_items)
+            ),
         )
 
     async def _load_the_patch_stats(self, game_version: str | None) -> None:
@@ -707,33 +890,132 @@ class OverlayEngine:
             f"{len(patch_stats.items_by_id)} items{growth_text}",
         )
 
-    async def _load_the_player_records(self, client: LeagueClient | None) -> None:
-        """Ask the League client about each player in the game.
+    async def _ask_the_client_until_it_answers(
+        self, client: LeagueClient | None, *, has_items: bool
+    ) -> None:
+        """Ask the League client about each player in the game, and for the items it has not given.
+
+        One question it leaves unanswered, that of the game it is in, leaves every player without
+        a record. So it is found and asked again after a wait, for as long as the game answers:
+        which game it is in, and for the items, so that a client that comes late gives both. One
+        that says who plays and answers for none of them is asked about each once more only, since
+        those questions go on to Riot.
 
         Args:
             client: The League client, or None when it is not running.
+            has_items: Whether it has answered for this game's item catalog.
         """
         if self.connect_to_client is None:
             self.status.set_part("players", "off", "Not looked up in this run")
             return
-        if client is None:
-            self.status.set_part(
-                "players", "problem", "Not looked up: the League client was not found"
+        await self._ask_about_the_players(client)
+        is_asking_for_items = not has_items
+        is_asking_about_players = self._is_worth_asking_about_the_players_again()
+        while is_asking_for_items or is_asking_about_players:
+            await asyncio.sleep(self.intel_retry_seconds)
+            if not self._current_state.is_game_running:
+                return
+            found_client = await self.connect_to_client()
+            if is_asking_for_items and found_client is not None:
+                is_asking_for_items = not await self._load_the_late_items(found_client)
+            if is_asking_about_players:
+                await self._ask_about_the_players(found_client)
+                is_asking_about_players = self._is_worth_asking_about_the_players_again()
+
+    def _is_worth_asking_about_the_players_again(self) -> bool:
+        """Return whether the client may still answer about a player, when it has about none.
+
+        In One for All it answers about everyone, and no record can be given to anyone: that is
+        an answer too, and the end of asking.
+
+        Returns:
+            Whether it may.
+        """
+        return (
+            not self._player_records
+            and not self._record_cache
+            and not self._has_given_up_on_the_players()
+        )
+
+    def _has_given_up_on_the_players(self) -> bool:
+        """Return whether the client has left each player it listed unanswered too often.
+
+        Returns:
+            Whether nobody is left to ask about in this game; False while it has listed nobody.
+        """
+        return bool(self._refusal_counts) and all(
+            refusal_count >= MOST_TRIES_PER_PLAYER
+            for refusal_count in self._refusal_counts.values()
+        )
+
+    async def _ask_about_the_players(self, client: LeagueClient | None) -> None:
+        """Ask the League client about each player in the game once, and keep what it knows.
+
+        The records this game has already stay when it knows of none, as after a silence in which
+        the client was started again.
+
+        Args:
+            client: The League client, or None when it is not running.
+        """
+        player_records = (
+            await load_player_records(
+                client,
+                self._record_cache,
+                self.intel_pause_seconds,
+                self.tuning.lookups,
+                self._refusal_counts,
             )
-            return
-        player_records = await load_player_records(
-            client, self._record_cache, self.intel_pause_seconds, self.tuning.lookups
+            if client is not None
+            else {}
         )
-        self._player_records = player_records
-        logger.info("looked up %d players", len(player_records))
-        ranked_count = sum(
-            1 for game_record in player_records.values() if game_record.record.ranked is not None
-        )
-        self.status.set_part(
-            "players",
-            "ok" if player_records else "problem",
-            f"Looked up {len(player_records)} players; {ranked_count} with a rank",
-        )
+        if player_records:
+            self._player_records = player_records
+            logger.info("looked up %d players", len(player_records))
+            ranked_count = sum(
+                1
+                for game_record in player_records.values()
+                if game_record.record.ranked is not None
+            )
+            self.status.set_part(
+                "players",
+                "ok",
+                f"Looked up {len(player_records)} players; {ranked_count} with a rank",
+            )
+        elif self._record_cache and not self._player_records:
+            self.status.set_part(
+                "players",
+                "ok",
+                f"Looked up {len(self._record_cache)} players; no record is shown: each shares a "
+                "champion with a teammate, and the League client does not say who is who",
+            )
+        elif not self._player_records:
+            if client is None:
+                problem_text = "Not looked up: the League client was not found"
+            elif self._has_given_up_on_the_players():
+                problem_text = (
+                    "Not looked up: the League client answered no question about the players"
+                )
+            else:
+                problem_text = (
+                    "Not looked up yet: the League client gave no record of this game's players"
+                )
+            self.status.set_part("players", "problem", problem_text)
+
+    async def _load_the_late_items(self, client: LeagueClient) -> bool:
+        """Ask again for the item catalog a client had not given when the game started.
+
+        Args:
+            client: The League client.
+
+        Returns:
+            Whether it has answered now.
+        """
+        item_count = await self._load_the_item_catalog(client)
+        if item_count is None:
+            return False
+        game_version = game_version_of(await client.get_json(GAME_VERSION_PATH))
+        self._note_the_client(client, item_count, game_version)
+        return True
 
     async def _load_the_item_catalog(self, client: LeagueClient) -> int | None:
         """Ask the League client for the item catalog, and keep it when it has items.
@@ -742,12 +1024,14 @@ class OverlayEngine:
             client: The League client.
 
         Returns:
-            How many items it has, or None when the client gave none.
+            How many items it has, none when it cannot be read; None when the client gave none.
         """
         items_payload = await client.get_json(ITEMS_PATH)
-        catalog = ItemCatalog.from_client_items(items_payload) if items_payload else None
-        if catalog is None or not catalog.items_by_id:
+        if not items_payload:
             return None
+        catalog = ItemCatalog.from_client_items(items_payload)
+        if not catalog.items_by_id:
+            return 0
         self._item_catalog = catalog
         logger.info("loaded the item catalog: %d items", len(catalog.items_by_id))
         return len(catalog.items_by_id)
@@ -759,7 +1043,8 @@ class OverlayEngine:
 
         Args:
             client: The client, or None when it was not found.
-            item_count: How many items its catalog has, or None when it gave none.
+            item_count: How many items its catalog has; none when it cannot be read, None when
+                the client gave none.
             game_version: The game's version it gave, or None.
         """
         if self.connect_to_client is None:
@@ -770,7 +1055,7 @@ class OverlayEngine:
                 "problem",
                 "Not found when the game started: no lockfile, and no LeagueClientUx process",
             )
-        elif item_count is None:
+        elif not item_count:
             self.status.set_part(
                 "client",
                 "problem",
@@ -796,7 +1081,7 @@ class OverlayEngine:
 
 
 def _snapshot_or_none(payload: JsonValue | None) -> GameSnapshot | None:
-    """Return the game's answer as a snapshot, for the moments.
+    """Return the game's answer as a snapshot.
 
     Args:
         payload: The answer.

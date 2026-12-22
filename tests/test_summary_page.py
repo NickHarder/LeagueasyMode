@@ -7,14 +7,16 @@ import contextlib
 import os
 import re
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Final
 
 import aiohttp
 import pytest
-from playwright.async_api import Page, async_playwright, expect
+from aiohttp import web
+from playwright.async_api import Page, expect
 
+from browser_pages import CLIPBOARD_PERMISSIONS, open_page, shown_texts, too_faint
 from client_game_payloads import (
     details_payload,
     end_of_game_payload,
@@ -95,16 +97,9 @@ async def open_summary(
         application = create_overlay_application(
             engine, summary_path=summary_path, history_path=history_path
         )
-        async with serve(application) as overlay_url, async_playwright() as playwright:
-            browser = await playwright.chromium.launch(
-                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
-            )
-            page = await browser.new_page(viewport={"width": 900, "height": 1400})
+        async with serve(application) as overlay_url, open_page(width=900, height=1400) as page:
             await page.goto(overlay_url + "/summary.html")
-            try:
-                yield page
-            finally:
-                await browser.close()
+            yield page
 
 
 async def keep_screenshot(page: Page, name: str) -> None:
@@ -214,6 +209,26 @@ async def test_the_case_file_shows_under_the_result(tmp_path: Path) -> None:
         await keep_screenshot(page, "post-game-case-file")
 
 
+async def test_every_text_is_dark_enough_to_read_in_the_light(tmp_path: Path) -> None:
+    summary_path, history_path = write_summary_and_history(tmp_path)
+    write_last_game_roast(tmp_path, summary_path)
+    async with open_summary(summary_path, history_path) as page:
+        await expect(page.locator(".case-closing-line")).not_to_be_empty(timeout=5000)
+        # The chart's readout shows under the pointer alone.
+        await page.locator(".chart-plot").first.hover()
+        await expect(page.locator(".chart-tooltip-time").first).to_be_visible()
+        light_texts = await shown_texts(page)
+        places = {text.place for text in light_texts}
+        assert places >= {
+            "a.page-link",
+            "th",
+            "div.chart-tooltip-time",
+            "span.summary-moment-time",
+            "text.chart-tick.chart-tick-y",
+        }
+        assert too_faint(light_texts) == []
+
+
 async def test_any_of_the_ten_can_be_put_on_trial(tmp_path: Path) -> None:
     summary_path, history_path = write_summary_and_history(tmp_path)
     write_last_game_roast(tmp_path, summary_path)
@@ -267,6 +282,62 @@ async def test_claudes_take_shows_under_the_closing_line(tmp_path: Path) -> None
         await keep_screenshot(page, "post-game-claudes-take")
 
 
+@pytest.mark.parametrize("other_host", ["localhost", "127.0.0.1"])
+async def test_a_page_of_another_site_cannot_ask_for_the_case(
+    tmp_path: Path, other_host: str
+) -> None:
+    # What Chromium itself sends: a script's fetch names its page's Origin, an image and a fetch
+    # without CORS do not. "localhost" is another site than 127.0.0.1, another port another origin.
+    summary_path, history_path = write_summary_and_history(tmp_path)
+    write_last_game_roast(tmp_path, summary_path)
+    answered_statuses: list[tuple[str, int]] = []
+
+    @web.middleware
+    async def note_status(
+        request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]
+    ) -> web.StreamResponse:
+        response = await handler(request)
+        answered_statuses.append((request.path_qs, response.status))
+        return response
+
+    async def blank_page(_request: web.Request) -> web.Response:
+        return web.Response(text="<!doctype html>", content_type="text/html")
+
+    other_site = web.Application()
+    other_site.router.add_get("/", blank_page)
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None), poll_interval_seconds=1
+        )
+        application = create_overlay_application(
+            engine, summary_path=summary_path, history_path=history_path
+        )
+        application.middlewares.append(note_status)
+        async with (
+            serve(application) as overlay_url,
+            serve(other_site) as other_url,
+            open_page(width=900, height=700) as page,
+        ):
+            await page.goto(other_url.replace("127.0.0.1", other_host))
+            await page.evaluate(
+                """async (overlayUrl) => {
+                    await fetch(`${overlayUrl}/case?take=1`).catch(() => undefined);
+                    await fetch(`${overlayUrl}/case?take=2`, { mode: "no-cors" });
+                    await new Promise((resolve) => {
+                        const image = new Image();
+                        image.onload = image.onerror = resolve;
+                        image.src = `${overlayUrl}/closing-line?next=3`;
+                    });
+                }""",
+                overlay_url,
+            )
+    assert answered_statuses == [
+        ("/case?take=1", 403),
+        ("/case?take=2", 403),
+        ("/closing-line?next=3", 403),
+    ]
+
+
 async def test_a_quick_case_says_so_until_the_full_one_comes(tmp_path: Path) -> None:
     summary_path, history_path = write_summary_and_history(tmp_path)
     quick = quick_game_roast(end_of_game_payload())
@@ -292,20 +363,15 @@ async def test_the_closing_line_has_a_copy_button(tmp_path: Path) -> None:
         application = create_overlay_application(
             engine, summary_path=summary_path, history_path=history_path
         )
-        async with serve(application) as overlay_url, async_playwright() as playwright:
-            browser = await playwright.chromium.launch(
-                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
-            )
-            context = await browser.new_context(permissions=["clipboard-read", "clipboard-write"])
-            page = await context.new_page()
+        async with (
+            serve(application) as overlay_url,
+            open_page(width=1280, height=720, permissions=CLIPBOARD_PERMISSIONS) as page,
+        ):
             await page.goto(overlay_url + "/summary.html")
-            try:
-                closing = page.locator(".case-closing > .case-closing-line")
-                await expect(closing).not_to_be_empty(timeout=5000)
-                copy = page.locator(".case-closing .case-copy")
-                await copy.click()
-                await expect(copy).to_have_text("Copied")
-                copied = await page.evaluate("navigator.clipboard.readText()")
-                assert copied == await closing.text_content()
-            finally:
-                await browser.close()
+            closing = page.locator(".case-closing > .case-closing-line")
+            await expect(closing).not_to_be_empty(timeout=5000)
+            copy = page.locator(".case-closing .case-copy")
+            await copy.click()
+            await expect(copy).to_have_text("Copied")
+            copied = await page.evaluate("navigator.clipboard.readText()")
+            assert copied == await closing.text_content()

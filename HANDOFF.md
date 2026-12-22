@@ -3,34 +3,40 @@
 If you are picking this work up, human or model: read this file top to bottom first. The `handoff` skill
 refreshes it; it describes the current state.
 
-Last updated: 2026-11-04, at `f0c55ae` on `main` (pull request #126 merged). No pull request of
-this session is open. Another session (roasts, phase 11) merges into `main` too.
+Last updated: 2026-12-22, at `653c69c` on `claude/exciting-wozniak-a1u8l8`, the branch of one draft
+pull request into `main`: a whole-project review and the night's work on it. Nothing of it is merged,
+so nothing of it is on the owner's Mac. `main` is at `0af4462` (2026-11-04).
 
 ## Where things stand
 
 The owner plays with the app on an Apple silicon Mac (League windowed or borderless); each green
 push to `main` publishes a prerelease `build-<n>`, which the app installs by itself only while
-League's game is not running. Phases 0 to 10 are built; phase 11 (roasts) is the other session's.
-An independent review on 2026-11-04 rated the project 4.5/10; its fixes are merged (`docs/log.md`,
-2026-11-04), except that the enemy ultimate marks were restored on the owner's word (Settled).
+League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
+([docs/audit/review-2026-12-22.md](docs/audit/review-2026-12-22.md)) has 84 findings; its table
+"Where each finding stands" says which are fixed, by which commit, and which wait for the owner.
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 1435 tests (83 more in Chromium), secrets; about 55 s | `make gate`; `uv run pytest -m browser` (run 2026-11-04) |
-| CI and builds | 11 jobs, none may fail; each green `main` publishes `build-<n>` (latest seen: `build-258`) | `.github/workflows/ci.yml`; GitHub releases |
-| Real game data | 17 games in the recordings repository: 12 ARAM: Mayhem, 1 Swiftplay, 2 Draft Pick (one remade at 0:56), 2 Practice Tool | `NickHarder/LeagueasyMode-recordings`, `games/` |
-| Tests on real games | Two trimmed, anonymized games replayed through the engine, scores pinned | `tests/test_real_recordings.py`, `tests/test_fixture_scores.py`, `tests/fixtures/recorded-games/` |
-| Accuracy | On the Rift no estimator has yet beaten chance (1 full Draft Pick, 1 Swiftplay); CI's thresholds are empty until 20 Rift games | `uv run leagueasymode score <recording>`; `tests/accuracy_thresholds.json` |
+| Gate | Green: lint, 2085 tests (168 more in Chromium), secrets; about 2 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-22) |
+| CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
+| Real game data | 47 games in the recordings repository, the newest of 2026-11-15: 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 2 Practice Tool. **46 of the copies are damaged** (every 0 replaced by another number, champion aliases by "Player N") by an anonymizer fixed on this branch; so are the two public fixtures | `uv run leagueasymode doctor <folder>` |
+| Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Not run yet | `tests/test_resend.py`; `docs/references/recordings.md` |
+| Tests on real games | Two trimmed, anonymized games, every other answer replayed, scores pinned (on the damaged copies until they are remade); every standard Rift game in the recordings repository, where it is beside the clone or named by `LEAGUEASYMODE_RECORDED_GAMES_DIRECTORY` | `tests/test_real_recordings.py`, `tests/test_fixture_scores.py` |
+| Accuracy | On the Rift no estimator has yet beaten chance; CI's thresholds are empty until 20 Rift games (3 standard ones and 2 Swiftplay so far). The next item, trips to base and control wards cannot be scored: the client's timeline holds no purchase and no ward | `uv run leagueasymode score <recording>`; `tests/accuracy_thresholds.json` |
 | Experimental estimates | Win chance (in game and post-game), likely places, jungle path, estimated control wards: hidden unless "Show experimental estimates" is on | `tests/test_unproven_estimates.py` |
 | Structures | Turrets and inhibitors read by the names real games send; ARAM's inhibitors respawn 4:10 (all 9 seen) | `src/leagueasymode/inference/structure_names.py`; `tests/test_other_maps.py` |
-| Overlay | Quiet at a glance; details and the Tab overview only while Tab or Option is held | `tests/test_overlay_page.py` |
-| Recording and sending | Each game recorded and sent to the private repository; a leftover name no longer withholds a game; the server address and spectator key are blanked | `tests/test_sender.py`, `tests/test_anonymize.py` |
-| Updates | Never installed while League's game app runs | `AutomaticUpdate` in `overlay/macos/Sources/OverlayCore/BuildUpdate.swift` |
+| Overlay | Quiet at a glance; details and the Tab overview only while Tab or Option is held; grey and dim when the engine has gone; no widget over another or outside the window in the busiest state | `tests/test_overlay_page.py`, `tests/test_pushed_states_page.py` |
+| New, off by default | "Records in this mode" and "Count the ultimates learned" in Settings; and a trends page over every recorded game, linked from "Last game…" | `tests/test_pushed_states_page.py`, `tests/test_trends_page.py` |
+| Recording and sending | Each game recorded and sent to the private repository; a leftover name no longer withholds a game; the server address, the spectator key and any JWT are blanked; two engines never write one recording, and none outlives the app | `tests/test_sender.py`, `tests/test_anonymize.py`, `tests/test_parent_watch.py`, `tests/test_recording_ownership.py` |
+| Games played without the app | Fetched from the League client's match history once the client is open and no game runs, and sent to `missed-games/`: result, stats and timeline, nothing live. Built against the recorded answers and a stand-in; **not yet seen with a real League client** | `tests/test_missed_games_run.py`; `docs/references/recordings.md` |
+| A round of sending that failed | Tried again after 1, 5 and 15 minutes, then every 30, never in a game | `tests/test_sending_retries.py` |
+| Updates | Never installed while League's game app runs, asked again just before the app is replaced | `AutomaticUpdate` in `overlay/macos/Sources/OverlayCore/BuildUpdate.swift` |
 
 ## How to check your work
 
 ```bash
 make bootstrap                     # once per clone
+make tools                         # on Linux: gitleaks, which the gate needs
 make gate                          # everything a push must pass
 uv run pytest -m browser           # the overlay page in Chromium (uv run playwright install chromium)
 (cd overlay/web && npm ci && npm run build)   # after changing the widgets' TypeScript
@@ -44,22 +50,41 @@ In `AGENTS.md`, this project's own included: every session reads that file.
 
 ## Open, for the owner
 
-1. **Play Rift games** if the Rift's estimates matter: CI's accuracy thresholds, the win chance's
-   fit and the turret weights wait for about 20 recorded Rift games (2 so far). Or say ARAM is the
-   main mode, and the next feature work goes there.
-2. **Say whether Tab shows the details** or only Option does (reading Tab may need Input
+1. **Repair the recorded games** once this branch's build runs: on the Mac, `uv run leagueasymode
+   resend`, read the list, then `uv run leagueasymode resend --confirm`. The two public fixtures and
+   `expected-scores.json` can then be made again from raw recordings.
+2. **Merge the draft pull request**, or say that it may be: its look and wording were approved on
+   2026-12-22, and merging it installs itself on the Mac.
+3. **Say whether players may be looked up again each game.** A rank and a record stood still from
+   the first game after the app started. Asking again departs from two approved plans (phase 3,
+   decision 3; phase 9, decision 2), left as they are; `3be4884` undoes it. About 70 requests a game,
+   as settled below; 40 from a client that refuses, about 90 from one that answers the second time.
+4. **Look at the status page the first time the new build runs with League open.** "Missed games"
+   should end on "Fetched N games played without the app", and `missed-games/` appear in the
+   recordings repository. 23 games up to 2026-11-15 alone never got there, so N is well above that
+   unless the Mac holds their recordings or the client lists them no more. Anything else is worth a
+   problem report. "Sending games" says whether the GitHub token still holds: it was made
+   about 2026-10-28, and the instructions named no expiry.
+5. **Say whose games are fetched.** Whoever is signed in to the League client counts as the player,
+   so a second account's games since the first recording go too, and a guest's.
+6. **Who may build an update** (M1, S7, M2 in the review): sign it with a key held off GitHub, or
+   leave it; and whether a build that does not start should be rolled back.
+7. **Say which mode is the main one.** ARAM: Mayhem is taken as such (38 of 47 games). The Rift's
+   thresholds, the win chance's fit and the turret weights wait for about 20 recorded Rift games.
+8. **Say whether Tab shows the details** or only Option does (reading Tab may need Input
    Monitoring), and whether the shaded HUD regions in Edit layout sit on League's HUD.
-3. **Roast work** (phase 11, the other session) goes on while the review asked to freeze it until
-   the core use case is settled: the owner's call.
-4. **Documents waiting for approval** (`make docs-status`): the references on the engine,
-   recordings and the macOS app, the executors, all drafts.
-5. **Auto-merge settings**: "Allow auto-merge" and a branch rule on `main` requiring CI's checks.
-6. **Compare Riot's root certificate** once with Riot's own `riotgames.pem` (fingerprint in
+9. **Roasts**: go on with them, or freeze them until the core use case is settled?
+10. **Documents waiting for approval** (`make docs-status`): the references on the engine,
+   recordings and the macOS app, the executors, the review, all drafts.
+11. **Branch rules**: "Allow auto-merge" and a rule on `main` requiring CI's checks. A rule that
+   names `pip-audit` must now name `dependency-audit / pip-audit`.
+12. **Compare Riot's root certificate** once with Riot's own `riotgames.pem` (fingerprint in
    `src/leagueasymode/riot_tls.py`).
 
 ## Where everything is
 
 - `src/leagueasymode/`: the engine. `recording/` and `recorder.py` record; `replay.py` replays;
+  `doctor.py` looks recordings over; `player_forms.py` keeps a player on their own champion;
   `game_state.py` reads the game's answer; `patch_data.py` and `data_dragon.py` hold the patch's
   items and stats; `inference/` holds the estimators; `engine.py`,
   `overlay_server.py` and `overlay_state.py` serve the overlay.
@@ -67,6 +92,7 @@ In `AGENTS.md`, this project's own included: every session reads that file.
 - `overlay/macos/`: the Swift menu bar app.
 - `docs/references/`: how recordings, the engine and the macOS app work.
 - `docs/plans/overlay-and-inference.md`: the plan; `docs/log.md`: what changed and why.
+- `docs/audit/review-2026-12-22.md`: the review, and where each of its findings stands.
 
 ## Do not commit
 
@@ -147,8 +173,17 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
   window; the shading in Edit layout shows them for the owner to check.
 - Whether macOS lets the app read Tab's state without Input Monitoring is not yet seen.
 
-- The dragon rules (5:00 first spawn, 5:00 respawn, Elder 6:00 after the soul) are long-standing
-  values, not yet checked against a recording of this season.
+- The dragon, Voidgrub, Herald and Baron rules contradict no kill in the three standard Rift games
+  recorded (`uv run leagueasymode objectives <folder>`); the two Elder Dragon rules were never
+  tested by one. Swiftplay's own rules are not known, so it shows no objective timer.
+- On a Mac, not yet seen: that the engine stops when the app is killed, and that two engines never
+  write one recording (both tested on Linux only); that League keeps the keyboard after an update or
+  an alert; the notes shown above League in borderless; a strict `anonymize` of a raw recording.
+- Two enemies on one champion in one team share a callout; no recorded game has them.
+- Two engines at once (`leagueasymode record` beside the app) each record the game, and it is counted
+  twice. A lock against that could cost a game and was taken out (`docs/log.md`, 2026-12-22).
+- A strip in a small window (1280 x 692) leaves out some "last seen" lines to stay off the minimap;
+  which line goes first is the owner's to say.
 - The first try on a Mac (the owner, 2026-10-28, an Apple silicon MacBook Pro, League
   windowed): the overlay showed nothing, and with "Let clicks through" turned off and "Edit
   layout" on, its invisible layer caught every click until the app was stopped. The menu item is
@@ -160,7 +195,7 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
 - Sightings (an enemy in sight has no circle on the minimap) rest on League's scoreboard
   showing an enemy's creep score, items and level only while your team sees them; if the game
   gives them through the fog, an enemy farming out of sight loses their circle for 3 seconds at
-  a time. The first recording settles it. The owner ruled out reading the screen (2026-10-28).
+  a time. Not yet looked for in the recorded games. The owner ruled out reading the screen (2026-10-28).
 - Edit mode (8.3) makes the overlay's panel key so its widgets take drags; that a
   non-activating panel takes them without bringing the app forward is seen on a Mac.
 - The test item catalog (`tests/fixtures/client/items.json`) is hand-written: its prices are not
@@ -169,12 +204,9 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
 - The role costs are a hand-set prior, not yet fitted on recorded games.
 - The suggestions' wording is a first draft, and their thresholds (an objective within 0:30, a
   window of at least 0:20) are hand-set, like every other threshold, in `tuning.json`.
-- Loading-screen intel reads the client's ranked stats and match history in the shapes other tools
-  describe; no real answer has been seen. If the client does not answer for other players, or
-  answers in another shape, the line under each enemy stays empty until the first recording shows
-  what to read. The same holds for the past games' timelines that say where a jungler starts
-  (9.1, 9.4): the path is the one the post-game timeline uses, and whether the client serves
-  other players' games there is first seen in a recording.
+- Loading-screen intel reads the client's ranked stats, match histories and past timelines. The
+  recorded games hold real answers for the other players too, in the shape the engine reads (the
+  newest twelve, looked at on 2026-12-22); a game in a mode never recorded may differ.
 - Combat stats leave out runes, passives, stacks and buffs, so an estimate runs low for a champion
   that has them. Data Dragon's item stats leave out some stats (ability haste, lethality, magic
   penetration), which the overlay does not show anyway. The Data Dragon test files are
@@ -182,7 +214,7 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
   every champion an attack damage growth of 0 since 16.5.1, so the engine borrows 16.4.1's; a
   champion released since (Locke) has none, and a growth changed since is a patch behind.
 - The Voidgrubs' 14:45 and the Herald's 19:45 leave times follow past seasons and one community
-  guide; a recording confirms them.
+  guide.
 - The Swift app moved to the Swift 6 language mode (8.6), whose concurrency checks it passes in
   CI; its threads are as before (AppKit's side on the main thread), which the test on a Mac
   confirms at run time.

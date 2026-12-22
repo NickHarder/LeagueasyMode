@@ -3,7 +3,9 @@
 import argparse
 import asyncio
 import datetime
+import errno
 import logging
+import os
 import signal
 import sys
 from collections import Counter
@@ -32,10 +34,13 @@ from leagueasymode.atomic_write import write_whole
 from leagueasymode.build_info import build_label, engine_log_path
 from leagueasymode.config import (
     REPOSITORY_ROOT,
+    SETTINGS_FILES,
+    SettingProblem,
     Settings,
     default_accuracy_history_path,
     default_claude_take_path,
     default_friends_path,
+    default_game_trends_path,
     default_last_game_summary_path,
     default_layout_path,
     default_model_weights_path,
@@ -43,6 +48,7 @@ from leagueasymode.config import (
     default_preferences_path,
     default_recordings_directory,
     default_tuning_path,
+    load_settings,
 )
 from leagueasymode.crash_reports import CRASH_REPORTS_FOLDER, ErrorReporter, keep_running
 from leagueasymode.data_dragon import (
@@ -52,11 +58,14 @@ from leagueasymode.data_dragon import (
     create_system_tls_context,
     load_patch_stats,
 )
+from leagueasymode.doctor import examine_recordings
 from leagueasymode.engine import OverlayEngine, PatchStatsLoader
 from leagueasymode.engine_status import StatusBoard
+from leagueasymode.finished_games import recordings_in
 from leagueasymode.friends import load_friends
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.game_summary import game_summary
+from leagueasymode.game_trends import TrendsKeeper
 from leagueasymode.league_client import (
     DEFAULT_LOCKFILE_PATHS,
     GAMEFLOW_SESSION_PATH,
@@ -67,19 +76,46 @@ from leagueasymode.league_client import (
     game_id_of,
 )
 from leagueasymode.league_settings import DEFAULT_GAME_CONFIG_PATH, read_minimap_layout
+from leagueasymode.missed_games import MISSED_GAMES_TIMINGS, MissedGamesFetcher
+from leagueasymode.objective_rules_check import check_recorded_objectives
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.overlay_state import MinimapLayout
+from leagueasymode.parent_watch import (
+    STANDARD_OUTPUT_DESCRIPTOR,
+    ask_for_a_stop,
+    stop_when_reader_is_gone,
+)
 from leagueasymode.patch_data import GAME_VERSION_PATH, game_version_of
 from leagueasymode.player_intel import PLAYER_LOOKUP_PATH_PREFIXES
 from leagueasymode.preferences import load_layout, load_preferences
 from leagueasymode.problem_report import make_problem_report
-from leagueasymode.recorder import RecorderTimings, record_games
-from leagueasymode.recording.anonymize import IdentityLeakError, anonymize_recording
-from leagueasymode.recording.file_format import COMPRESSED_SUFFIX, PLAIN_SUFFIX
+from leagueasymode.recorder import ErrorHandler, RecorderTimings, record_games
+from leagueasymode.recording.anonymize import (
+    AlreadyAnonymizedError,
+    CopyOverSourceError,
+    IdentityLeakError,
+    anonymize_recording,
+)
+from leagueasymode.recording.file_format import (
+    COMPRESSED_SUFFIX,
+    PLAIN_SUFFIX,
+    RecordingFormatError,
+)
+from leagueasymode.recording.resend import (
+    ResendPlan,
+    missing_recordings_text,
+    plan_resend,
+    resend_games,
+)
 from leagueasymode.recording.sender import (
     GameSender,
     finish_interrupted_recordings,
     keychain_token,
+)
+from leagueasymode.recording.sending_retries import (
+    RETRY_TIMINGS,
+    RetryTimings,
+    retry_failed_rounds,
 )
 from leagueasymode.refit import (
     MIN_GAMES_TO_FIT,
@@ -100,7 +136,9 @@ from leagueasymode.roast.end_of_game import quick_game_roast
 from leagueasymode.roast.last_game import LastGameRoast, last_game_roast, roast_path_beside
 from leagueasymode.scoring import (
     RecordedGame,
+    counts_toward_thresholds,
     fight_samples,
+    lines_on_missing_truth,
     read_recorded_game,
     score_game,
     win_samples,
@@ -111,6 +149,7 @@ EXIT_SUCCESS: Final = 0
 EXIT_FAILURE: Final = 1
 ANONYMIZED_SUFFIX: Final = "-anonymized"
 LOCAL_HOST: Final = "127.0.0.1"
+RUN_COMMAND: Final = "run"
 # The line `leagueasymode run` prints for the macOS app, which reads the overlay's address from it.
 OVERLAY_URL_ANNOUNCEMENT: Final = "LEAGUEASYMODE_OVERLAY_URL="
 
@@ -120,6 +159,9 @@ logger = logging.getLogger("leagueasymode")
 def main(arguments: Sequence[str] | None = None) -> int:
     """Run one command.
 
+    A setting the checks refuse fails every command but `run`, in one line that names it; `run`,
+    which the macOS app starts with nobody there to read the line, goes on without it.
+
     Args:
         arguments: The command line without the program's name; None reads `sys.argv`.
 
@@ -128,8 +170,15 @@ def main(arguments: Sequence[str] | None = None) -> int:
     """
     parser = _build_parser()
     parsed = parser.parse_args(arguments)
-    settings = Settings()
+    loaded_settings = load_settings(SETTINGS_FILES)
+    settings = loaded_settings.settings
+    if loaded_settings.problems and parsed.command != RUN_COMMAND:
+        problems_text = "; ".join(problem.describe() for problem in loaded_settings.problems)
+        sys.stderr.write(f"leagueasymode: {problems_text}\n")
+        return EXIT_FAILURE
     logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(message)s")
+    for problem in loaded_settings.problems:
+        logger.warning("%s; %s", problem.describe(), problem.consequence)
     commands: dict[str, Callable[[], int]] = {
         "score": lambda: _score(Path(parsed.recording), settings, should_keep=parsed.keep),
         "history": lambda: _history(settings, parsed.games),
@@ -148,16 +197,24 @@ def main(arguments: Sequence[str] | None = None) -> int:
         "anonymize": lambda: _anonymize(
             Path(parsed.recording), Path(parsed.output) if parsed.output else None
         ),
+        "doctor": lambda: _doctor(Path(parsed.recordings)),
+        "resend": lambda: _resend(settings, is_confirmed=parsed.confirm),
+        "objectives": lambda: _objectives(
+            [Path(file_or_folder) for file_or_folder in parsed.recordings], settings
+        ),
         "record": lambda: asyncio.run(
             _until_interrupted(
                 lambda stop_requested: record_until_stopped(settings, stop_requested)
             )
         ),
-        "run": lambda: _run_and_report_a_crash(settings),
+        RUN_COMMAND: lambda: _run_and_report_a_crash(settings, loaded_settings.problems),
     }
     if parsed.command in commands:
         return commands[parsed.command]()
-    replay = RecordingReplay(Path(parsed.recording), speed=parsed.speed)
+    try:
+        replay = RecordingReplay(Path(parsed.recording), speed=parsed.speed)
+    except (RecordingFormatError, OSError) as error:
+        return _refuse_unreadable_recording(error)
     return asyncio.run(
         _until_interrupted(
             lambda stop_requested: _serve_replay(replay, parsed.port, stop_requested)
@@ -165,15 +222,55 @@ def main(arguments: Sequence[str] | None = None) -> int:
     )
 
 
+def _refuse_unreadable_recording(error: RecordingFormatError | OSError) -> int:
+    """Say in one line that a file is missing, or is not a recording this version can read.
+
+    Args:
+        error: What the reader found, or the system answered; either names the file.
+
+    Returns:
+        The exit code of a failure.
+    """
+    reason = (
+        f"{error.filename}: {error.strerror}"
+        if isinstance(error, OSError) and error.filename is not None
+        else str(error)
+    )
+    return _refuse(reason)
+
+
+def _refuse(problem: str) -> int:
+    """Say in one line why a command cannot do what was asked.
+
+    Args:
+        problem: Why.
+
+    Returns:
+        The exit code of a failure.
+    """
+    sys.stderr.write(f"leagueasymode: {problem}\n")
+    return EXIT_FAILURE
+
+
 async def run_overlay(
-    settings: Settings, stop_requested: asyncio.Event, announce_url: Callable[[str], None]
+    settings: Settings,
+    stop_requested: asyncio.Event,
+    announce_url: Callable[[str], None],
+    setting_problems: Sequence[SettingProblem] = (),
+    *,
+    retry_timings: RetryTimings = RETRY_TIMINGS,
 ) -> None:
     """Run the engine and the overlay's local server, and record games too, until stopped.
+
+    With recording on, the games played while this did not run are fetched as well, once the
+    League client is found (`missed_games.py`).
 
     Args:
         settings: Where the game is, which port to serve on, and whether to record.
         stop_requested: Set to stop.
         announce_url: Called once with the overlay page's address, when the server is up.
+        setting_problems: The settings refused, for the status page to say why no game is sent.
+        retry_timings: How long after a failed round of sending the next one starts.
     """
     # The engine and the recorder both ask about each player; they share the answers, each kept
     # until both have had it.
@@ -205,7 +302,7 @@ async def run_overlay(
         settings.recordings_directory or default_recordings_directory(),
     )
     if not settings.record_while_running:
-        for part_key in ("recording", "timeline", "scoring"):
+        for part_key in ("recording", "timeline", "missed", "scoring"):
             status.set_part(part_key, "off", "Off: LEAGUEASYMODE_RECORD_WHILE_RUNNING is false")
     async with aiohttp.ClientSession() as session:
         engine = OverlayEngine(
@@ -229,18 +326,32 @@ async def run_overlay(
         )
         history_path = settings.accuracy_history or default_accuracy_history_path()
         summary_path = settings.last_game_summary or default_last_game_summary_path()
-        game_sender = _game_sender(session, settings, status)
+        game_sender = _game_sender(
+            session,
+            settings,
+            status,
+            setting_problems,
+            # The engine's state shows no game while one loads, or answers what it cannot read.
+            is_game_running=lambda: (
+                engine.current_state.is_game_running or engine.game_api.is_something_there
+            ),
+        )
         runner = web.AppRunner(
             create_overlay_application(
                 engine,
                 summary_path=summary_path,
                 history_path=history_path,
+                trends_keeper=await asyncio.to_thread(
+                    TrendsKeeper,
+                    settings.game_trends or default_game_trends_path(),
+                    settings.recordings_directory or default_recordings_directory(),
+                ),
                 preferences_path=preferences_path,
                 layout_path=layout_path,
                 friends_path=_friends_path(settings),
                 claude_take_path=_claude_take_path(settings),
                 send_games=game_sender.send_unsent,
-                make_report=_report_maker(engine, status, game_sender, settings),
+                make_report=_report_maker(engine, status, game_sender, settings, stop_requested),
             )
         )
         await runner.setup()
@@ -270,7 +381,7 @@ async def run_overlay(
                 raise
             finally:
                 # Scored or not, the game goes to the games' repository, anonymized.
-                await game_sender.send_unsent()
+                await _send_until_stopped(game_sender, stop_requested)
             status.set_part(
                 "scoring",
                 "ok",
@@ -278,7 +389,7 @@ async def run_overlay(
                 "history are up to date",
             )
 
-        async def record_in_background() -> None:
+        async def record_in_background(on_error: ErrorHandler) -> None:
             await record_games(
                 _game_api(session, settings),
                 _client_connector(session, settings, shared_answers),
@@ -292,6 +403,7 @@ async def run_overlay(
                 on_recorded=score_recorded_game,
                 on_end_of_game=_quick_case_keeper(summary_path, engine),
                 status=status,
+                on_error=on_error,
             )
 
         background_tasks = [
@@ -301,13 +413,46 @@ async def run_overlay(
                 )
             ),
             # The games recorded before this start, or before a token was set up, go too.
-            asyncio.create_task(game_sender.send_unsent()),
+            asyncio.create_task(_send_until_stopped(game_sender, stop_requested)),
+            asyncio.create_task(
+                keep_running(
+                    "sending the games again",
+                    lambda: retry_failed_rounds(
+                        game_sender,
+                        lambda: _send_until_stopped(game_sender, stop_requested),
+                        is_game_running=game_sender.is_game_running,
+                        stop_requested=stop_requested,
+                        timings=retry_timings,
+                    ),
+                    reporter,
+                    stop_requested,
+                )
+            ),
         ]
         if settings.record_while_running:
-            background_tasks.append(
-                asyncio.create_task(
-                    keep_running("the recorder", record_in_background, reporter, stop_requested)
-                )
+            background_tasks.extend(
+                [
+                    asyncio.create_task(
+                        keep_running(
+                            "the recorder",
+                            lambda: _record_and_send_after_errors(
+                                record_in_background, reporter, game_sender
+                            ),
+                            reporter,
+                            stop_requested,
+                        )
+                    ),
+                    asyncio.create_task(
+                        keep_running(
+                            "the missed games",
+                            _missed_games_fetching(
+                                session, settings, game_sender, status, stop_requested
+                            ),
+                            reporter,
+                            stop_requested,
+                        )
+                    ),
+                ]
             )
         try:
             await asyncio.gather(*background_tasks)
@@ -315,8 +460,95 @@ async def run_overlay(
             await runner.cleanup()
 
 
+def _missed_games_fetching(
+    session: aiohttp.ClientSession,
+    settings: Settings,
+    game_sender: GameSender,
+    status: StatusBoard,
+    stop_requested: asyncio.Event,
+) -> Callable[[], Awaitable[None]]:
+    """Return what fetches the games played while this did not run, until a stop is requested.
+
+    Its fetcher is made once: started again after an error, it still knows which client it asked.
+
+    Args:
+        session: The HTTP session.
+        settings: Where the recordings, the game and the client are.
+        game_sender: Sends the games once some were fetched.
+        status: Told how the missed games stand.
+        stop_requested: Set to stop.
+
+    Returns:
+        The background task's function.
+    """
+    fetcher = MissedGamesFetcher(
+        settings.recordings_directory or default_recordings_directory(),
+        _client_connector(session, settings, is_absence_logged=False),
+        _game_api(session, settings),
+        send_games=lambda: _send_until_stopped(game_sender, stop_requested),
+        status=status,
+        timings=MISSED_GAMES_TIMINGS,
+    )
+    return lambda: fetcher.run(stop_requested)
+
+
+async def _record_and_send_after_errors(
+    record: Callable[[ErrorHandler], Awaitable[None]],
+    reporter: ErrorReporter,
+    game_sender: GameSender,
+) -> None:
+    """Record games, and ask for a later round of sending after each error.
+
+    A recording that an error stopped is handed to nobody, so no round follows for its game.
+
+    Args:
+        record: Records games until stopped, given what to tell of an error that stops no job; one
+            that stops it is raised, and reported by who runs this.
+        reporter: Reports the errors `record` tells of.
+        game_sender: Sends the games.
+    """
+    reason = "A recording stopped on an error"
+
+    def report_and_ask_for_a_round(where: str, error: BaseException) -> None:
+        reporter.report(where, error)
+        game_sender.ask_for_another_round(reason)
+
+    try:
+        await record(report_and_ask_for_a_round)
+    except Exception:
+        game_sender.ask_for_another_round(reason)
+        raise
+
+
+async def _send_until_stopped(game_sender: GameSender, stop_requested: asyncio.Event) -> None:
+    """Send the games not yet sent, giving the round up when a stop is requested.
+
+    A round can wait two minutes for one answer of GitHub's, and a copy takes seconds to make; an
+    engine asked to stop waits for neither. What the round had sent is in the sent log; the rest
+    goes at the next start. The round is the engine's own, and gives way to a game that starts.
+
+    Args:
+        game_sender: Sends the games.
+        stop_requested: Set to stop; a round is not started once it is set.
+    """
+    if stop_requested.is_set():
+        return
+    sending_round = asyncio.ensure_future(game_sender.send_unsent(gives_way_to_a_game=True))
+    stop_wait = asyncio.ensure_future(stop_requested.wait())
+    try:
+        await asyncio.wait({sending_round, stop_wait}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stop_wait.cancel()
+        sending_round.cancel()
+    await asyncio.gather(sending_round, return_exceptions=True)
+
+
 def _report_maker(
-    engine: OverlayEngine, status: StatusBoard, game_sender: GameSender, settings: Settings
+    engine: OverlayEngine,
+    status: StatusBoard,
+    game_sender: GameSender,
+    settings: Settings,
+    stop_requested: asyncio.Event,
 ) -> Callable[[str, dict[str, str]], Awaitable[str]]:
     """Return what makes a problem report when the app asks, and sends it at once.
 
@@ -325,6 +557,7 @@ def _report_maker(
         status: The status board, whose report goes in.
         game_sender: Sends the report with the games.
         settings: Where the recordings, and so the reports, are.
+        stop_requested: Set to stop; a report being made then goes without its game.
 
     Returns:
         A function making a report from the player's note and the app's lines, returning its name.
@@ -343,6 +576,7 @@ def _report_maker(
                 identities=set(engine.seen_identities),
                 home_directory=Path.home(),
                 now=datetime.datetime.now(datetime.UTC),
+                is_stop_requested=stop_requested.is_set,
             )
         )
         sending_round: asyncio.Future[None] = asyncio.ensure_future(game_sender.send_unsent())
@@ -353,8 +587,26 @@ def _report_maker(
     return make_report
 
 
+def _github_token_source(settings: Settings) -> Callable[[], str | None]:
+    """Return what reads the GitHub token: the setting when it is set, else the Keychain.
+
+    Args:
+        settings: The settings.
+
+    Returns:
+        A function returning the token, or None while there is none.
+    """
+    settings_token = settings.github_token
+    return lambda: settings_token.get_secret_value() if settings_token else keychain_token()
+
+
 def _game_sender(
-    session: aiohttp.ClientSession, settings: Settings, status: StatusBoard
+    session: aiohttp.ClientSession,
+    settings: Settings,
+    status: StatusBoard | None,
+    setting_problems: Sequence[SettingProblem] = (),
+    *,
+    is_game_running: Callable[[], bool] = lambda: False,
 ) -> GameSender:
     """Return what sends the recorded games, anonymized, to the games' repository.
 
@@ -362,26 +614,28 @@ def _game_sender(
         session: The HTTP session.
         settings: The repository, GitHub's address, the token if set there, and where the
             recordings are.
-        status: The status board, told how sending stands.
+        status: The status board, told how sending stands; None to tell nothing.
+        setting_problems: The settings refused; one that says where games go stops sending.
+        is_game_running: Whether a game is on now, to which the engine's own rounds give way.
 
     Returns:
         The sender.
     """
-    settings_token = settings.github_token
-
-    def token() -> str | None:
-        return settings_token.get_secret_value() if settings_token else keychain_token()
-
+    sending_problem = next(
+        (problem.describe() for problem in setting_problems if problem.stops_sending), None
+    )
     api_base_url = settings.github_api_base_url
     return GameSender(
         session,
         settings.recordings_directory or default_recordings_directory(),
         settings.send_games_to,
-        token_source=token,
+        token_source=_github_token_source(settings),
         api_base_url=api_base_url,
         tls_context=create_system_tls_context() if api_base_url.startswith("https") else None,
         status=status,
         build=build_label(),
+        setting_problem=sending_problem,
+        is_game_running=is_game_running,
     )
 
 
@@ -466,8 +720,10 @@ def _client_connector(
     session: aiohttp.ClientSession,
     settings: Settings,
     shared_answers: SharedAnswers | None = None,
+    *,
+    is_absence_logged: bool = True,
 ) -> ClientConnector:
-    """Return what finds the League client when a game starts.
+    """Return what finds the League client when a game starts, or when games were missed.
 
     With `league_client_base_url` set, the client is that address, such as a replay's, reached
     over plain HTTP without a password; otherwise it is the running client, found by its lockfile.
@@ -476,6 +732,8 @@ def _client_connector(
         session: The HTTP session.
         settings: Where the client's lockfile is, or a stand-in's address.
         shared_answers: Answers shared with other clients of the same League client, or None.
+        is_absence_logged: Whether the log says each time that the client is not running; not for
+            whoever looks every minute.
 
     Returns:
         A function returning the client, or None when it is not running.
@@ -503,7 +761,8 @@ def _client_connector(
     async def connect_to_client() -> LeagueClient | None:
         credentials = await find_client_credentials(lockfile_paths)
         if credentials is None:
-            logger.warning("the League client is not running; going on without its data")
+            if is_absence_logged:
+                logger.warning("the League client is not running; going on without its data")
             return None
         return LeagueClient(
             session,
@@ -553,14 +812,17 @@ def _score(recording_path: Path, settings: Settings, *, should_keep: bool) -> in
         should_keep: Whether to add the scores to the accuracy history.
 
     Returns:
-        The exit code.
+        The exit code: 1, after one line saying why, when the file is not a readable recording.
     """
-    game = read_recorded_game(recording_path, _tuning_of(settings))
+    try:
+        game = read_recorded_game(recording_path, _tuning_of(settings))
+    except (RecordingFormatError, OSError) as error:
+        return _refuse_unreadable_recording(error)
     game_version = game_version_of(game.client_resources.get(GAME_VERSION_PATH))
     patch_stats = asyncio.run(_load_patch_stats_once(settings, game_version))
     scores = score_game(game, patch_stats)
-    for score in scores:
-        print(score.describe())  # noqa: T201 - the command's output
+    for line in (*(score.describe() for score in scores), *lines_on_missing_truth(game)):
+        print(line)  # noqa: T201 - the command's output
     if patch_stats is None:
         print("combat stats (yours): no stats for this game's patch")  # noqa: T201 - as above
     if should_keep:
@@ -584,8 +846,15 @@ def _thresholds(
         should_write: Whether to write the thresholds, each only ever made stricter.
 
     Returns:
-        The exit code.
+        The exit code: 1, after one line saying why, when a file is not a readable recording.
     """
+    tuning = _tuning_of(settings)
+    try:
+        recorded_games = [
+            read_recorded_game(recording_path, tuning) for recording_path in recording_paths
+        ]
+    except (RecordingFormatError, OSError) as error:
+        return _refuse_unreadable_recording(error)
     games = [
         (
             game,
@@ -595,12 +864,19 @@ def _thresholds(
                 )
             ),
         )
-        for game in (
-            read_recorded_game(recording_path, _tuning_of(settings))
-            for recording_path in recording_paths
-        )
+        for game in recorded_games
     ]
-    scored_games = [score_game(game, patch_stats) for game, patch_stats in games]
+    # A remake or a Practice Tool game is no game to set a threshold from, or to count as one.
+    counted_games = [
+        (game, patch_stats) for game, patch_stats in games if counts_toward_thresholds(game)
+    ]
+    left_out_count = len(games) - len(counted_games)
+    if left_out_count:
+        print(  # noqa: T201 - the command's output
+            f"{left_out_count} of {len(games)} recordings left out: remakes and Practice Tool "
+            "games set no threshold"
+        )
+    scored_games = [score_game(game, patch_stats) for game, patch_stats in counted_games]
     proposed = proposed_thresholds(scored_games)
     if not proposed:
         game_counts = Counter(score.estimator for scores in scored_games for score in scores)
@@ -844,10 +1120,13 @@ def _fit(recording_paths: list[Path], settings: Settings, *, should_write: bool)
         should_write: Whether to write the weights kept, for the engine to read.
 
     Returns:
-        The exit code.
+        The exit code: 1, after one line saying why, when a file is not a readable recording.
     """
     tuning = _tuning_of(settings)
-    games = [read_recorded_game(recording_path, tuning) for recording_path in recording_paths]
+    try:
+        games = [read_recorded_game(recording_path, tuning) for recording_path in recording_paths]
+    except (RecordingFormatError, OSError) as error:
+        return _refuse_unreadable_recording(error)
     patch_stats_by_version: dict[str | None, PatchStats | None] = {}
     for game in games:
         game_version = game_version_of(game.client_resources.get(GAME_VERSION_PATH))
@@ -959,11 +1238,12 @@ def _crash_reports_directory(settings: Settings) -> Path:
     return (settings.recordings_directory or default_recordings_directory()) / CRASH_REPORTS_FOLDER
 
 
-def _run_and_report_a_crash(settings: Settings) -> int:
+def _run_and_report_a_crash(settings: Settings, setting_problems: Sequence[SettingProblem]) -> int:
     """Run the overlay until stopped; an error that stops it leaves a crash report first.
 
     Args:
         settings: The settings.
+        setting_problems: The settings refused, which the overlay runs without.
 
     Returns:
         The exit code.
@@ -971,12 +1251,41 @@ def _run_and_report_a_crash(settings: Settings) -> int:
     try:
         return asyncio.run(
             _until_interrupted(
-                lambda stop_requested: run_overlay(settings, stop_requested, _announce_overlay_url)
+                lambda stop_requested: _run_watched(settings, stop_requested, setting_problems)
             )
         )
     except Exception as error:
         ErrorReporter(_crash_reports_directory(settings), None).report("running the engine", error)
         raise
+
+
+async def _run_watched(
+    settings: Settings, stop_requested: asyncio.Event, setting_problems: Sequence[SettingProblem]
+) -> None:
+    """Run the overlay until stopped, or until the app reading its output is gone.
+
+    Args:
+        settings: The settings.
+        stop_requested: Set to stop; set here when the app is gone (`parent_watch.py`).
+        setting_problems: The settings refused, which the overlay runs without.
+    """
+
+    def announce_or_stop(overlay_url: str) -> None:
+        # An app that asked for a stop, or is gone, reads no more.
+        if stop_requested.is_set():
+            return
+        try:
+            _announce_overlay_url(overlay_url)
+        except BrokenPipeError:
+            # The app went since the watch last looked: an ordinary stop, not a crash.
+            ask_for_a_stop(stop_requested)
+            _drop_unread_output()
+
+    parent_watch = asyncio.create_task(stop_when_reader_is_gone(stop_requested))
+    try:
+        await run_overlay(settings, stop_requested, announce_or_stop, setting_problems)
+    finally:
+        parent_watch.cancel()
 
 
 async def _until_interrupted(
@@ -1004,10 +1313,24 @@ def _announce_overlay_url(overlay_url: str) -> None:
 
     Args:
         overlay_url: The overlay page's address.
+
+    Raises:
+        BrokenPipeError: Nobody reads the output any more.
     """
     sys.stdout.write(f"{OVERLAY_URL_ANNOUNCEMENT}{overlay_url}\n")
     sys.stdout.flush()
     logger.info("overlay at %s", overlay_url)
+
+
+def _drop_unread_output() -> None:
+    """Send the output nowhere, once nobody reads it.
+
+    A line that could not be written is kept back, and Python tries it again as it exits, which
+    would fail the same way and turn an ordinary stop into a failing exit.
+    """
+    nowhere_descriptor = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(nowhere_descriptor, STANDARD_OUTPUT_DESCRIPTOR)
+    os.close(nowhere_descriptor)
 
 
 def _anonymize(recording_path: Path, output_path: Path | None) -> int:
@@ -1019,20 +1342,116 @@ def _anonymize(recording_path: Path, output_path: Path | None) -> int:
             beside the recording.
 
     Returns:
-        The exit code.
+        The exit code: 1, after one line saying why, when no copy is made.
     """
     stem = recording_path.name.removesuffix(COMPRESSED_SUFFIX).removesuffix(PLAIN_SUFFIX)
-    destination_path = output_path or recording_path.with_name(
+    destination_path = output_path or recording_path.parent / (
         stem + ANONYMIZED_SUFFIX + COMPRESSED_SUFFIX
     )
+    if not destination_path.name.endswith((COMPRESSED_SUFFIX, PLAIN_SUFFIX)):
+        return _refuse(f"{destination_path}: the copy's name must end in {COMPRESSED_SUFFIX}")
     destination_plain_path = destination_path.with_name(destination_path.name.removesuffix(".xz"))
     try:
         written_path = anonymize_recording(recording_path, destination_plain_path)
-    except IdentityLeakError as error:
+    except (IdentityLeakError, AlreadyAnonymizedError, CopyOverSourceError) as error:
         logger.error("%s", error)
         return EXIT_FAILURE
+    except (RecordingFormatError, OSError) as error:
+        return _refuse_unreadable_recording(error)
     logger.info("wrote %s", written_path)
     return EXIT_SUCCESS
+
+
+def _doctor(file_or_folder: Path) -> int:
+    """Print what each recording holds and the damage signs it shows.
+
+    Args:
+        file_or_folder: A recording, or a folder of recordings.
+
+    Returns:
+        The exit code: a failure when any recording shows a damage sign, or there is nothing
+        there to look over.
+    """
+    if not file_or_folder.exists():
+        # A name typed wrong is no damaged recording.
+        return _refuse_unreadable_recording(
+            FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(file_or_folder))
+        )
+    report = examine_recordings(file_or_folder)
+    for line in report.lines:
+        print(line)  # noqa: T201 - the command's output
+    return EXIT_FAILURE if report.is_any_damaged else EXIT_SUCCESS
+
+
+def _resend(settings: Settings, *, is_confirmed: bool) -> int:
+    """List the games whose copies would be made and sent again, or, confirmed, send them.
+
+    Args:
+        settings: Where the recordings are, the repository and the token.
+        is_confirmed: Whether to send; otherwise nothing is written, and nothing asked of GitHub.
+
+    Returns:
+        The exit code: a failure when a copy is not up to date in the repository at the end, or
+        there is no recording where they are looked for.
+    """
+    if not settings.send_games_to:
+        return _refuse("LEAGUEASYMODE_SEND_GAMES_TO is empty: games go nowhere")
+    recordings_directory = settings.recordings_directory or default_recordings_directory()
+    missing_text = missing_recordings_text(recordings_directory)
+    if missing_text is not None:
+        return _refuse(missing_text)
+    plan = plan_resend(recordings_directory, settings.send_games_to)
+    if not is_confirmed:
+        for line in plan.preview_lines(settings.send_games_to):
+            print(line)  # noqa: T201 - the command's output
+        return EXIT_SUCCESS
+    token = _github_token_source(settings)()
+    if token is None:
+        return _refuse("no GitHub token in the Keychain: nothing was sent")
+    try:
+        is_all_up_to_date = asyncio.run(_send_again(settings, plan, token))
+    except KeyboardInterrupt:
+        return _refuse("stopped; run it again to go on from here")
+    return EXIT_SUCCESS if is_all_up_to_date else EXIT_FAILURE
+
+
+async def _send_again(settings: Settings, plan: ResendPlan, token: str) -> bool:
+    """Send each game of a plan again, printing one line a game as it goes.
+
+    Args:
+        settings: The repository and GitHub's address.
+        plan: The games.
+        token: The GitHub token.
+
+    Returns:
+        Whether every copy is up to date in the repository.
+    """
+    async with aiohttp.ClientSession() as session:
+        return await resend_games(
+            _game_sender(session, settings, None),
+            plan,
+            token,
+            say=lambda line: print(line, flush=True),  # noqa: T201 - the command's output
+        )
+
+
+def _objectives(files_and_folders: list[Path], settings: Settings) -> int:
+    """Print every recorded epic monster kill against the overlay's spawn rules, and each rule.
+
+    Args:
+        files_and_folders: Recordings, and folders of them.
+        settings: Where the tuning file is, which holds the dragons' rules.
+
+    Returns:
+        The exit code: a failure when a kill contradicts a rule or a file cannot be read.
+    """
+    report = check_recorded_objectives(
+        [path for file_or_folder in files_and_folders for path in recordings_in(file_or_folder)],
+        _tuning_of(settings).dragon,
+    )
+    for line in report.lines:
+        print(line)  # noqa: T201 - the command's output
+    return EXIT_FAILURE if report.has_contradiction or report.has_unreadable_file else EXIT_SUCCESS
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -1047,7 +1466,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser(
-        "run",
+        RUN_COMMAND,
         help="run the overlay's engine and local server (the macOS app starts this), recording too",
     )
     commands.add_parser(
@@ -1117,5 +1536,26 @@ def _build_parser() -> argparse.ArgumentParser:
     anonymize_command.add_argument("recording", help="the recording (.jsonl.xz)")
     anonymize_command.add_argument(
         "--output", help="the copy's path (.jsonl.xz); default: <recording>-anonymized.jsonl.xz"
+    )
+    doctor_command = commands.add_parser(
+        "doctor",
+        help="print what each recording holds and the signs of a damaged copy, a line each",
+    )
+    doctor_command.add_argument("recordings", help="a recording (.jsonl.xz) or a folder of them")
+    resend_command = commands.add_parser(
+        "resend",
+        help="list the recorded games whose copies in the games' repository would be made again",
+    )
+    resend_command.add_argument(
+        "--confirm",
+        action="store_true",
+        help="anonymize each again and replace its copy, a line a game; run again to go on",
+    )
+    objectives_command = commands.add_parser(
+        "objectives",
+        help="hold the overlay's dragon, Baron, Herald and Voidgrub rules against recorded kills",
+    )
+    objectives_command.add_argument(
+        "recordings", nargs="+", help="recordings (.jsonl.xz), or folders of them"
     )
     return parser

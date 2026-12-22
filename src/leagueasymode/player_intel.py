@@ -3,9 +3,10 @@
 The client's gameflow session lists every player in the game by PUUID, and the client can look up
 any of them: their ranked stats and their recent match history. It asks Riot with its own session,
 so no developer key is involved. To stay gentle on the client and on Riot, each player is asked
-about once, one request at a time with a pause between, and the answers are kept for the engine's
-lifetime, so a player met again in a later game is not asked again. A player the client will not
-answer for is left out of this game and asked again at the next.
+about once a game, one request at a time with a pause between. A player met again in a later game
+is asked about again, since that game's result, at the least, is new. A player the client will not
+answer for is left out; when it answers for nobody, each is asked about once more, and then not
+again until the next game.
 
 The shapes read here are the client's as other tools describe them; the recorder keeps each answer
 so the first recorded game confirms them.
@@ -13,7 +14,8 @@ so the first recorded game confirms them.
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -45,6 +47,11 @@ PLAYER_LOOKUP_PATH_PREFIXES: Final = (
     GAME_TIMELINE_PATH_PREFIX,
 )
 DEFAULT_PAUSE_SECONDS: Final = 0.25
+# The wait before a client that gave no record of any player is asked again.
+DEFAULT_RETRY_SECONDS: Final = 20.0
+# How many times a player is asked about in one game, at most. The client passes these questions on
+# to Riot: one that refuses them all is asked 40, fewer than the 70 or so of a game it answers.
+MOST_TRIES_PER_PLAYER: Final = 2
 # Solo queue first: its rank is the one a player is known by.
 RANKED_QUEUES: Final[tuple[tuple[str, Literal["solo", "flex"]], ...]] = (
     ("RANKED_SOLO_5x5", "solo"),
@@ -174,6 +181,7 @@ class HistoryGame(RiotPayloadModel):
     game_creation: int = Field(default=0, alias="gameCreation")
     game_duration_seconds: int = Field(default=0, alias="gameDuration")
     map_id: int = Field(default=0, alias="mapId")
+    queue_id: int = Field(default=0, alias="queueId")
     participants: list[HistoryParticipant] = Field(default_factory=list)
     participant_identities: list[HistoryIdentity] = Field(
         default_factory=list, alias="participantIdentities"
@@ -226,9 +234,16 @@ class GameflowPlayer(RiotPayloadModel):
     champion_id: int = Field(default=0, alias="championId")
 
 
-class GameflowGameData(RiotPayloadModel):
-    """The game in progress: each team's players."""
+class GameflowQueue(RiotPayloadModel):
+    """The queue of the game in progress, by the client's id: 2400 for ARAM: Mayhem."""
 
+    queue_id: int = Field(default=0, alias="id")
+
+
+class GameflowGameData(RiotPayloadModel):
+    """The game in progress: its queue, and each team's players."""
+
+    queue: GameflowQueue | None = None
     team_one: list[GameflowPlayer] = Field(default_factory=list, alias="teamOne")
     team_two: list[GameflowPlayer] = Field(default_factory=list, alias="teamTwo")
 
@@ -271,6 +286,15 @@ class RecentGame:
 
 
 @dataclass(frozen=True)
+class QueueGame:
+    """One of a player's recent games off Summoner's Rift: its queue, champion and result."""
+
+    queue_id: int
+    champion_id: int
+    is_win: bool
+
+
+@dataclass(frozen=True)
 class EarlyGame:
     """One of a player's recent games at 10:00: their position, creep score and gold earned."""
 
@@ -284,6 +308,7 @@ class PlayerRecord:
     """A player's rank and recent games, newest first, and where they start in the jungle."""
 
     ranked: RankedStanding | None
+    # Those on Summoner's Rift; the counts below are of them alone.
     recent_games: tuple[RecentGame, ...]
     # Counted over their recent jungle games: where they started, and where they were at 4:00;
     # None when they rarely jungle or no game said.
@@ -291,19 +316,43 @@ class PlayerRecord:
     four_minute_sides: FourMinuteSides | None = None
     # Their newest games at 10:00, newest first; a game whose timeline did not say is left out.
     early_games: tuple[EarlyGame, ...] = ()
+    # The recent games on any other map, newest first, whatever their queue: those of the queue
+    # being played are picked out for the card (`intel.queue_record_of`).
+    games_off_the_rift: tuple[QueueGame, ...] = ()
 
 
 @dataclass(frozen=True)
 class GamePlayerRecord:
-    """A player's record, with the champion they play in this game."""
+    """A player's record, with the champion they play in this game and the game's queue."""
 
     champion_id: int
     record: PlayerRecord
+    # 0 when the client does not say, and for a custom game.
+    queue_id: int = 0
 
 
 # Each player's record by their team ("ORDER" or "CHAOS") and their champion's alias in lowercase,
 # which is how the game's scoreboard can be matched to the client's list.
 type PlayerRecords = dict[tuple[str, str], GamePlayerRecord]
+
+
+def records_told_apart(
+    player_records: PlayerRecords, teams_and_champions: Iterable[tuple[str, str]]
+) -> PlayerRecords:
+    """Return the records without those of a champion a team has twice (One for All, bots).
+
+    The team and the champion are all that the scoreboard and the client's list have in common,
+    so nothing says which of two teammates on one champion such a record is of.
+
+    Args:
+        player_records: Each player's record, by team and champion.
+        teams_and_champions: Every player's team and champion, written as the records' keys are.
+
+    Returns:
+        The records of the players alone on their champion in their team.
+    """
+    player_counts = Counter(teams_and_champions)
+    return {key: record for key, record in player_records.items() if player_counts[key] <= 1}
 
 
 def ranked_standing_of(payload: JsonValue | None) -> RankedStanding | None:
@@ -347,18 +396,6 @@ def recent_games_of(payload: JsonValue | None, puuid: str) -> list[RecentGame]:
     Returns:
         The games; empty when the answer cannot be read.
     """
-    try:
-        history = MatchHistory.model_validate(payload)
-    except ValidationError:
-        return []
-    counted_games = [
-        (game, line)
-        for game in history.games.games
-        if game.map_id == SUMMONERS_RIFT_MAP_ID
-        and game.game_duration_seconds >= SHORTEST_COUNTED_GAME_SECONDS
-        and (line := game.line_of(puuid)) is not None
-    ]
-    newest_first = sorted(counted_games, key=lambda pair: pair[0].game_creation, reverse=True)
     return [
         RecentGame(
             champion_id=line.champion_id,
@@ -371,8 +408,51 @@ def recent_games_of(payload: JsonValue | None, puuid: str) -> list[RecentGame]:
             team_id=line.team_id,
             participant_id=line.participant_id,
         )
-        for game, line in newest_first
+        for game, line in _counted_games(payload, puuid)
+        if game.map_id == SUMMONERS_RIFT_MAP_ID
     ]
+
+
+def games_off_the_rift_of(payload: JsonValue | None, puuid: str) -> list[QueueGame]:
+    """Return a player's recent games on any map but Summoner's Rift, newest first, no remakes.
+
+    Args:
+        payload: The client's answer for the player's match history, or None.
+        puuid: The player.
+
+    Returns:
+        The games; empty when the answer cannot be read.
+    """
+    return [
+        QueueGame(queue_id=game.queue_id, champion_id=line.champion_id, is_win=line.stats.win)
+        for game, line in _counted_games(payload, puuid)
+        if game.map_id != SUMMONERS_RIFT_MAP_ID
+    ]
+
+
+def _counted_games(
+    payload: JsonValue | None, puuid: str
+) -> list[tuple[HistoryGame, HistoryParticipant]]:
+    """Return a player's recent games on every map with their line in each, remakes left out.
+
+    Args:
+        payload: The client's answer for the player's match history, or None.
+        puuid: The player.
+
+    Returns:
+        The games, newest first; empty when the answer cannot be read.
+    """
+    try:
+        history = MatchHistory.model_validate(payload)
+    except ValidationError:
+        return []
+    counted_games = [
+        (game, line)
+        for game in history.games.games
+        if game.game_duration_seconds >= SHORTEST_COUNTED_GAME_SECONDS
+        and (line := game.line_of(puuid)) is not None
+    ]
+    return sorted(counted_games, key=lambda pair: pair[0].game_creation, reverse=True)
 
 
 def timeline_paths(
@@ -461,32 +541,41 @@ async def load_player_records(
     cache: dict[str, PlayerRecord],
     pause_seconds: float = DEFAULT_PAUSE_SECONDS,
     rules: LookupRules = LOOKUP_RULES,
+    refusal_counts: Counter[str] | None = None,
 ) -> PlayerRecords:
     """Return the record of each player in the game in progress, asking only for those not known.
 
     Args:
         client: The League client.
-        cache: Records already known, by PUUID; new ones are added to it.
+        cache: Records already known, by PUUID, as of this game; new ones are added to it.
         pause_seconds: The pause after each request.
         rules: What the lookups read.
+        refusal_counts: How many times this game the client has not answered for each player, by
+            PUUID, which is added to; one at `MOST_TRIES_PER_PLAYER` is not asked about. None to
+            ask about everyone.
 
     Returns:
-        Each player's record by team and champion; empty when the client lists no game.
+        Each player's record by team and champion, but for those on a champion their team has
+        twice; empty when the client lists no game.
     """
     session_payload = await client.get_json(GAMEFLOW_SESSION_PATH)
     if not puuids_in_game(session_payload):
         return {}
     players = _players_in_game(session_payload, await client.get_json(CHAMPION_SUMMARY_PATH))
+    queue_id = _queue_id_of(session_payload)
+    refusals: Counter[str] = refusal_counts if refusal_counts is not None else Counter()
     records: PlayerRecords = {}
     for key, player in players:
-        record = cache.get(player.puuid) or await _look_up(
-            client, player.puuid, pause_seconds, rules
-        )
+        known_record = cache.get(player.puuid)
+        if known_record is None and refusals[player.puuid] >= MOST_TRIES_PER_PLAYER:
+            continue
+        record = known_record or await _look_up(client, player.puuid, pause_seconds, rules)
         if record is None:
+            refusals[player.puuid] += 1
             continue
         cache[player.puuid] = record
-        records[key] = GamePlayerRecord(player.champion_id, record)
-    return records
+        records[key] = GamePlayerRecord(player.champion_id, record, queue_id)
+    return records_told_apart(records, (key for key, _player in players))
 
 
 def jungle_starts_of(player_records: PlayerRecords) -> dict[tuple[str, str], JungleStarts]:
@@ -517,12 +606,13 @@ def recorded_player_records(
         rules: What the lookups read.
 
     Returns:
-        Each player's record by team and champion; empty when the recording lists no game.
+        Each player's record by team and champion, but for those on a champion their team has
+        twice; empty when the recording lists no game.
     """
     records: PlayerRecords = {}
-    players = _players_in_game(
-        client_resources.get(GAMEFLOW_SESSION_PATH), client_resources.get(CHAMPION_SUMMARY_PATH)
-    )
+    session_payload = client_resources.get(GAMEFLOW_SESSION_PATH)
+    queue_id = _queue_id_of(session_payload)
+    players = _players_in_game(session_payload, client_resources.get(CHAMPION_SUMMARY_PATH))
     for key, player in players:
         history_payload = client_resources.get(
             MATCH_HISTORY_PATH_TEMPLATE.format(puuid=player.puuid)
@@ -539,8 +629,8 @@ def recorded_player_records(
             },
         )
         if record is not None:
-            records[key] = GamePlayerRecord(player.champion_id, record)
-    return records
+            records[key] = GamePlayerRecord(player.champion_id, record, queue_id)
+    return records_told_apart(records, (key for key, _player in players))
 
 
 def player_record(
@@ -572,6 +662,7 @@ def player_record(
         jungle_starts=jungle_starts,
         four_minute_sides=four_minute_sides,
         early_games=_early_games(recent_games, timeline_payloads, rules),
+        games_off_the_rift=tuple(games_off_the_rift_of(history_payload, puuid)),
     )
 
 
@@ -629,7 +720,7 @@ async def _look_up(
     history_payload = await client.get_json(MATCH_HISTORY_PATH_TEMPLATE.format(puuid=puuid))
     await asyncio.sleep(pause_seconds)
     if ranked_payload is None and history_payload is None:
-        logger.info("the League client did not answer for one player; asking again next game")
+        logger.info("the League client did not answer for one player")
         return None
     timeline_payloads: dict[str, JsonValue | None] = {}
     for timeline_path in timeline_paths(recent_games_of(history_payload, puuid), rules):
@@ -710,6 +801,19 @@ def puuids_in_game(session_payload: JsonValue | None) -> list[str]:
     """
     game_data = _gameflow_session_of(session_payload).game_data
     return [player.puuid for player in [*game_data.team_one, *game_data.team_two] if player.puuid]
+
+
+def _queue_id_of(session_payload: JsonValue | None) -> int:
+    """Return the queue of the game in progress.
+
+    Args:
+        session_payload: The client's answer for its gameflow session, or None.
+
+    Returns:
+        The client's id of the queue; 0 when the session does not say.
+    """
+    queue = _gameflow_session_of(session_payload).game_data.queue
+    return queue.queue_id if queue is not None else 0
 
 
 def _gameflow_session_of(payload: JsonValue | None) -> GameflowSession:

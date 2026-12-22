@@ -1,0 +1,228 @@
+{
+  "$defs": {
+    "LeftOutCount": {
+      "additionalProperties": false,
+      "description": "How many recordings are left out for one reason.",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/LeftOutReason"
+        },
+        "count": {
+          "title": "Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reason",
+        "count"
+      ],
+      "title": "LeftOutCount",
+      "type": "object"
+    },
+    "LeftOutReason": {
+      "enum": [
+        "not_a_full_game",
+        "no_final_numbers",
+        "damaged",
+        "unreadable"
+      ],
+      "type": "string"
+    },
+    "TrendGroup": {
+      "additionalProperties": false,
+      "description": "Some of the games together: their record, and each number's average over them.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "game_count": {
+          "title": "Game Count",
+          "type": "integer"
+        },
+        "win_count": {
+          "title": "Win Count",
+          "type": "integer"
+        },
+        "loss_count": {
+          "title": "Loss Count",
+          "type": "integer"
+        },
+        "deaths_per_minute": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Deaths Per Minute"
+        },
+        "damage_share": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Damage Share"
+        },
+        "kill_participation": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Kill Participation"
+        }
+      },
+      "required": [
+        "name",
+        "game_count",
+        "win_count",
+        "loss_count",
+        "deaths_per_minute",
+        "damage_share",
+        "kill_participation"
+      ],
+      "title": "TrendGroup",
+      "type": "object"
+    },
+    "TrendRow": {
+      "additionalProperties": false,
+      "description": "One game's line on the page.",
+      "properties": {
+        "started_at": {
+          "format": "date-time",
+          "title": "Started At",
+          "type": "string"
+        },
+        "champion": {
+          "title": "Champion",
+          "type": "string"
+        },
+        "mode": {
+          "title": "Mode",
+          "type": "string"
+        },
+        "has_won": {
+          "title": "Has Won",
+          "type": "boolean"
+        },
+        "duration_seconds": {
+          "title": "Duration Seconds",
+          "type": "integer"
+        },
+        "deaths_per_minute": {
+          "title": "Deaths Per Minute",
+          "type": "number"
+        },
+        "damage_share": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Damage Share"
+        },
+        "kill_participation": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Kill Participation"
+        }
+      },
+      "required": [
+        "started_at",
+        "champion",
+        "mode",
+        "has_won",
+        "duration_seconds",
+        "deaths_per_minute",
+        "damage_share",
+        "kill_participation"
+      ],
+      "title": "TrendRow",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The trends page's contract.",
+  "properties": {
+    "games": {
+      "items": {
+        "$ref": "#/$defs/TrendRow"
+      },
+      "title": "Games",
+      "type": "array"
+    },
+    "all_games": {
+      "$ref": "#/$defs/TrendGroup"
+    },
+    "last_games": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TrendGroup"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "by_champion": {
+      "items": {
+        "$ref": "#/$defs/TrendGroup"
+      },
+      "title": "By Champion",
+      "type": "array"
+    },
+    "by_mode": {
+      "items": {
+        "$ref": "#/$defs/TrendGroup"
+      },
+      "title": "By Mode",
+      "type": "array"
+    },
+    "left_out": {
+      "items": {
+        "$ref": "#/$defs/LeftOutCount"
+      },
+      "title": "Left Out",
+      "type": "array"
+    },
+    "unread_count": {
+      "title": "Unread Count",
+      "type": "integer"
+    },
+    "is_waiting": {
+      "title": "Is Waiting",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "games",
+    "all_games",
+    "last_games",
+    "by_champion",
+    "by_mode",
+    "left_out",
+    "unread_count",
+    "is_waiting"
+  ],
+  "title": "GameTrends",
+  "type": "object"
+}

@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-10-29T21:40:32Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T06:21:44Z }
 ---
 
 # Users, moments and use cases
@@ -37,7 +37,10 @@ owner's private repository, where a daily cloud session reads them.
   2026-10-29: "Some days I play zero. Others I will play 1-3 normals or 2-4 arams. But I honestly
   don't have time to play that much"), with the odd longer session ("I just played a ton of arams
   and switfplays"). Seen: ARAM and its Mayhem, Swiftplay and normals (on the Rift), Practice Tool;
-  no ranked game. So a handful of games a week, about half of them on the Rift.
+  no ranked game by 2026-10-29. Of the 47 games recorded from 2026-10-28 to 2026-11-15, 38 were
+  ARAM: Mayhem and 5 were full games on the Rift, 2 of them ranked
+  ([the review of 2026-12-22](audit/review-2026-12-22.md), A8): ARAM: Mayhem is what they mostly
+  play. No game has been recorded since. **Open:** did they stop playing, or did recording stop?
 - **A full day, by the clock:** evenings into the night, as far as seen: the app's own log has
   games and reports around midnight on the Mac's clock (UTC−5) on 2026-10-28 and 29. **Open:** a
   usual day. A game's own clock is known: champion select (about 1:30), loading (about 1:00),
@@ -51,7 +54,7 @@ owner's private repository, where a daily cloud session reads them.
 - **What they type and read:** in a game, almost nothing is typed but keys and chat; they read
   the HUD at a glance, a second or less at a time, and hold Tab for League's scoreboard. With the
   overlay: a glance at the timers and one line an enemy; Tab (or ⌥) for everything else; the ⌃⌥
-  marks for an enemy's spells, ⌃⌥⌘L to hide and show, ⌃⌥⌘R to report.
+  marks for an enemy's spells, ⌃⌥⌘L to hide and show, ⌃⌥⌘R twice to report.
 - **Interruptions and environment:** the game is the interruption: a fight, a gank or an
   objective can start at any second. Eyes are on their champion; the edges of the screen get a
   glance. Friends talk in voice or chat. Sound from the game; spoken callouts are off unless
@@ -183,7 +186,7 @@ on another machine; the How to use page and the releases say so.
 - **The question:** "how do I tell you without writing an essay?"
 - **What they would open today:** this chat, with a screenshot.
 - **Time available:** a key press in a game; a minute after.
-- **What they do with it:** press ⌃⌥⌘R and keep playing.
+- **What they do with it:** press ⌃⌥⌘R twice and keep playing.
 
 ### M-08: Dead, or holding Tab
 

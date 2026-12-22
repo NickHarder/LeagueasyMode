@@ -1,9 +1,11 @@
+import asyncio
 import base64
 from pathlib import Path
 from typing import Final
 
 import aiohttp
 from aiohttp import web
+from pydantic import JsonValue
 
 from leagueasymode.league_client import (
     ClientCredentials,
@@ -109,6 +111,54 @@ async def test_a_wrong_password_or_a_missing_path_is_no_answer() -> None:
         assert await right_password.get_json("/lol-match-history/v1/game-timelines/7") is None
 
 
+async def test_a_client_that_refuses_is_there_and_one_that_quit_is_gone() -> None:
+    async with aiohttp.ClientSession() as session:
+        async with serve(client_application(SERVER_PASSWORD)) as base_url:
+            client = LeagueClient(session, base_url, SERVER_PASSWORD, tls_context=None)
+            assert not client.is_gone
+            assert await client.get_json("/lol-match-history/v1/game-timelines/7") is None
+            assert not client.is_gone
+            statuses = [client.last_status]
+            assert await client.get_json("/lol-gameflow/v1/session") is not None
+            statuses.append(client.last_status)
+        assert await client.get_json("/lol-gameflow/v1/session") is None
+        assert [*statuses, client.last_status] == [404, 200, None]
+        assert client.is_gone
+
+
+async def test_a_client_that_takes_too_long_is_still_there() -> None:
+    application = web.Application()
+
+    async def hang(_request: web.Request) -> web.Response:
+        await asyncio.sleep(1)
+        return web.json_response({})
+
+    application.router.add_get("/slow", hang)
+    async with serve(application) as base_url, aiohttp.ClientSession() as session:
+        client = LeagueClient(
+            session, base_url, SERVER_PASSWORD, tls_context=None, request_timeout_seconds=0.1
+        )
+        assert await client.get_json("/slow") is None
+    assert not client.is_gone
+    assert client.last_status is None
+
+
+async def test_a_client_that_breaks_the_connection_off_is_still_there() -> None:
+    application = web.Application()
+
+    async def break_off(request: web.Request) -> web.Response:
+        assert request.transport is not None
+        request.transport.close()
+        return web.json_response({})
+
+    application.router.add_get("/broken", break_off)
+    async with serve(application) as base_url, aiohttp.ClientSession() as session:
+        client = LeagueClient(session, base_url, SERVER_PASSWORD, tls_context=None)
+        assert await client.get_json("/broken") is None
+        assert not client.is_gone
+        assert client.last_status is None
+
+
 def test_the_credentials_never_print_the_password() -> None:
     assert CLIENT_PASSWORD not in repr(ClientCredentials(port=54321, password=CLIENT_PASSWORD))
 
@@ -189,3 +239,47 @@ async def test_a_shared_answer_is_forgotten_once_every_sharer_has_had_it() -> No
             await client.get_json("/lol-ranked/v1/ranked-stats/puuid-1")
     # Asked once for the two, then again: the answer is not kept once both have it.
     assert requested_paths.count("/lol-ranked/v1/ranked-stats/puuid-1") == 2
+
+
+async def test_a_shared_answer_is_not_kept_for_a_later_game() -> None:
+    # The recorder had an answer the engine never asked for: a game later it is no longer true.
+    clock_seconds = [100.0]
+    shared_answers = SharedAnswers(("/lol-ranked/",), clock=lambda: clock_seconds[0])
+    league_points = [1]
+
+    async def ask() -> JsonValue | None:
+        return {"leaguePoints": league_points[0]}
+
+    path = "/lol-ranked/v1/ranked-stats/puuid-1"
+    assert await shared_answers.answer(path, ask) == {"leaguePoints": 1}
+    league_points[0] = 2
+    clock_seconds[0] += 78.0
+    # The two may be a game's whole lookups apart, 78 seconds in the slowest recorded game.
+    assert await shared_answers.answer(path, ask) == {"leaguePoints": 1}
+    assert await shared_answers.answer(path, ask) == {"leaguePoints": 2}
+    league_points[0] = 3
+    clock_seconds[0] += 300.0
+    assert await shared_answers.answer(path, ask) == {"leaguePoints": 3}
+
+
+async def test_one_who_stops_waiting_for_a_shared_answer_leaves_it_to_the_other() -> None:
+    # The engine drops its lookups when a new game starts; the recorder goes on with its own.
+    shared_answers = SharedAnswers(("/lol-ranked/",))
+    asked_paths: list[str] = []
+    can_answer = asyncio.Event()
+
+    async def ask() -> JsonValue | None:
+        asked_paths.append("asked")
+        await can_answer.wait()
+        return {"queues": []}
+
+    path = "/lol-ranked/v1/ranked-stats/puuid-1"
+    engine_task = asyncio.create_task(shared_answers.answer(path, ask))
+    recorder_task = asyncio.create_task(shared_answers.answer(path, ask))
+    await asyncio.sleep(0)
+    engine_task.cancel()
+    await asyncio.wait([engine_task])
+    assert engine_task.cancelled()
+    can_answer.set()
+    assert await recorder_task == {"queues": []}
+    assert len(asked_paths) == 1

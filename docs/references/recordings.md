@@ -1,10 +1,10 @@
 ---
 type: Reference
 title: Recordings
-description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, and how a copy is anonymized before it may enter the repository.
+description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-10-29T18:47:15Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T15:18:47Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -16,6 +16,20 @@ sources:
     resource: ../../src/leagueasymode/recording/anonymize.py
   - id: sender
     resource: ../../src/leagueasymode/recording/sender.py
+  - id: sending-retries
+    resource: ../../src/leagueasymode/recording/sending_retries.py
+  - id: resend
+    resource: ../../src/leagueasymode/recording/resend.py
+  - id: missed-games
+    resource: ../../src/leagueasymode/missed_games.py
+  - id: writer
+    resource: ../../src/leagueasymode/recording/writer.py
+  - id: doctor
+    resource: ../../src/leagueasymode/doctor.py
+  - id: objective-rules-check
+    resource: ../../src/leagueasymode/objective_rules_check.py
+  - id: game-trends
+    resource: ../../src/leagueasymode/game_trends.py
   - id: riot-tls
     resource: ../../src/leagueasymode/riot_tls.py
   - id: league-client
@@ -62,7 +76,14 @@ against whether the other team fought there (a kill with one of theirs in it wit
 from 30 seconds before to 10 after), by its Brier score; and the win chance at the start of each
 minute
 against the result the game's details record, by its Brier score (0.25 for a coin flip every
-minute, lower is better).[^scoring]
+minute, lower is better). It reads each player on the champion they play, whatever form the
+scoreboard shows them in, as the engine does.[^scoring]
+
+Three estimators have a scorer that finds nothing to score: the next item, trips to base and control
+wards need the timeline's purchases and ward placements, and the timeline the client gives holds only
+champion kills, structures and epic monsters (1,020 timelines of the owner's recordings, checked
+2026-12-22). They cannot be scored from this source; they keep running, and no accuracy is claimed
+for them, and `leagueasymode score` says so for each.
 
 `uv run leagueasymode fit <recording>... [--write]` refits the hand-set models on recorded games:
 the win chance's weights on every minute of every game with its result, and the fights'
@@ -89,11 +110,26 @@ it, and a test fails on the first recording that misses. The thresholds come fro
 of recordings: `uv run leagueasymode thresholds <recordings> --write` proposes, for each estimator
 scored on 20 games or more, its average less one standard deviation toward the worse side, and
 writes it only where it is stricter than the threshold held, so a threshold is never loosened.
+Remakes and Practice Tool games are left out.
 The patch's Data Dragon files for those recordings go in
 `tests/fixtures/recorded-games/patch-data/<version>/`, as `leagueasymode` keeps them, so that the
 combat stats, fights and contests are scored too. Only anonymized copies may be committed there
 (`.gitignore` keeps every folder named `recordings/` out), and a test checks every file's
 name.[^accuracy-thresholds]
+
+`uv run leagueasymode objectives <recording or folder>...` holds the overlay's dragon, Baron,
+Herald and Voidgrub rules against every recorded kill of a standard Rift game: each kill with
+whether the overlay's own timer would have shown the monster up, then each rule as consistent,
+contradicted or never tested, with how close to the rule's time the nearest kill came. It changes
+no rule. On 2026-12-22 the three standard Rift games contradicted none, and never tested the two
+rules of the Elder Dragon.[^objective-rules-check]
+
+`uv run leagueasymode doctor` says which recordings are damaged: "Looking recordings over", below.
+
+The trends page (`/trends.html`) reads each finished recording's end-of-game stats once and keeps a
+line a game in `game-trends.jsonl` in the application's directory (`LEAGUEASYMODE_GAME_TRENDS` moves
+it); a damaged copy, a remake and a Practice Tool game are left out, and counted on the
+page.[^game-trends]
 
 # How to make one
 
@@ -101,6 +137,11 @@ name.[^accuracy-thresholds]
 it, closing a game in progress with what it has. Recordings go to
 `~/Library/Application Support/LeagueasyMode/recordings/` on a Mac
 (`LEAGUEASYMODE_RECORDINGS_DIRECTORY` moves them).
+
+Two engines at once, such as `record` left running beside the app or a second copy of the app, each
+record the game, and the history and the statistics count both. A lock that let only one record was
+built and taken out again on 2026-12-22: it could keep the app from recording a real game, and a
+game recorded twice costs less than one not recorded.
 
 # The file
 
@@ -112,7 +153,7 @@ One JSON object a line, each a record with a `kind`:[^file-format]
 | `snapshot_keyframe` | One answer of `/liveclientdata/allgamedata`, whole. |
 | `snapshot_delta` | One answer as JSON Patch operations (`add`, `remove`, `replace`) from the answer before.[^delta] |
 | `client_resource` | One answer of the League client, with the path it was asked for. |
-| `recording_ended` | Why the recording stopped: `game ended`, `the game stopped answering`, `recording stopped` or `recording cancelled`. |
+| `recording_ended` | Why the recording stopped: `game ended`, `the game stopped answering`, `recording stopped`, `recording cancelled`, `recording failed` (an error in the engine) or `closed later: …` (a leftover, below). |
 
 Every record carries `received_at_seconds`, the seconds since the recording started. The first
 snapshot is a keyframe, and so is the first one at least 60 seconds after the last keyframe, so a
@@ -121,8 +162,17 @@ damaged line costs at most a minute.
 While a game is being recorded the file is `game-<UTC start>.jsonl`, written and flushed a line at a
 time, so a crash loses at most the line being written; a reader skips a last line cut off part way.
 When the recording is closed it is compressed to `.jsonl.xz` (xz keeps an 8 MiB dictionary, so
-each answer is compressed against the ones before it) and the plain file is removed only once the
-compressed one is complete.
+each answer is compressed against the ones before it), under a `.partial` name until it is whole,
+and the plain file is removed only once the compressed one is complete.
+
+The process writing a recording holds the system's lock (`flock`) on the plain file until it is
+compressed. Whatever finishes a leftover, one an engine that crashed or was killed left plain, must
+get that lock first, so no engine closes the recording another is still writing; the system lets the
+lock go when its holder dies. In a folder whose file system has no such locks a leftover is finished
+once untouched for 20 minutes. Finishing never writes to the leftover itself: the closed copy is
+written beside it, so being killed meanwhile costs nothing. An empty leftover is removed. A file
+that cannot be read is named and passed over, and stops neither the engine's start nor the other
+recordings.[^writer]
 
 # What is asked, and when
 
@@ -148,6 +198,85 @@ nothing else, and does not check the host name, since both listen only on 127.0.
 The root was copied from two open-source clients of the game's API that carry the same bytes; its
 SHA-256 fingerprint is in `riot_tls.py`, to be compared once with Riot's own `riotgames.pem`.
 
+# Games played without the app
+
+The game's API answers only while a game runs, so a game played while the app was not running is
+never recorded. The League client keeps the player's match history, and `leagueasymode run`, which
+the app starts, fetches the missing games from there by itself (the owner, 2026-12-22: "It still
+should upload games even if it wasn't active as soon as I come back / start it back up"). It does so
+whenever it records (`LEAGUEASYMODE_RECORD_WHILE_RUNNING`); `leagueasymode record` does not.[^missed-games]
+
+**Not yet seen working with a real League client.** It was built against the answers in the owner's
+47 recordings and a stand-in client made in their shape. The list of games by PUUID, the game's own
+answer and its timeline are in those recordings. Four things are not, and are taken on trust:
+`/lol-summoner/v1/current-summoner`, which gives the PUUID; the same list with `current-summoner` in
+the PUUID's place, asked for when the first gives none; the list's pages after the first; and how
+far back the list goes. An answer in another shape fetches nothing, says so on the status page, and
+is asked for again later.
+
+**When.** Once a minute it looks whether the client runs, and catches up once with each start of the
+client, never while anything listens on the game's port. A game that starts in the middle stops it
+before its next question; it goes on within a minute of that game's end. A game that ends just before
+the client is found may not be in the list yet: it is fetched at the next start of the app or the
+client.
+
+**Which games.** A game is missed when no recording is of it. A recording says which game it is of
+by the id in the client's gameflow session, which the recorder asks for first: all 47 recordings hold
+it, and it is the id of the game's own answer in the 45 that hold one. Where the client gave no id, or
+the file is gone and only `sent-games.json` names it, its start tells: it is of the last game created
+before it started, if it started before that game was over, that is between a minute before the
+game's `gameCreation` and five minutes after its end by the client's clock. No game older than the
+first recording is fetched; for a player without a recording, none older than the first time the app
+looked. The list is read 20 games at a time until a page brings nothing new or is older than that,
+and at most 200 games are fetched at once.
+
+Held on 2026-12-22 against the 47 recordings, the 45 with their own game's answer were all taken for
+recorded, and with its own recording left out exactly that game was missed in 44 of the 45 (the other
+was recorded in two parts). The id matters when the list does not hold the next game, not yet or
+never: by the start alone the next game's recording would then have hidden 16 of the 45.
+
+Three limits follow. A game recorded on another Mac counts as missed on this one, so it is fetched
+too. The history lists every mode, so Practice Tool games, custom games and remakes are fetched as
+well: their `gameType`, `gameMode` and length say so. And the player is whoever is signed in to the
+client: with another account signed in, a second one of the owner's or a guest's, that account's
+games since the first recording here are fetched and sent too, wherever they were played, and
+nothing in a copy sent or on the status page says that they are of another account.
+
+**How gently.** One question at a time, at least a second apart: one for each 20 games of the list,
+two for each missed game, the latest game first. What the client does not give is left for a later
+try, after 10 minutes (a minute when it gave no list at all), then twice as long each time, up to an
+hour; a game that did not come is asked for after those that did not less often. After five games in
+a row whose answer does not come it stops asking for that time. A game is kept without its timeline
+once the client has said twice that it has none, or has not given it five times in all: an answer
+too late, an error of the client's own and a connection broken off do not say that there is none.
+
+**What is kept.** A file a game in `missed-games/`, a folder of its own in the recordings' folder:
+`missed-<gameCreation in UTC>.jsonl.xz`, in the format above, written whole or not at all. It has
+four lines: the start, which is the game's `gameCreation`; the game's answer
+(`/lol-match-history/v1/games/<id>`); its timeline (`/lol-match-history/v1/game-timelines/<id>`);
+and the end, which says it was fetched. Two small files lie beside them: `sent-games.json`, what was
+sent of these, and `catch-up.json`, since when a player without recordings is looked after and what
+the client did not give of which game.
+
+| A fetched game has | It does not have |
+|---|---|
+| The result, queue, mode, map, patch and length | A single answer of the game's API |
+| Each player's champion, summoner spells, runes, final items, kills, gold, damage, creep and vision score; the bans | The feed's events: Smites, item purchases, respawns as they came |
+| Each player's position, gold, experience and creep score at each minute, and the kills, structures and epic monsters | What the client gave about the players before the game: ranks and recent games |
+
+So it can feed statistics over many games (win rates, gold and creep score by minute, matchups), and
+it cannot test a live estimate: there is nothing to replay to the engine and hold against the
+truth. Nothing here takes one for a recorded game: the scoring, the trends, the replay, the refit,
+`resend` and the finishing of leftovers read the recordings' folder without the folders in it, and
+the names differ. `leagueasymode doctor <folder>/missed-games` reads them and finds no damage, but
+prints `?` for the mode, the map and the patch, which it looks for in the live answers.
+
+**On the status page** "Missed games" says what it waits for, how many games were fetched and since
+when, or what the client did not give. If the client's list ends after the first recording, it says
+so: "the League client lists no game before 4 November". The games before that are out of reach. A
+listed game whose id, creation or length is not worded as in the recordings cannot be fetched: the
+part is a problem then, "1 game in the League client's list could not be read", until it can be.
+
 # Anonymized copies
 
 A recording holds other players' names, so only an anonymized copy is committed:
@@ -156,13 +285,29 @@ A recording holds other players' names, so only an anonymized copy is committed:
 - Every Riot ID, summoner name, PUUID, account and summoner number and game id becomes a pseudonym,
   the same one everywhere: the scoreboard's first player is `Player 1` in the scoreboard, the kill
   feed and the client's answers alike, and a tag line becomes `ANON`.
-- Game content (champion, item, rune and spell names and their texts, turret names) is left alone,
-  so a player named like a champion does not rename the champion.
+- A number is an identity only under the fields that hold one (`NUMBER_ID_FIELDS`), and zero and
+  below never are. Until 2026-12-22 the account number 0, which match history gives every other
+  player, had a pseudonym, and every 0 of a copy became 13 or 14: the copies sent before then are
+  damaged for good, and only a new copy of the raw recording repairs one ("Sending the games again", below).
+- Game content (champion, item, rune and spell names and their texts, turret names) is left alone.
+  The game writes a champion's name where another player's name would be, so in the game's own
+  answers a champion's name is not a player's; in the client's answers the same letters are a name,
+  and are replaced. A name is replaced whole only where names are written. A PUUID, a token or a
+  long number known to be someone's is searched for in game content all the same: a field not known
+  yet may be called `id`, as an item's is.
+- The gameflow session's server address and spectator key are blanked, and so is every JWT, whose
+  text names the game and the account.
 - The copy is searched again for every identity. `leagueasymode anonymize` fails closed: one found
-  anywhere stops it with the JSON Pointer of where, and nothing is written. Sending games and the
-  problem report do not (`is_strict=False`): the copy keeps it, and the log gives only the pointer,
-  never the name (the owner, 2026-10-29: "i dont care about player names being anonmized tbh").
-  A new field holding a name still belongs in `anonymize.py`.
+  anywhere stops it with the kind and the JSON Pointer of where, and nothing is written. Sending
+  games and the problem report do not (`is_strict=False`): the copy keeps it, and the log gives only
+  the pointer, once for each place, never the name (the owner, 2026-10-29: "i dont care about player
+  names being anonmized tbh"). A new field holding a name still belongs in `anonymize.py`. Riot's own
+  files (`GAME_CONTENT_FIELDS`) are not searched, nor is anything searched for a player called like
+  a champion: nothing in a text tells the two apart.
+- A game still being recorded, as in a problem report, is copied as it stands when the copy starts:
+  a line the recorder adds meanwhile is not in it.
+- A copy is never anonymized again, never written over its own recording, and replaces a leftover of
+  the same name whole. A game takes seconds.
 
 `recordings/` and `*.lgrec` are in `.gitignore`.
 
@@ -170,19 +315,64 @@ A recording holds other players' names, so only an anonymized copy is committed:
 
 The owner (2026-10-28) wanted the games played with the overlay to reach the scoring without a step
 of theirs, in a private repository of their own: `NickHarder/LeagueasyMode-recordings`
-(`LEAGUEASYMODE_SEND_GAMES_TO`; empty sends nothing).[^sender] `leagueasymode run` sends every
+(`LEAGUEASYMODE_SEND_GAMES_TO`; empty sends nothing, wherever it is left empty).[^sender] A sending
+setting that is refused, a misspelled name close to one (in a settings file or in the environment,
+or one without its `LEAGUEASYMODE_` in a settings file), or a settings file that cannot be read,
+which may have turned sending off, sends nothing either, and "Sending games" says why. `leagueasymode run` sends every
 finished recording not yet sent when it starts and after each game, and "Send games now" on the
 status page sends a round at once. Only an anonymized copy is sent, as above, to
-`games/<name>-anonymized.jsonl.xz` through GitHub's contents API. A name the anonymizer could not
+`games/<name>-anonymized.jsonl.xz` through GitHub's contents API. The games fetched from the match
+history go after the recordings in the same round, by the same anonymizer, to
+`missed-games/<name>-anonymized.jsonl.xz`, and a round starts as soon as some were fetched. What was
+sent of them is in a `sent-games.json` of their own, in `missed-games/`: an older build refuses a
+log with a field it does not know, and would send every game again. After weeks without the app a
+round can hold many small files, so GitHub is given 60 a minute at most: it refuses more than 80 (its
+[limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), as a web
+search quoted them on 2026-12-22; not tried). A name the anonymizer could not
 remove no longer withholds a game (until 2026-10-29 it did, and the owner's game of 18:07 that day
-was held back that way); only a game that cannot be read is withheld, and tried again only by the
-next build. `sent-games.json` beside the
-recordings lists what was sent, what was withheld and by which build. A recording stays open after its game
+was held back that way); only a game that cannot be read, or an anonymized copy lying among the
+recordings, is withheld, and tried again only by the next build. A disk with no room for the copy
+withholds nothing: the round stops, the status page says "Could not write a copy of a game (the disk
+is full)", and the next round tries again. An engine asked to stop gives up the copy it is making at
+the next line, and sends that game when it starts again. Only GitHub's 422 for a file already there
+counts as sent; every other refusal is said as it is, and tried again. `sent-games.json` beside the
+recordings lists what was sent, what was withheld and by which build.
+
+A round that failed is followed by another by itself while the engine runs, so an app opened before
+the network is up sends its games once it is:[^sending-retries]
+
+| How the last round ended | The next one starts |
+|---|---|
+| The network, GitHub or the disk refused | After 1 minute, then 5, then 15, then every 30, until one goes through |
+| No GitHub token, and games wait | After 30 minutes, and every 30 after that |
+| A game began, and the round gave way to it | Once that game is over |
+| Nothing is left to send, or only withheld games | Not by itself |
+| Sending is turned off, or its setting is refused | Not by itself |
+
+A round for any other reason (a new game, the button, a problem report) counts, and the pauses
+start anew after it. None is started this way while a game is running, since making a copy takes
+seconds of one core: one that is due then starts once the game is over. For the same reason every
+round the engine starts by itself, also at its own start and after a game, stops between two copies
+once a game is running, and says how many are "still to go"; "Send games now" goes on through a
+game. A game runs for this while anything answers on its port: also one that loads, is slow, or
+answers what the engine cannot read. Where the status page's line
+says that the games are sent again later, it says when: "trying again in 5 minutes", "trying again
+once the game is over". A Mac that wakes up starts the pauses anew: the first round comes a minute
+later, once its network is likely back, and not at the moment of waking, when it is not. While a
+round sends, the line counts: "Sending games to …: 12 of 47 sent".
+
+A recording stays open after its game
 until the client gives the match timeline, up to ten minutes; an app quit or updated in that
 time left it open, so it never counted as finished, and none of the owner's ARAM and Swiftplay
 games was sent (the problem report of 2026-10-29: "Nothing new to send", none withheld). Each
-round now first closes a recording left untouched for 20 minutes: its whole lines kept, a last
-line saying it was closed later, and compressed (`close_stale_recordings`). A problem report lists
+round now first closes a recording that no engine holds and that was left untouched for 20 minutes:
+its whole lines kept, a last line saying it was closed later, and compressed
+(`close_stale_recordings`). One the disk has no room to close is a refusal of the disk's, tried
+again like the others: "1 recording is not closed yet (the disk is full): trying again in 1 minute".
+So is one that no engine holds but was touched within those 20 minutes, which is what a recorder
+that stopped on an error leaves, on a full disk for one; no round follows such a recording as it
+follows a finished one, so the error asks for one itself. A file that is no recording is passed over.
+A problem report lists
 the recordings' folder, by file name, size and time. The status page's "Sending games" says what happened.
 
 It needs a GitHub token that may write to that repository, once:
@@ -190,10 +380,18 @@ It needs a GitHub token that may write to that repository, once:
 1. Create the repository, private, at <https://github.com/new>, named `LeagueasyMode-recordings`.
 2. Make a fine-grained token at <https://github.com/settings/personal-access-tokens/new>:
    repository access "Only select repositories", that repository alone; permissions, Contents
-   "Read and write"; nothing else.
+   "Read and write"; nothing else. Choose under "Expiration" how long it lasts, up to a year or
+   without an end, and note the day.
 3. Keep it in the Keychain: in Terminal, `security add-generic-password -s LeagueasyMode-GitHub -a
    recordings -w`, which asks for the token twice and keeps it out of the shell's history.
-4. Restart the app: the games already recorded go first.
+4. Restart the app, or press "Send games now" on the status page: the games already recorded go
+   first. Without either they go within half an hour, once no game is running.
+
+When the token ends, GitHub refuses every game: they stay on the Mac, and only the status page
+("Status" in the menu) says so, as "GitHub refused the token (401)". A problem report does not arrive
+either, for it goes the same way. Make a new token as in step 2 and put it in the old one's place with
+`security add-generic-password -U -s LeagueasyMode-GitHub -a recordings -w`; the next round,
+within half an hour unless a game is running, sends every game that waited.
 
 A recording the engine stopped in the middle of, which stays plain without its end, is compressed
 when the engine starts again and sent like the others; the reader skips its last line if a crash
@@ -201,11 +399,71 @@ cut it off. The engine's crash reports, in `crash-reports/` beside the recording
 repository's `crash-reports/` (`crash_reports.py`), and each problem report the app asks for, in
 `reports/report-<time>/`, to its `reports/` (`problem_report.py`; `macos-app.md`): `report.json`,
 the end of the engine's log and the last run's, and the game so far, anonymized. A name the engine
-saw in a game's answer, and the home folder, are taken out of the note and the logs.
+saw in a game's answer, and the home folder, are taken out of the note and the logs. The names of
+the run before are not known any more, so the last run's log goes without what may hold one: its
+errors keep their kind and the code they passed through, not their message. The whole of it stays
+on the Mac, as `engine.1.log` (`macos-app.md`, "Which build, and the engine's log").
 
 The token is read from the Keychain for each round (`LEAGUEASYMODE_GITHUB_TOKEN` is read instead,
 off a Mac), and is never written anywhere, shown or logged. Sending is the app's only request
 beyond this Mac, League's servers, Data Dragon and the update check.
+
+# Sending the games again
+
+The copies an earlier anonymizer made are damaged for good: a true 0 cannot be told from the small
+number put in its place. The repair is a new copy of each raw recording still on this machine, put
+in the place of the damaged one:[^resend]
+
+1. `uv run leagueasymode resend` lists what would be done, and sends nothing. The first line names
+   the folder the recordings were looked for in; one that is missing, or holds no finished
+   recording, is refused by name (`LEAGUEASYMODE_RECORDINGS_DIRECTORY` moves it).
+2. `uv run leagueasymode resend --confirm` makes each copy and sends it, printing a line a game. It
+   reads the same token as the app, and fails unless every copy is up to date at the end.
+
+| Line | What it means |
+|---|---|
+| `copy replaced` | The repository had another copy; this one took its place. |
+| `sent` | The repository had none. |
+| `its copy was this one already` | Nothing was put: the two are the same. |
+| `left out, could not be read` | The recording itself is cut short or damaged; its copy stays as it is. |
+| `left out, already an anonymized copy` | A copy lies among the recordings; none is made of it. |
+| `stopped here: …` | GitHub refused, or the disk has no room for the copy: the rest waits for the next run. |
+| `sent, but its recording is not on this machine any more: …` | Nothing to make a new copy from; the damaged one stays. |
+
+- **Nothing is deleted.** Each copy replaced is one new commit on that game's file, and the copy it
+  replaces stays in the repository's history. No other file is asked for or changed, and the raw
+  recordings are only read.
+- **Ctrl-C is safe, and so is a second run.** `resent-games.json` beside the recordings lists the
+  games done, for this version of the anonymizer and this repository; the next run leaves them alone
+  and goes on with the rest. A game stopped between GitHub's taking it and the note of it here is
+  found to be the same copy, and makes no second commit.
+- **A trial on another repository** (`LEAGUEASYMODE_SEND_GAMES_TO=<owner>/<name>` before the
+  command) does not count for the real one. `sent-games.json` does not tell the two apart: a game
+  only the trial sent is one the app takes for sent, until `resend --confirm` runs on the real one.
+
+The app never replaces a copy by itself: a copy already in the repository counts as sent. `resend`
+leaves the fetched games alone: their copies were never made by the older anonymizer.
+
+# Looking recordings over
+
+`uv run leagueasymode doctor <file or folder>` prints a line for each recording, raw or copy: its
+mode, queue, map, patch and length, whether the timeline, the end-of-game block and the game's
+details are in it, the events the game sent, how it ended, and its damage signs. A last line counts
+them, and the command fails when there is any. Run on a clone of the games' repository
+(`<clone>/games`), it says which copies still need to be replaced.[^doctor]
+
+| Damage sign | What it means |
+|---|---|
+| `no integer zero in the live snapshots` | Every 0 was replaced with a pseudonym's number, so kills, deaths, creep score, event ids and prices are wrong. No score from this copy can be trusted. |
+| `<n> champion aliases read "Player N"` | Champions' names were taken for players', so players cannot be paired with the game's details. |
+| `the server address or spectator key is kept` | In a copy only: the game server's address or the key to watch the game was not blanked. The data is right. |
+| `a JWT is kept` | In a copy only: the chat token was not blanked; it names the real game and account. The data is right. |
+| `cannot be read` | The file is cut short, damaged or no recording. |
+
+The first four are what an earlier anonymizer left; sending the game again clears them, when its
+raw recording is still there. A raw recording holds its server address and token as the game wrote
+them, and that is no damage. `ended: no last line (cut off)` is none either: the engine was stopped
+in the middle.
 
 [^file-format]: `src/leagueasymode/recording/file_format.py`
 [^delta]: `src/leagueasymode/recording/delta.py`
@@ -214,6 +472,13 @@ beyond this Mac, League's servers, Data Dragon and the update check.
 [^riot-tls]: `src/leagueasymode/riot_tls.py`
 [^anonymize]: `src/leagueasymode/recording/anonymize.py`
 [^sender]: `src/leagueasymode/recording/sender.py`
+[^sending-retries]: `src/leagueasymode/recording/sending_retries.py`
+[^resend]: `src/leagueasymode/recording/resend.py`
+[^missed-games]: `src/leagueasymode/missed_games.py`
+[^writer]: `src/leagueasymode/recording/writer.py`
+[^doctor]: `src/leagueasymode/doctor.py`
+[^objective-rules-check]: `src/leagueasymode/objective_rules_check.py`
+[^game-trends]: `src/leagueasymode/game_trends.py`
 [^scoring]: `src/leagueasymode/scoring.py`
 [^refit]: `src/leagueasymode/refit.py`
 [^accuracy-history]: `src/leagueasymode/accuracy_history.py`

@@ -19,11 +19,12 @@ from typing import Final
 
 from pydantic import JsonValue
 
+from leagueasymode.clock_text import game_time_text
 from leagueasymode.roast.client_game import ClientGame, share_exhibits
 from leagueasymode.roast.client_json import as_flag, as_list, as_object, as_text, as_whole_number
 from leagueasymode.roast.exhibits import Exhibit, ExhibitLedger, ExhibitSource
 from leagueasymode.roast.last_game import PLAYERS_PER_TEAM, LastGameRoast
-from leagueasymode.roast.numbers import format_clock, format_count
+from leagueasymode.roast.numbers import format_count
 from leagueasymode.roast.players import RoastPlayer
 
 # The counters a case needs: the exhibit's name, the stats field, and its unit, as `client_game`.
@@ -172,7 +173,7 @@ def _counter_exhibits(
                 key=f"time_dead/p{player.participant_id}",
                 label=f"Time {player.champion} spent dead",
                 value=seconds_dead,
-                display=format_clock(seconds_dead),
+                display=game_time_text(seconds_dead),
                 unit="dead",
                 source=ExhibitSource(kind="game", path=f"{player_path}.stats.{TIME_DEAD_FIELD}"),
                 participant_id=player.participant_id,
@@ -206,7 +207,7 @@ def _game_length(stats: dict[str, JsonValue]) -> Exhibit | None:
         key="game_length",
         label="How long the game lasted",
         value=seconds,
-        display=format_clock(seconds),
+        display=game_time_text(seconds),
         unit="game clock",
         source=ExhibitSource(kind="game", path="gameLength"),
     )

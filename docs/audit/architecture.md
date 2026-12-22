@@ -4,7 +4,7 @@ title: "Architecture"
 description: How the engine, the widgets and the macOS app are layered, where each file on the Mac is written, which League APIs the code relies on and which of them a real recording has confirmed, and how the engine-to-page contract is held.
 tags: [audit, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-11-04T13:52:54Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T15:18:47Z }
 ---
 
 # Architecture audit
@@ -69,6 +69,8 @@ The application directory is `~/Library/Application Support/LeagueasyMode`
 | `patch-data/<patch>/` | `data_dragon.py:521`, `:828` | `mkstemp` + rename |
 | `recordings/*.jsonl` → `*.jsonl.xz` | `recording/writer.py` (append, then `compress_recording` `:166`) | `.partial` + rename |
 | `recordings/sent-games.json` | `recording/sender.py:52`, `:494` | `mkstemp` + rename |
+| `recordings/missed-games/missed-*.jsonl.xz`, `catch-up.json` (since 2026-12-22) | `missed_games.py` | `write_whole` |
+| `recordings/missed-games/sent-games.json` (since 2026-12-22) | `recording/sender.py` | `mkstemp` + rename |
 | `recordings/crash-reports/` | `crash_reports.py:161`, directory from `cli.py:981` | direct write |
 | `recordings/reports/report-<time>/` | `problem_report.py:136` | direct write |
 | `settings.env` | read only (`config.py:33`). Nothing in the code writes it. | — |
@@ -177,5 +179,6 @@ The application directory is `~/Library/Application Support/LeagueasyMode`
 | Static | ruff, mypy, `check_python_rules.py`, pip-audit, gitleaks, okf bundle, skills | CI, one job each |
 
 `.github/workflows/ci.yml` runs every job on every pull request, with no path filter. A push to
-`main` publishes a prerelease that the app installs, after all jobs pass except `macos-app`
-(which `prerelease` re-runs itself).
+`main` publishes a prerelease that the app installs, after every job passes (since 2026-12-22 the
+secrets scan and `macos-app` too). The dependencies are also audited weekly
+(`dependency-audit.yml`).

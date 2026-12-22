@@ -14,6 +14,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from leagueasymode.clock_text import game_time_text
 from leagueasymode.roast.client_json import (
     as_flag,
     as_list,
@@ -23,7 +24,7 @@ from leagueasymode.roast.client_json import (
 )
 from leagueasymode.roast.client_timeline import timeline_exhibits
 from leagueasymode.roast.exhibits import Exhibit, ExhibitLedger, ExhibitSource
-from leagueasymode.roast.numbers import format_clock, format_count, format_percent
+from leagueasymode.roast.numbers import format_count, format_percent
 from leagueasymode.roast.players import RoastPlayer
 from leagueasymode.roast.rules import LaneRules
 
@@ -311,7 +312,7 @@ def _scoreboard_exhibits(
                         if unit == "dead"
                         else f"{champion}'s longest life",
                         value=seconds,
-                        display=format_clock(seconds),
+                        display=game_time_text(seconds),
                         unit=unit,
                         source=ExhibitSource(
                             kind="game", path=f"participants[{index}].stats.{field_name}"
@@ -509,7 +510,7 @@ def _game_exhibits(
                 key="game_length",
                 label="How long the game lasted",
                 value=duration_seconds,
-                display=format_clock(duration_seconds),
+                display=game_time_text(duration_seconds),
                 unit="game clock",
                 source=ExhibitSource(kind="game", path="gameDuration"),
             )

@@ -6,7 +6,9 @@
  * the player to paste, and that player's next line takes its place; nothing is sent to chat.
  *
  * It shows only after the page saw a game end, and only a case kept after that, so an older game's
- * case never shows; it goes when the player closes it or the next game starts. The quick case's
+ * case never shows; it goes when the player closes it or the next game starts. Until the game's
+ * case is kept it is asked for every 5 seconds for a minute, then every 30 seconds, for the case
+ * is kept only once the player leaves the victory screen, and for many games never. The quick case's
  * lines are asked for again until the full case replaces them. Inside the macOS app the app copies
  * the line and says so in its toast (`PickedRoastLine`); in a browser the clipboard takes it.
  */
@@ -18,6 +20,10 @@ const SUGGESTIONS_PATH = "/roast-suggestions";
 // Asked for this often until the game's case is kept, for this long at most.
 const WAITING_MILLISECONDS = 5000;
 const LONGEST_WAIT_MILLISECONDS = 10 * 60 * 1000;
+// After this long without a case it is asked for less often. A case kept later still shows, at
+// most half a minute late; a game that keeps none is asked about 30 times, not 120.
+const EAGER_WAIT_MILLISECONDS = 60 * 1000;
+const PATIENT_WAITING_MILLISECONDS = 30 * 1000;
 // A quick case's lines are asked for again this often, until the full case replaces them.
 const QUICK_CASE_MILLISECONDS = 15000;
 // A case kept this long before the page saw the game end is still this game's: the clocks agree to
@@ -133,8 +139,9 @@ async function askForSuggestions(): Promise<void> {
     }
     return;
   }
-  if (suggestions === null && Date.now() - gameEndedAtMilliseconds < LONGEST_WAIT_MILLISECONDS) {
-    askSoon(WAITING_MILLISECONDS);
+  const waitedMilliseconds = Date.now() - gameEndedAtMilliseconds;
+  if (suggestions === null && waitedMilliseconds < LONGEST_WAIT_MILLISECONDS) {
+    askSoon(waitedMilliseconds < EAGER_WAIT_MILLISECONDS ? WAITING_MILLISECONDS : PATIENT_WAITING_MILLISECONDS);
   }
 }
 

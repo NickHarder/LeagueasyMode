@@ -95,3 +95,34 @@ public enum MarkRequest {
         return request
     }
 }
+
+/// What the app does with the marking hot keys now.
+public enum MarkHotKeyChange: Equatable, Sendable {
+    /// Register them: a game has started.
+    case register
+    /// Let them go: the game is over.
+    case unregister
+    /// Leave them as they are.
+    case keep
+}
+
+/// When the marking keys (⌃⌥1 to 5, ⌃⌥F, ⌃⌥D, ⌃⌥R) are the app's: only while a game runs. A hot
+/// key is taken from every other app while it is registered, and before this they were registered
+/// from the app's start to its end, so a window manager's ⌃⌥ shortcuts did nothing while the app
+/// ran, game or no game.
+public enum MarkHotKeys {
+    /// Returns what to do with the marking keys.
+    ///
+    /// - Parameters:
+    ///   - isGameRunning: Whether League's game app runs or its window is on screen.
+    ///   - areRegistered: Whether the app holds the keys now.
+    /// - Returns: `.register` when a game runs without them, `.unregister` when they are held
+    ///   with no game, else `.keep`.
+    public static func change(isGameRunning: Bool, areRegistered: Bool) -> MarkHotKeyChange {
+        switch (isGameRunning, areRegistered) {
+        case (true, false): .register
+        case (false, true): .unregister
+        default: .keep
+        }
+    }
+}

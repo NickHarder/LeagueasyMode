@@ -5,9 +5,28 @@
 
 export type PartState = "ok" | "waiting" | "problem" | "off";
 
+/** The parts, in the order the report lists them. */
+export const PART_KEYS = [
+  "game",
+  "client",
+  "patch",
+  "players",
+  "recording",
+  "timeline",
+  "missed",
+  "scoring",
+  "settings",
+  "models",
+  "tuning",
+  "sending",
+  "errors",
+] as const;
+
+export type PartKey = (typeof PART_KEYS)[number];
+
 /** One part of what the engine sees. */
 export interface StatusPart {
-  readonly key: string;
+  readonly key: PartKey;
   readonly title: string;
   readonly state: PartState;
   readonly detail: string;
@@ -40,6 +59,8 @@ export const STATE_NAMES: Readonly<Record<PartState, string>> = {
   off: "Off",
 };
 
+const KNOWN_PART_KEYS: ReadonlySet<string> = new Set(PART_KEYS);
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -60,6 +81,7 @@ function isStatusPart(value: unknown): value is StatusPart {
   return (
     isRecord(value) &&
     typeof value["key"] === "string" &&
+    KNOWN_PART_KEYS.has(value["key"]) &&
     typeof value["title"] === "string" &&
     isPartState(value["state"]) &&
     typeof value["detail"] === "string" &&

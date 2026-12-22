@@ -8,8 +8,8 @@ a main or a one-trick (`inference/intel.py`), whom the lookups read timelines fo
 positions' (`inference/positions.py`), and the estimators' priors and the season's numbers that
 recordings will correct: experience rates, dragon timings, trips to base, gold, the monsters'
 health and Smite's damage, the build path's weights, the You panel's thresholds, and the roast's
-(`roast/rules.py`): the lane thresholds, the verdict's counts and the chat line's length. This
-module gathers them under one name each.
+(`roast/rules.py`): the lane thresholds, the verdict's counts and the chat line's length, and how
+many unanswered polls end a game (`game_api.py`). This module gathers them under one name each.
 
 `tuning.json` in the application's directory (`LEAGUEASYMODE_TUNING` moves it) names only what it
 changes; anything it leaves out keeps its default. `leagueasymode tuning` prints every value the
@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from leagueasymode.atomic_write import write_whole
 from leagueasymode.engine_status import StatusBoard
+from leagueasymode.game_api import PollingRules
 from leagueasymode.inference.backs import BackRules
 from leagueasymode.inference.build_path import BuildRules
 from leagueasymode.inference.callouts import CalloutRules
@@ -61,6 +62,7 @@ class Tuning(BaseModel):
     build_path: BuildRules = Field(default_factory=BuildRules)
     you: YouRules = Field(default_factory=YouRules)
     roast: RoastRules = Field(default_factory=RoastRules)
+    polling: PollingRules = Field(default_factory=PollingRules)
 
 
 DEFAULT_TUNING: Final = Tuning()
@@ -77,13 +79,15 @@ def load_tuning(tuning_path: Path) -> tuple[Tuning, str | None]:
         problem as `place.in.file: problem`, the places of the file where it went wrong.
     """
     try:
-        file_text = tuning_path.read_text()
+        # As bytes: a file saved in another encoding is then a problem of the file, said like
+        # any other, where decoding it here would stop the engine at its start.
+        file_bytes = tuning_path.read_bytes()
     except FileNotFoundError:
         return Tuning(), None
     except OSError as error:
         return Tuning(), f"the file: {type(error).__name__}"
     try:
-        return Tuning.model_validate_json(file_text), None
+        return Tuning.model_validate_json(file_bytes), None
     except ValidationError as error:
         problems = [
             f"{'.'.join(str(place) for place in problem['loc']) or 'the file'}: {problem['type']}"

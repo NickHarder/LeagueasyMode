@@ -20,6 +20,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
+from leagueasymode.atomic_write import write_whole
 from leagueasymode.build_info import build_label
 from leagueasymode.engine_status import StatusBoard
 
@@ -29,6 +30,8 @@ CRASH_REPORTS_FOLDER: Final = "crash-reports"
 MOST_REPORTS: Final = 20
 # How long a job waits before it is started again, so that one failing at once does not spin.
 RESTART_PAUSE_SECONDS: Final = 5.0
+# The longest such wait, reached when the same error has come back six times in a row.
+MOST_RESTART_PAUSE_SECONDS: Final = 300.0
 # The places a file's path is cut after, from the most telling: this package, an installed one,
 # the standard library.
 PATH_MARKERS: Final = ("/site-packages/", "/lib/python3.12/", "/lib/python3.13/")
@@ -134,7 +137,10 @@ class ErrorReporter:
         self._error_count = 0
 
     def report(self, where: str, error: BaseException) -> None:
-        """Report one error.
+        """Report one error; never raises, so that reporting cannot stop the job that erred.
+
+        A report that cannot be written (a full or read-only disk) is logged and shown on the
+        status page, and written when its error comes again and the folder takes it.
 
         Args:
             where: The job it happened in, in words.
@@ -144,22 +150,48 @@ class ErrorReporter:
         self._error_count += 1
         report = crash_report(where, error, now=self.clock())
         last_frame = report.frames[-1] if report.frames else "an unknown place"
+        signature = (where, report.error_type, tuple(report.frames))
+        is_new_kind = signature not in self._seen and len(self._seen) < MOST_REPORTS
+        write_problem = self._write_problem(report) if is_new_kind else None
+        if is_new_kind and write_problem is None:
+            self._seen.add(signature)
         if self.status is not None:
             self.status.set_part(
                 "errors",
                 "problem",
                 f"{self._error_count} so far; the last in {where}: {report.error_type} at "
-                f"{last_frame}",
+                f"{last_frame}"
+                + (
+                    f"; its report could not be written ({write_problem})"
+                    if write_problem is not None
+                    else ""
+                ),
             )
-        signature = (where, report.error_type, tuple(report.frames))
-        if signature in self._seen or len(self._seen) >= MOST_REPORTS:
-            return
-        self._seen.add(signature)
-        write_crash_report(self.directory, report)
+
+    def _write_problem(self, report: CrashReport) -> str | None:
+        """Write a report, and return what kept it from being written.
+
+        Args:
+            report: The report.
+
+        Returns:
+            None when it is written; otherwise the kind of error that kept it from the disk.
+        """
+        try:
+            write_crash_report(self.directory, report)
+        except OSError as write_error:
+            # Only the kind is logged: the message names a folder of the player's.
+            logger.warning(
+                "could not write the crash report of %s: %s",
+                report.where,
+                type(write_error).__name__,
+            )
+            return type(write_error).__name__
+        return None
 
 
 def write_crash_report(directory: Path, report: CrashReport) -> Path:
-    """Write a report to its own file in the crash reports' folder.
+    """Write a report to its own file in the crash reports' folder, whole or not at all.
 
     Args:
         directory: The folder.
@@ -167,12 +199,14 @@ def write_crash_report(directory: Path, report: CrashReport) -> Path:
 
     Returns:
         The file.
+
+    Raises:
+        OSError: The folder or the file cannot be written.
     """
-    directory.mkdir(parents=True, exist_ok=True)
     stamp = report.happened_at.strftime("%Y-%m-%dT%H-%M-%SZ")
     same_second_count = len(list(directory.glob(f"crash-{stamp}-*.json")))
     report_path = directory / f"crash-{stamp}-{same_second_count + 1}.json"
-    report_path.write_text(report.model_dump_json(indent=2) + "\n")
+    write_whole(report_path, report.model_dump_json(indent=2) + "\n")
     return report_path
 
 
@@ -183,23 +217,51 @@ async def keep_running(
     stop_requested: asyncio.Event,
     *,
     restart_pause_seconds: float = RESTART_PAUSE_SECONDS,
+    most_restart_pause_seconds: float = MOST_RESTART_PAUSE_SECONDS,
 ) -> None:
     """Run a job until it ends or a stop is requested, starting it again after each error.
+
+    While the same error comes back, the wait before the next start doubles, up to
+    `most_restart_pause_seconds`: a job that fails the same way every time (a full disk, a bug
+    met on every answer of the game) is not started every few seconds for hours, which for the
+    recorder is a new recording each time. Another error, or the same one after the job ran
+    for longer than that longest wait, is waited for as the first.
 
     Args:
         where: The job, in words, for the reports.
         job: Starts the job.
         reporter: Reports each error.
         stop_requested: Set to stop.
-        restart_pause_seconds: The wait before the job is started again.
+        restart_pause_seconds: The wait before the job is started again after a new error.
+        most_restart_pause_seconds: The longest wait, however often the same error comes back.
     """
+    event_loop = asyncio.get_running_loop()
+    last_error_kind: tuple[str, list[str]] | None = None
+    pause_seconds = restart_pause_seconds
     while not stop_requested.is_set():
+        started_at_seconds = event_loop.time()
         try:
             await job()
         except Exception as error:
             reporter.report(where, error)
+            # The same error is one of the same type raised at the same place, whichever way
+            # the job came to it.
+            error_kind = (
+                type(error).__name__,
+                code_frames(traceback.extract_tb(error.__traceback__))[-1:],
+            )
+            is_the_same_again = (
+                error_kind == last_error_kind
+                and event_loop.time() - started_at_seconds < most_restart_pause_seconds
+            )
+            pause_seconds = (
+                min(pause_seconds * 2, most_restart_pause_seconds)
+                if is_the_same_again
+                else restart_pause_seconds
+            )
+            last_error_kind = error_kind
             try:
-                await asyncio.wait_for(stop_requested.wait(), timeout=restart_pause_seconds)
+                await asyncio.wait_for(stop_requested.wait(), timeout=pause_seconds)
             except TimeoutError:
                 continue
         else:

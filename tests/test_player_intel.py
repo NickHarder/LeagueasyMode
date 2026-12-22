@@ -4,13 +4,18 @@ from pathlib import Path
 from typing import Final
 
 import aiohttp
+import pytest
 from aiohttp import web
 from pydantic import JsonValue
 
 from game_payloads import (
+    ARAM_MAYHEM_QUEUE_ID,
+    ARAM_QUEUE_ID,
     CHAMPION_IDS,
     DEFAULT_PLAYERS,
+    RANKED_SOLO_QUEUE_ID,
     PastGame,
+    PlayerSeed,
     all_game_data,
     champion_summary,
     gameflow_session,
@@ -25,17 +30,21 @@ from leagueasymode.cli import run_overlay
 from leagueasymode.config import Settings
 from leagueasymode.engine import OverlayEngine, compute_overlay_state
 from leagueasymode.game_api import GameApiClient
-from leagueasymode.inference.intel import player_intel
+from leagueasymode.game_state import ScoreboardPlayer
+from leagueasymode.inference.intel import player_intel, queue_record_of
 from leagueasymode.inference.rift_map import RIFT_MAP
 from leagueasymode.jungle_starts import FourMinuteSides, JungleStarts
 from leagueasymode.league_client import LeagueClient
-from leagueasymode.overlay_state import OverlayState, RankedStanding
+from leagueasymode.overlay_state import OverlayState, PlayerCard, QueueRecord, RankedStanding
 from leagueasymode.player_intel import (
     PLAYER_LOOKUP_PATH_PREFIXES,
     EarlyGame,
     LookupRules,
     PlayerRecord,
+    PlayerRecords,
+    QueueGame,
     RecentGame,
+    games_off_the_rift_of,
     history_position,
     jungle_timeline_paths,
     load_player_records,
@@ -521,18 +530,22 @@ def test_the_intel_says_a_players_usual_creep_score_and_gold_at_ten_minutes() ->
 
 
 def fake_league_client(
-    requested_paths: list[str], failing_puuids: set[str], *, with_vi_jungling: bool = False
+    requested_paths: list[str],
+    failing_puuids: set[str],
+    *,
+    with_vi_jungling: bool = False,
+    zed_past_games: JsonValue | None = None,
+    queue_id: int = RANKED_SOLO_QUEUE_ID,
+    players: tuple[PlayerSeed, ...] = DEFAULT_PLAYERS,
 ) -> web.Application:
     application = web.Application()
-    history_by_puuid = {
-        puuid_of(seed): match_history(puuid_of(seed), []) for seed in DEFAULT_PLAYERS
-    }
-    history_by_puuid[puuid_of(ZED)] = zed_history()
+    history_by_puuid = {puuid_of(seed): match_history(puuid_of(seed), []) for seed in players}
+    history_by_puuid[puuid_of(ZED)] = zed_past_games or zed_history()
     if with_vi_jungling:
         history_by_puuid[puuid_of(VI_SEED)] = vi_history()
 
     async def session_route(_request: web.Request) -> web.Response:
-        return web.json_response(gameflow_session())
+        return web.json_response(gameflow_session(queue_id=queue_id, players=players))
 
     async def summary_route(_request: web.Request) -> web.Response:
         return web.json_response(champion_summary())
@@ -568,7 +581,7 @@ def fake_league_client(
     return application
 
 
-async def test_each_player_is_looked_up_once_and_kept_for_the_next_game() -> None:
+async def test_each_player_is_looked_up_once_and_not_again_while_known() -> None:
     requested_paths: list[str] = []
     cache: dict[str, PlayerRecord] = {}
     async with (
@@ -640,6 +653,168 @@ async def test_cards_carry_each_players_intel_once_the_records_are_known() -> No
     assert zed_card.intel.is_off_role is True
     assert all(card.intel is not None for card in state.players)
     assert compute_overlay_state(all_game_data(600.0)).players[0].intel is None
+
+
+def aram_game(
+    champion_id: int,
+    *,
+    is_win: bool,
+    queue_id: int = ARAM_MAYHEM_QUEUE_ID,
+    duration_seconds: int = 1200,
+) -> PastGame:
+    return PastGame(
+        champion_id,
+        "MIDDLE",
+        "NONE",
+        is_win=is_win,
+        map_id=12,
+        duration_seconds=duration_seconds,
+        queue_id=queue_id,
+    )
+
+
+def zed_aram_history() -> JsonValue:
+    # Newest first: in ARAM: Mayhem three wins, one of them on Zed, a remake, and a loss on Zed;
+    # between them, a win in ARAM itself and three losses on the Rift.
+    return match_history(
+        puuid_of(ZED),
+        [
+            aram_game(ZED_ID, is_win=True),
+            aram_game(AHRI_ID, is_win=True),
+            PastGame(ZED_ID, "MIDDLE", "SOLO", is_win=False),
+            aram_game(ZED_ID, is_win=True, queue_id=ARAM_QUEUE_ID),
+            aram_game(VI_ID, is_win=False, duration_seconds=104),
+            aram_game(VI_ID, is_win=True),
+            PastGame(ZED_ID, "MIDDLE", "SOLO", is_win=False),
+            PastGame(ZED_ID, "MIDDLE", "SOLO", is_win=False),
+            aram_game(ZED_ID, is_win=False),
+        ],
+        first_game_id=ZED_FIRST_GAME_ID,
+    )
+
+
+ZED_MAYHEM_RECORD: Final = QueueRecord(
+    recent_game_count=4,
+    recent_win_count=3,
+    streak=3,
+    champion_game_count=2,
+    champion_win_count=1,
+    is_main_champion=False,
+    is_one_trick=False,
+)
+
+
+def aram_client(requested_paths: list[str], queue_id: int) -> web.Application:
+    return fake_league_client(
+        requested_paths, set(), zed_past_games=zed_aram_history(), queue_id=queue_id
+    )
+
+
+def test_games_off_the_rift_are_kept_with_their_queue_newest_first() -> None:
+    assert games_off_the_rift_of(zed_aram_history(), puuid_of(ZED)) == [
+        QueueGame(queue_id=ARAM_MAYHEM_QUEUE_ID, champion_id=ZED_ID, is_win=True),
+        QueueGame(queue_id=ARAM_MAYHEM_QUEUE_ID, champion_id=AHRI_ID, is_win=True),
+        QueueGame(queue_id=ARAM_QUEUE_ID, champion_id=ZED_ID, is_win=True),
+        QueueGame(queue_id=ARAM_MAYHEM_QUEUE_ID, champion_id=VI_ID, is_win=True),
+        QueueGame(queue_id=ARAM_MAYHEM_QUEUE_ID, champion_id=ZED_ID, is_win=False),
+    ]
+    assert len(recent_games_of(zed_aram_history(), puuid_of(ZED))) == 3
+    assert games_off_the_rift_of({"message": "not found"}, puuid_of(ZED)) == []
+
+
+def test_a_queues_record_counts_the_games_of_that_queue_alone() -> None:
+    record = player_record(puuid_of(ZED), None, zed_aram_history(), {})
+    assert record is not None
+    assert queue_record_of(record, ZED_ID, ARAM_MAYHEM_QUEUE_ID) == ZED_MAYHEM_RECORD
+    in_aram = queue_record_of(record, ZED_ID, ARAM_QUEUE_ID)
+    assert (in_aram.recent_game_count, in_aram.recent_win_count) == (1, 1)
+    never_played = queue_record_of(record, ZED_ID, 1750)
+    assert (never_played.recent_game_count, never_played.streak) == (0, 0)
+
+
+async def test_off_the_rift_each_card_carries_the_record_in_this_games_queue() -> None:
+    requested_paths: list[str] = []
+    cache: dict[str, PlayerRecord] = {}
+    async with (
+        serve(aram_client(requested_paths, ARAM_MAYHEM_QUEUE_ID)) as mayhem_url,
+        serve(aram_client(requested_paths, ARAM_QUEUE_ID)) as aram_url,
+        aiohttp.ClientSession() as session,
+    ):
+        mayhem_client = LeagueClient(session, mayhem_url, password="", tls_context=None)
+        in_mayhem = await load_player_records(mayhem_client, cache, pause_seconds=0.0)
+        paths_after_the_first = list(requested_paths)
+        aram = LeagueClient(session, aram_url, password="", tls_context=None)
+        in_aram = await load_player_records(aram, cache, pause_seconds=0.0)
+    # Two questions per player, ten players, and the timelines of Zed's three games on the Rift:
+    # the games off it ask for nothing more, nor does a later game in another queue.
+    assert len(paths_after_the_first) == 23
+    assert requested_paths == paths_after_the_first
+    zed_card = zed_card_of(12, in_mayhem)
+    assert zed_card.queue_record == ZED_MAYHEM_RECORD
+    # What the record says of the Rift is left as it was.
+    assert zed_card.intel is not None
+    assert (zed_card.intel.recent_game_count, zed_card.intel.recent_win_count) == (3, 0)
+    later_card = zed_card_of(12, in_aram)
+    assert later_card.queue_record is not None
+    assert later_card.queue_record.recent_game_count == 1
+    assert zed_card_of(11, in_mayhem).queue_record is None
+
+
+async def test_a_game_of_no_known_queue_has_no_queue_record() -> None:
+    # A custom game's queue is 0, which every custom game shares, whatever its mode.
+    async with (
+        serve(aram_client([], 0)) as client_url,
+        aiohttp.ClientSession() as session,
+    ):
+        client = LeagueClient(session, client_url, password="", tls_context=None)
+        records = await load_player_records(client, {}, pause_seconds=0.0)
+    zed_card = zed_card_of(12, records)
+    assert zed_card.intel is not None
+    assert zed_card.queue_record is None
+
+
+def zed_card_of(map_number: int, player_records: PlayerRecords) -> PlayerCard:
+    state = compute_overlay_state(
+        all_game_data(600.0, map_number=map_number), player_records=player_records
+    )
+    return next(card for card in state.players if card.champion_name == "Zed")
+
+
+@pytest.mark.parametrize(
+    ("raw_champion_name", "alias"),
+    [
+        ("game_character_displayname_MonkeyKing", "MonkeyKing"),
+        # The form 10 of the 47 recorded games send, for Seraphine (9) and Aatrox (1).
+        ("Character_Seraphine_Name", "Seraphine"),
+        ("Character_Aatrox_Name", "Aatrox"),
+        ("", "Shown Name"),
+    ],
+)
+def test_a_champions_alias_is_read_from_either_form_of_the_raw_name(
+    raw_champion_name: str, alias: str
+) -> None:
+    player = ScoreboardPlayer.model_validate(
+        {"championName": "Shown Name", "rawChampionName": raw_champion_name, "team": "ORDER"}
+    )
+    assert player.champion_alias() == alias
+
+
+async def test_a_champion_named_in_the_other_raw_form_gets_their_record() -> None:
+    async with (
+        serve(fake_league_client([], set())) as client_url,
+        aiohttp.ClientSession() as session,
+    ):
+        client = LeagueClient(session, client_url, password="", tls_context=None)
+        records = await load_player_records(client, {}, pause_seconds=0.0)
+    payload = all_game_data(600.0)
+    assert isinstance(payload, dict) and isinstance(payload["allPlayers"], list)
+    zed_payload = payload["allPlayers"][DEFAULT_PLAYERS.index(ZED)]
+    assert isinstance(zed_payload, dict)
+    zed_payload["rawChampionName"] = "Character_Zed_Name"
+    state = compute_overlay_state(payload, player_records=records)
+    zed_card = next(card for card in state.players if card.champion_name == "Zed")
+    assert zed_card.intel is not None
+    assert zed_card.intel.champion_game_count == 3
 
 
 async def test_the_engine_looks_the_players_up_when_a_game_starts() -> None:

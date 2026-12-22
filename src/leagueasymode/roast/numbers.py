@@ -1,7 +1,8 @@
 """How numbers are written, in one place: the exhibits, the lines and the validator all use it.
 
 The validator compares the numbers in a line with the numbers in the exhibits the line cites, as
-text, so every number a roast writes must come from these functions.
+text, so every number a roast writes must come from these functions, and every clock from
+`game_time_text` (`clock_text.py`).
 """
 
 import re
@@ -10,7 +11,6 @@ from typing import Final
 # A number as a roast writes one: digits, with thousands commas, a decimal point, a sign, a clock's
 # colon or a percent sign.
 NUMBER_PATTERN: Final = re.compile(r"[-+]?\d[\d,]*(?:[.:]\d+)?%?")
-SECONDS_PER_MINUTE: Final = 60
 
 
 def format_count(count: int) -> str:
@@ -47,19 +47,6 @@ def format_percent(share: float) -> str:
         The text, such as "38%".
     """
     return f"{round(share * 100)}%"
-
-
-def format_clock(total_seconds: int) -> str:
-    """Write a duration as a game clock.
-
-    Args:
-        total_seconds: The duration, in seconds.
-
-    Returns:
-        The text, such as "31:42".
-    """
-    minutes, seconds = divmod(total_seconds, SECONDS_PER_MINUTE)
-    return f"{minutes}:{seconds:02d}"
 
 
 def number_tokens(text: str) -> list[str]:

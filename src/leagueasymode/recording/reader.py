@@ -3,7 +3,7 @@
 import lzma
 from collections.abc import Iterator
 from pathlib import Path
-from typing import TextIO
+from typing import IO
 
 from pydantic import JsonValue, ValidationError
 
@@ -24,8 +24,8 @@ from leagueasymode.recording.file_format import (
 def iter_recording_lines(recording_path: Path) -> Iterator[RecordingLine]:
     """Yield each record of a recording, compressed or not, in the order it was written.
 
-    A last line cut off part way, as a crash leaves it, is skipped; a damaged line anywhere else is
-    an error.
+    A last line cut off part way, as a crash leaves it, is skipped, also when the cut falls
+    inside a character of more than one byte; a damaged line anywhere else is an error.
 
     Args:
         recording_path: A `.jsonl` or `.jsonl.xz` recording.
@@ -34,13 +34,13 @@ def iter_recording_lines(recording_path: Path) -> Iterator[RecordingLine]:
         The records, the header first.
 
     Raises:
-        RecordingFormatError: The file is not a recording, is in a newer format, or has a damaged
-            line before its last.
+        RecordingFormatError: The file is not a recording, is in a newer format, has a damaged
+            line before its last, or is a compressed file cut short or damaged.
     """
-    with _open_text(recording_path) as recording_file:
+    with _open_lines(recording_path) as recording_file:
         is_first_line = True
-        for line_number, raw_line in enumerate(recording_file, start=1):
-            is_complete_line = raw_line.endswith("\n")
+        for line_number, raw_line in enumerate(_whole_lines(recording_file, recording_path), 1):
+            is_complete_line = raw_line.endswith(b"\n")
             try:
                 record = RECORDING_LINE_ADAPTER.validate_json(raw_line)
             except ValidationError as error:
@@ -70,7 +70,8 @@ def iter_game_frames(recording_path: Path) -> Iterator[GameFrame]:
         The frames. Each payload is a separate object, which the caller may keep or change.
 
     Raises:
-        RecordingFormatError: A delta comes before any keyframe.
+        RecordingFormatError: A delta comes before any keyframe, or does not fit the answer
+            before it.
     """
     current_payload: JsonValue = None
     has_keyframe = False
@@ -81,14 +82,68 @@ def iter_game_frames(recording_path: Path) -> Iterator[GameFrame]:
         elif isinstance(record, SnapshotDelta):
             if not has_keyframe:
                 raise RecordingFormatError(f"{recording_path} has a delta before any keyframe")
-            current_payload = apply_patch(current_payload, record.operations)
+            current_payload = changed_payload(current_payload, record, recording_path)
         else:
             continue
         yield GameFrame(received_at_seconds=record.received_at_seconds, payload=current_payload)
 
 
-def _open_text(recording_path: Path) -> TextIO:
-    """Open a recording for reading as text, decompressing it when it ends in `.jsonl.xz`.
+def changed_payload(
+    previous_payload: JsonValue, change: SnapshotDelta, recording_path: Path
+) -> JsonValue:
+    """Return an answer of the game's API that a recording holds as a change to the one before.
+
+    Args:
+        previous_payload: The answer before it, whole.
+        change: What changed.
+        recording_path: The recording, for the error message.
+
+    Returns:
+        The answer, whole.
+
+    Raises:
+        RecordingFormatError: The change does not fit the answer before it, as when a line
+            between the two is missing.
+    """
+    try:
+        return apply_patch(previous_payload, change.operations)
+    except ValueError as error:
+        raise RecordingFormatError(
+            f"{recording_path} has a change that does not fit the answer before it"
+        ) from error
+
+
+def _whole_lines(recording_file: IO[bytes], recording_path: Path) -> Iterator[bytes]:
+    """Yield each line of an open recording, naming the recording when it cannot be decompressed.
+
+    Args:
+        recording_file: The open recording.
+        recording_path: The recording, for the error message.
+
+    Yields:
+        The lines, each with its line break but perhaps the last.
+
+    Raises:
+        RecordingFormatError: The compressed file is cut short, or is not xz data.
+    """
+    lines = iter(recording_file)
+    while True:
+        try:
+            raw_line = next(lines)
+        except StopIteration:
+            return
+        except (EOFError, lzma.LZMAError) as error:
+            raise RecordingFormatError(
+                f"{recording_path} cannot be decompressed: it is cut short or damaged"
+            ) from error
+        yield raw_line
+
+
+def _open_lines(recording_path: Path) -> IO[bytes]:
+    """Open a recording for reading its lines, decompressing it when it ends in `.jsonl.xz`.
+
+    The lines are read as bytes and decoded as each is parsed, so that a character cut in two at
+    the end of the file fails with its line, which is skipped, and not the whole file.
 
     Args:
         recording_path: The recording.
@@ -97,8 +152,8 @@ def _open_text(recording_path: Path) -> TextIO:
         The open file.
     """
     if recording_path.name.endswith(COMPRESSED_SUFFIX):
-        return lzma.open(recording_path, "rt", encoding="utf-8")
-    return recording_path.open(encoding="utf-8")
+        return lzma.open(recording_path, "rb")
+    return recording_path.open("rb")
 
 
 def _check_header(record: RecordingLine, recording_path: Path) -> None:

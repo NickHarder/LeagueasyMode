@@ -20,6 +20,13 @@ body {
   cursor: default;
 }
 
+/* No word from the engine for five seconds during a game (overlay.ts): what the widgets show is as
+   old as that, and their timers stand still, so they dim and lose their colors until it is back. */
+body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overview, .minimap) {
+  opacity: 0.4;
+  filter: grayscale(1);
+}
+
 /* Centered across the whole width: a strip centered from its left edge would be held to half the
    screen and wrap its pills. */
 .strip {
@@ -226,6 +233,14 @@ body {
   color: var(--widget-enemy);
 }
 
+/* A mark the engine did not take (marking.ts): struck through, for a moment. */
+.mark-button[data-refused="true"] {
+  border-style: dashed;
+  border-color: var(--widget-muted);
+  color: var(--widget-muted);
+  text-decoration: line-through;
+}
+
 .cooldown-badge {
   padding: 0 4px;
   border-radius: 4px;
@@ -250,11 +265,17 @@ body {
   color: var(--widget-alive);
 }
 
-.enemy-stats {
+/* What only "Detailed enemy rows" shows: their health, armor and magic resist, and unspent gold. */
+.enemy-numbers {
   grid-column: 2 / -1;
-  color: var(--widget-muted);
+  display: flex;
+  gap: 8px;
   font-size: 10px;
   font-weight: 500;
+}
+
+.enemy-stats {
+  color: var(--widget-muted);
 }
 
 .enemy-power-level {
@@ -313,10 +334,7 @@ body {
 }
 
 .enemy-unspent {
-  grid-column: 2 / -1;
   color: var(--widget-alive);
-  font-size: 10px;
-  font-weight: 500;
 }
 
 .enemy-row[data-dead="true"] .enemy-name {
@@ -335,7 +353,11 @@ body {
   gap: 4px;
 }
 
+/* A callout is as wide as its text, but callouts beside the overview wrap before they would reach
+   it (layout.ts sets the width while they do). */
 .callout {
+  box-sizing: border-box;
+  max-width: var(--callout-max-width, none);
   padding: 6px 14px;
   border: 1px solid var(--widget-border);
   border-radius: 10px;
@@ -454,9 +476,16 @@ body {
   dominant-baseline: central;
 }
 
+/* A camp's timer: never smaller than 10 points on the page, which overlay.ts works out from the
+   layer's size, and outlined in black under its letters, for the map under it is any color. */
 .minimap-camp {
   fill: var(--widget-alive);
   font: 600 600px -apple-system, "SF Pro Text", system-ui, sans-serif;
+  font-size: var(--minimap-camp-font-size, 600px);
+  stroke: #000;
+  stroke-width: 0.18em;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
   text-anchor: middle;
   dominant-baseline: central;
 }
@@ -667,9 +696,11 @@ body {
   font-size: 11px;
 }
 
+/* The rank's column holds the longest rank there is, a Grandmaster's with four digits of league
+   points ("GM 1012"), which ran into the record beside it at 5ch. */
 .overview-row {
   display: grid;
-  grid-template-columns: 3ch 7em 2ch 5ch 4ch 4.5ch;
+  grid-template-columns: 3ch 7em 2ch 7.5ch 4ch 4.5ch;
   grid-template-areas:
     "role champion level rank record gold"
     ". tags tags tags tags tags";

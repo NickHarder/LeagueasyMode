@@ -4,6 +4,116 @@ What changed in this project and why, newest first. A commit shows the differenc
 gives the reason. The `handoff` skill adds to it at every checkpoint, and the `write-okf-concept`
 skill has the format.
 
+## 2026-12-22
+
+- Games played while the app was not running are fetched and sent, as the owner asked ("It still
+  should upload games even if it wasn't active as soon as I come back / start it back up"). The
+  game's own API is silent once a game is over, so these come from the League client's match
+  history: the end-of-game answer and the timeline, in `missed-games/`, apart from the recordings,
+  since nothing can be replayed from them. Held against the 47 recordings, the 45 with their own
+  game's answer all count as recorded, and without its own recording exactly that game is missed in
+  44. By its start alone a recording would have hidden the game before it in 16 of the 45, so the
+  game's id in the recording decides. The histories in the recordings list 64 games since
+  2026-10-28; 23 of them never reached the repository. Not tried with a real client.
+- A round of sending that failed is tried again by itself: after 1, 5 and 15 minutes, then every 30.
+  Before, an app opened before the network was up sent nothing until the next game or start. No
+  round makes a copy during a game any more, but for the button and a problem report.
+- Reviewers who had not written the two broke both before they were joined, in twelve ways that
+  matter, all rare: eleven are repaired. A dropped connection on one game held up all others, a
+  timeline late twice was lost for good, a copy was made in a game, a game the full disk left open
+  was forgotten. The twelfth is the owner's to decide: whoever is signed in to the client counts as
+  the player, so a guest's games are fetched too.
+- Why no game came after 2026-11-15 (I13): the owner had played without the app running, so nothing
+  was recorded and nothing was lost on the way. The entry below guessed at an expired token; that
+  was wrong as the cause, and stays worth a look at the next start.
+- The owner approved the night's look and wording as built, and said they had played after 2026-11-15,
+  when the last game arrived. So recording or sending stopped, five weeks unseen. Not known yet
+  which; the likeliest cause is a GitHub token that ended, for the setup steps never spoke of its
+  expiry. Tried with a stand-in for GitHub: with a refused token the build on the Mac and the new
+  one both keep the games, say so on the status page alone, and send them all once the token is
+  renewed. The steps now name the expiry and how to put a new token in place.
+- A second look at the repairs below, by reviewers who had not written them, before the pull request.
+  One repair was taken back: a lock by which only one of two engines on a folder recorded. An engine
+  run against a replay held it, and the app then did not record the real game. A game recorded twice
+  costs less than one not recorded, so each engine records again, and the documented commands for a
+  replay turn recording off.
+- What the second look had changed. A client that refuses the player questions is asked each twice a
+  game at most, 40 in all, where it had been 1,400 in half an hour; the bound of about 70 requests
+  named below is that of a client that answers, and one that answers the second time gets about 90.
+  A client that comes late gives the items too. A friend or a setting this build refuses is left out
+  alone in `friends.json` and `claude-take.json` as well, and in all four files what is left out
+  stays in the file. A long disguise is not taken for a player's own champion. A Baron or Elder buff
+  with two minutes left is called out after a silence. Large callouts stay in a small window.
+- Eight small findings closed. A misspelled setting in the environment is reported, and stops the
+  sending when it may be about where games go. Quitting the app as its engine starts leaves no
+  false crash report. Bots added in the Practice Tool keep the marks. Two teammates on one champion
+  are shown no rank or record, since the client does not say who is who. Small gray text and links
+  are darker in the light. The test of a killed app has two minutes for the engine's process to end,
+  for a busy machine; that the engine stops within ten seconds is still held, from its own log.
+- The overnight work on the review of the same day, asked for by the owner ("Start overnight work"):
+  70 of its 84 findings fixed, 7 partly, 1 deferred, 6 left for the owner. Where each stands, with its
+  commits, is a table in `docs/audit/review-2026-12-22.md`; what follows is why, area by area.
+- The recorded games (A1 to A10): zero is no longer an identity, a champion's name in the game's own
+  answers is no longer a player's, and the chat token is blanked. What was sent before stays
+  damaged, so `resend` makes each copy again from its raw recording, and `doctor` says which copies
+  are damaged. The two public fixtures and the pinned scores still come from damaged copies, until
+  the owner has sent the games again. The next item, trips to base and control wards are no longer
+  scored: the client's timeline holds no purchase and no ward, and `score` says so.
+- The Rift (E1 to E11): the seasonal Smite and Teleport are known by name, so a jungler is one again;
+  the Voidgrubs go after three; Swiftplay shows no objective timer, since no source here gives its
+  rules; six unanswered polls end a game, not one; objective callouts say the time really left; an
+  inhibitor's announced respawn is used; a player keeps their own champion while they look like
+  another (Viego, Gnar, Neeko, Sylas). `objectives` holds the rules against recorded kills.
+- Recording and sending (I1 to I12, M10): the engine ends when the app does, two engines never write
+  one recording, an error or a full disk closes a recording instead of losing it, a leftover is
+  finished without writing to it, a refusal by GitHub is said as it is, and a mistake in a setting
+  no longer stops the overlay. A setting that may have meant "send nothing" sends nothing.
+- The overlay page (W1 to W13): nothing lies over anything else or outside the window in the busiest
+  state, at the cost of lines and pills left out by priority; the overlay goes gray when the engine
+  has gone; a refused mark looks refused; the camp timers can be read. What a player sees changed,
+  so the owner is asked to approve it, with pictures, in the pull request.
+- New, each off until turned on in Settings: "Records in this mode", for ARAM: Mayhem above all, and
+  "Count the ultimates learned". New outside the game: a trends page over every recorded game.
+- The Mac app (M2 to M9): it waits for the game's end before an update, starts the engine again after
+  a crash with growing pauses, asks for a second press before it sends a problem report, and no
+  longer comes to the front of a game. CI starts the real app, loads its page and quits it. How an
+  update is signed and trusted, and a rollback, were left to the owner.
+- Tests: every other answer of the two public games is replayed and compared, a pushed state is
+  drawn in the browser, the page's types are held against the engine's, and the rules of the Rift
+  are held over whole games. The dependencies are audited weekly.
+- Seven findings of a second review of the engine fixed. A side of more than five without
+  positions, which Arena may send, no longer stops every answer. A player's record is known for one
+  game and asked for again at the next, where it had stood still from the first game after the app
+  started; the client answers no more questions for it while games are recorded, since the recorder
+  asks them all anyway. That departs from two approved plans, whose words are left as they are until
+  the owner has been asked: "answers kept for the next game" (phase 3) and "once per player for the
+  engine's lifetime" (phase 9). The bound of about 70 requests a game holds either way. A new game
+  stops the last one's lookups, and a client that lists no game is asked again. A reconnect is not
+  followed by minutes of old callouts, a player first seen in another form gets their champion back,
+  and an unknown name in `preferences.json` or `layout.json` costs that name alone.
+- At most three `claude` programs run at once for Claude's take, and `/case` and `/closing-line`
+  refuse a page of another site (the review's S1): a new style asked for a whole game's lines at
+  once, and with the setting on any site that knew the port could start one a line. The refusal
+  goes by what the browser says (`Origin`, `Sec-Fetch-Site`), not by a header of the app's own as
+  for a change, so that the Mac app's plain request for the line to copy goes on working.
+- A model for Claude's take that begins with "-" is refused, by the settings page and in the file:
+  it is a word of the `claude` command's line, where that is an option (the review's S2, and the
+  risk `docs/audit/security.md` had left).
+- A problem report's logs no longer hold the last run's names, nor a two-letter one (the review's
+  S6, SEC-02). The last run's errors go without their messages, as crash reports always have:
+  keeping that run's names in a file of their own was the alternative, and would have missed the
+  names only the League client gives. This run's errors keep their messages, scrubbed.
+- `leagueasymode resend` and `leagueasymode doctor` are described in `docs/references/recordings.md`:
+  the owner is to replace 46 damaged copies with the first and had only `--help` to read. With them,
+  what a review of the two commands changed: resend keeps apart the repositories it sent to and
+  names the folder it looked in, a full disk no longer withholds a game, a game still being recorded
+  is copied as it stood at the start, and an id under a key like `id` stops a public copy.
+- A whole-project review, asked for by the owner: eight critics and six verifiers, 73 claims checked.
+  Its findings and their order are in `docs/audit/review-2026-12-22.md`. The gravest: the anonymized
+  copies of the recorded games, the two fixtures included, have every 0 replaced by a pseudonym
+  number and most champion aliases by "Player N", so no score computed from them can be trusted.
+  No code changed.
+
 ## 2026-11-04
 
 - HANDOFF.md refreshed after the review's fixes (#120 to #126): the gate's 1435 tests, the 17

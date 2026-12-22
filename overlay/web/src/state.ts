@@ -2,7 +2,8 @@
  * What the engine sends the overlay: the TypeScript side of `src/leagueasymode/overlay_state.py`.
  *
  * `overlay/web/overlay_state.schema.json` is that contract's JSON Schema, which a Python test keeps
- * current; a change to it shows up in review beside this file, which must change with it.
+ * current; `tests/test_widget_contracts.py` holds this file's types to it. It reads them as text, one
+ * field a line.
  */
 
 export type DragonObjective = "dragon" | "elder_dragon";
@@ -110,6 +111,20 @@ export interface PlayerIntel {
   readonly ten_minute_games: number;
 }
 
+/**
+ * What a player's recent games in this game's queue say, off the Rift: in an ARAM: Mayhem, those in
+ * ARAM: Mayhem and no other. Counted as `PlayerIntel` counts their games on the Rift.
+ */
+export interface QueueRecord {
+  readonly recent_game_count: number;
+  readonly recent_win_count: number;
+  readonly streak: number;
+  readonly champion_game_count: number;
+  readonly champion_win_count: number;
+  readonly is_main_champion: boolean;
+  readonly is_one_trick: boolean;
+}
+
 /** A spell the player marked an enemy as having used, and when it is back: an estimate. */
 export interface CooldownTimer {
   readonly cooldown_id: string;
@@ -206,6 +221,8 @@ export interface PlayerCard {
   readonly finished_item_names: readonly string[];
   readonly combat_stats: CombatStats | null;
   readonly intel: PlayerIntel | null;
+  /** Off the Rift: their recent games in this game's queue; null on it, or while not known. */
+  readonly queue_record: QueueRecord | null;
   readonly gold: GoldEstimate | null;
   readonly level_estimate: LevelEstimate | null;
   readonly last_back: BackEstimate | null;
@@ -221,6 +238,8 @@ export interface PlayerCard {
   readonly marked_spell_names: readonly string[];
   /** Their ultimate's rank from their level: 0 before it is learned; null while not known. */
   readonly ultimate_rank: number | null;
+  /** Whether their level gives them their ultimate; not whether it is ready, which is not known. */
+  readonly has_learned_ultimate: boolean;
   /** A laner likely away from their lane, whom "jungler and roamers only" keeps on the minimap. */
   readonly is_roaming: boolean;
 }
@@ -384,6 +403,8 @@ export interface OverlayPreferences {
   readonly detailed_enemy_rows: boolean;
   readonly details_on_hold: boolean;
   readonly show_experimental_estimates: boolean;
+  readonly show_queue_records: boolean;
+  readonly show_ultimate_count: boolean;
 }
 
 /** The preferences' names, in the settings page's order. */
@@ -404,6 +425,8 @@ export const PREFERENCE_NAMES = [
   "detailed_enemy_rows",
   "details_on_hold",
   "show_experimental_estimates",
+  "show_queue_records",
+  "show_ultimate_count",
 ] as const satisfies readonly (keyof OverlayPreferences)[];
 
 /** The widgets the player can move; the minimap layer stays over League's minimap. */
@@ -652,6 +675,20 @@ export function isPlayerIntel(value: unknown): value is PlayerIntel {
   );
 }
 
+/** Return whether a value is a player's record in this game's queue as the engine sends it. */
+export function isQueueRecord(value: unknown): value is QueueRecord {
+  return (
+    isRecord(value) &&
+    typeof value["recent_game_count"] === "number" &&
+    typeof value["recent_win_count"] === "number" &&
+    typeof value["streak"] === "number" &&
+    typeof value["champion_game_count"] === "number" &&
+    typeof value["champion_win_count"] === "number" &&
+    typeof value["is_main_champion"] === "boolean" &&
+    typeof value["is_one_trick"] === "boolean"
+  );
+}
+
 /** Return whether a value is a player's gold as the engine sends it. */
 export function isGoldEstimate(value: unknown): value is GoldEstimate {
   return (
@@ -755,6 +792,7 @@ export function isPlayerCard(value: unknown): value is PlayerCard {
     isArrayOf(value["finished_item_names"], (name: unknown): name is string => typeof name === "string") &&
     (value["combat_stats"] === null || isCombatStats(value["combat_stats"])) &&
     (value["intel"] === null || isPlayerIntel(value["intel"])) &&
+    (value["queue_record"] === null || isQueueRecord(value["queue_record"])) &&
     (value["gold"] === null || isGoldEstimate(value["gold"])) &&
     (value["level_estimate"] === null || isLevelEstimate(value["level_estimate"])) &&
     (value["last_back"] === null || isBackEstimate(value["last_back"])) &&
@@ -766,6 +804,7 @@ export function isPlayerCard(value: unknown): value is PlayerCard {
     isNumberOrNull(value["enemy_slot"]) &&
     isArrayOf(value["marked_spell_names"], (name: unknown): name is string => typeof name === "string") &&
     isNumberOrNull(value["ultimate_rank"]) &&
+    typeof value["has_learned_ultimate"] === "boolean" &&
     typeof value["is_roaming"] === "boolean"
   );
 }
@@ -996,36 +1035,74 @@ export function isOverlayLayout(value: unknown): value is OverlayLayout {
   );
 }
 
+/** Return a check of one of a state's fields that holds a list: every item passes `isItem`. */
+function listOf<Item>(isItem: (item: unknown) => item is Item): (value: unknown) => string | null {
+  return (value: unknown): string | null => {
+    if (!Array.isArray(value)) {
+      return "not a list";
+    }
+    const firstUnreadIndex = value.findIndex((item: unknown) => !isItem(item));
+    return firstUnreadIndex === -1 ? null : `item ${String(firstUnreadIndex)}`;
+  };
+}
+
+/** Return a check of one of a state's fields that holds one thing, which passes `isValue`. */
+function oneOf(isValue: (value: unknown) => boolean): (value: unknown) => string | null {
+  return (value: unknown): string | null => (isValue(value) ? null : "not as expected");
+}
+
+/** Return a check of one of a state's fields that holds one thing or null. */
+function oneOrNull(isValue: (value: unknown) => boolean): (value: unknown) => string | null {
+  return oneOf((value: unknown) => value === null || isValue(value));
+}
+
+// Each field of a state, and what is wrong with a value there, or null when the page can read it.
+const STATE_FIELD_CHECKS: readonly (readonly [string, (value: unknown) => string | null])[] = [
+  ["is_game_running", oneOf((value) => typeof value === "boolean")],
+  ["is_summoners_rift", oneOf((value) => typeof value === "boolean")],
+  ["game_time_seconds", oneOf(isNumberOrNull)],
+  ["dragon", oneOrNull(isDragonTimer)],
+  ["objectives", listOf(isObjectiveTimer)],
+  ["buffs", listOf(isBuffTimer)],
+  ["inhibitors", listOf(isInhibitorTimer)],
+  ["structures", listOf(isLaneStructures)],
+  ["players", listOf(isPlayerCard)],
+  ["numbers_window", oneOrNull(isNumbersWindow)],
+  ["team_item_gold", oneOrNull(isTeamItemGold)],
+  ["team_gold", oneOrNull(isTeamGold)],
+  ["cooldowns", listOf(isCooldownTimer)],
+  ["jungle_paths", listOf(isJunglePath)],
+  ["camp_timers", listOf(isCampTimer)],
+  ["control_wards", listOf(isWardEstimate)],
+  ["minimap", oneOrNull(isMinimapLayout)],
+  ["win_chance", oneOrNull(isWinChance)],
+  ["fight", oneOrNull(isFightEstimate)],
+  ["contests", listOf(isObjectiveContest)],
+  ["you", oneOrNull(isYouPanel)],
+  ["preferences", oneOf(isOverlayPreferences)],
+  ["layout", oneOf(isOverlayLayout)],
+  ["callouts", listOf(isCallout)],
+];
+
+/**
+ * Return why a value is not an overlay state as this page reads one, naming the first field it
+ * cannot read ("callouts: item 3"), or null when it is one. A state the page cannot read comes
+ * from an engine of another build than the page's script.
+ */
+export function overlayStateProblem(value: unknown): string | null {
+  if (!isRecord(value)) {
+    return "not an object";
+  }
+  for (const [fieldName, problemOf] of STATE_FIELD_CHECKS) {
+    const problem = problemOf(value[fieldName]);
+    if (problem !== null) {
+      return `${fieldName}: ${problem}`;
+    }
+  }
+  return null;
+}
+
 /** Return whether a value is an overlay state as the engine sends it. */
 export function isOverlayState(value: unknown): value is OverlayState {
-  if (!isRecord(value)) {
-    return false;
-  }
-  const dragon = value["dragon"];
-  return (
-    typeof value["is_game_running"] === "boolean" &&
-    typeof value["is_summoners_rift"] === "boolean" &&
-    isNumberOrNull(value["game_time_seconds"]) &&
-    (dragon === null || isDragonTimer(dragon)) &&
-    isArrayOf(value["objectives"], isObjectiveTimer) &&
-    isArrayOf(value["buffs"], isBuffTimer) &&
-    isArrayOf(value["inhibitors"], isInhibitorTimer) &&
-    isArrayOf(value["structures"], isLaneStructures) &&
-    isArrayOf(value["players"], isPlayerCard) &&
-    (value["numbers_window"] === null || isNumbersWindow(value["numbers_window"])) &&
-    (value["team_item_gold"] === null || isTeamItemGold(value["team_item_gold"])) &&
-    (value["team_gold"] === null || isTeamGold(value["team_gold"])) &&
-    isArrayOf(value["cooldowns"], isCooldownTimer) &&
-    isArrayOf(value["jungle_paths"], isJunglePath) &&
-    isArrayOf(value["camp_timers"], isCampTimer) &&
-    isArrayOf(value["control_wards"], isWardEstimate) &&
-    (value["minimap"] === null || isMinimapLayout(value["minimap"])) &&
-    (value["win_chance"] === null || isWinChance(value["win_chance"])) &&
-    (value["fight"] === null || isFightEstimate(value["fight"])) &&
-    isArrayOf(value["contests"], isObjectiveContest) &&
-    (value["you"] === null || isYouPanel(value["you"])) &&
-    isOverlayPreferences(value["preferences"]) &&
-    isOverlayLayout(value["layout"]) &&
-    isArrayOf(value["callouts"], isCallout)
-  );
+  return overlayStateProblem(value) === null;
 }

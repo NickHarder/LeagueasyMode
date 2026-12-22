@@ -4,7 +4,7 @@ title: "Performance"
 description: Measured cost of the engine's answer, the overlay stream, the page, the recording and the after-game send round, against the 0.5 s poll and the player's machine.
 tags: [audit, performance]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-10-29T06:58:38Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T06:36:48Z }
 ---
 
 # Performance
@@ -99,8 +99,8 @@ above come from runs with both switched off. Where an estimator's share is given
   per answer, every item in the catalog.
 - **Impact on the project:** It takes a quarter of the engine's time to work out a result that can
   only change when a player's items or gold change.
-- **Mitigation:** Deferred. Do it only if PERF-01's floor is threatened: index the catalog by
-  component once per patch, or cache the result per (player, items, gold bucket).
+- **Mitigation:** Done on 2026-12-22 (46d3249): each search is remembered, for as long as its catalog
+  is in use, by what it depends on. The answers are the same.
 
 ### [PERF-03] The event feed is scanned again from the start on every answer, so the cost grows with the feed
 - **Severity:** low

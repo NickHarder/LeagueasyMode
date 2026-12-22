@@ -1,11 +1,13 @@
 import dataclasses
 from typing import Final
 
+import pytest
+
 from game_payloads import DEFAULT_PLAYERS, all_game_data
-from leagueasymode.engine import compute_overlay_state
+from leagueasymode.engine import _locations_by_key, compute_overlay_state
 from leagueasymode.game_state import GameSnapshot
 from leagueasymode.inference.clues import ClueTracker
-from leagueasymode.inference.gold import PlayerKey
+from leagueasymode.inference.gold import PlayerKey, player_key
 from leagueasymode.inference.wards import WARD_SHOWN_SECONDS, WardTracker
 from leagueasymode.overlay_state import PositionEstimate, RegionChance, WardEstimate
 
@@ -126,3 +128,41 @@ def test_the_overlay_shows_the_control_wards_likely_down() -> None:
             ward_tracker=wards,
         )
     assert [(ward.champion_name, ward.side) for ward in state.control_wards] == [("Vi", "enemy")]
+
+
+@pytest.mark.parametrize("active_player_index", [2, 7], ids=["on Order", "on Chaos"])
+def test_each_player_is_given_their_own_place_whichever_side_yours_is(
+    active_player_index: int,
+) -> None:
+    # The cards list your team first and the scoreboard Order, so on Chaos the two orders differ.
+    payload = all_game_data(600.0, active_player_index=active_player_index)
+    snapshot = GameSnapshot.model_validate(payload)
+    cards = compute_overlay_state(payload, clue_tracker=ClueTracker()).players
+    location_by_champion = {card.champion_name: card.location for card in cards}
+    assert _locations_by_key(snapshot, cards) == {
+        player_key(player): location_by_champion[player.champion_name]
+        for player in snapshot.players
+    }
+    # No two of a lane's players share a place, so a swap would show.
+    assert len({str(location) for location in location_by_champion.values()}) > 5
+
+
+def test_on_chaos_an_enemys_control_ward_is_where_the_enemy_is() -> None:
+    # At 0:01 everyone is still in their own base, so a ward of Order's Lee Sin is in Order's.
+    wards = WardTracker()
+    clues = ClueTracker()
+    for game_time_seconds, ward_count in [(0.5, 1), (1.0, 0)]:
+        players = tuple(
+            dataclasses.replace(seed, items=(CONTROL_WARD,) * ward_count)
+            if seed.champion_name == "LeeSin"
+            else seed
+            for seed in DEFAULT_PLAYERS
+        )
+        state = compute_overlay_state(
+            all_game_data(game_time_seconds, players=players, active_player_index=7),
+            clue_tracker=clues,
+            ward_tracker=wards,
+        )
+    assert [(ward.champion_name, ward.side, ward.region) for ward in state.control_wards] == [
+        ("LeeSin", "enemy", "order_base")
+    ]

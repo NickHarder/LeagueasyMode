@@ -1029,6 +1029,16 @@
           "default": false,
           "title": "Show Experimental Estimates",
           "type": "boolean"
+        },
+        "show_queue_records": {
+          "default": false,
+          "title": "Show Queue Records",
+          "type": "boolean"
+        },
+        "show_ultimate_count": {
+          "default": false,
+          "title": "Show Ultimate Count",
+          "type": "boolean"
         }
       },
       "title": "OverlayPreferences",
@@ -1133,6 +1143,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/PlayerIntel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "queue_record": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueRecord"
             },
             {
               "type": "null"
@@ -1253,6 +1274,11 @@
           ],
           "default": null,
           "title": "Ultimate Rank"
+        },
+        "has_learned_ultimate": {
+          "default": false,
+          "title": "Has Learned Ultimate",
+          "type": "boolean"
         },
         "is_roaming": {
           "default": false,
@@ -1537,6 +1563,51 @@
         "reach_bot_seconds"
       ],
       "title": "PositionEstimate",
+      "type": "object"
+    },
+    "QueueRecord": {
+      "additionalProperties": false,
+      "description": "What a player's recent games in this game's queue say, in a game off Summoner's Rift.\n\nCounted as `PlayerIntel` counts the games on the Rift, from the same match history: in an\nARAM: Mayhem, those in ARAM: Mayhem and no other.",
+      "properties": {
+        "recent_game_count": {
+          "title": "Recent Game Count",
+          "type": "integer"
+        },
+        "recent_win_count": {
+          "title": "Recent Win Count",
+          "type": "integer"
+        },
+        "streak": {
+          "title": "Streak",
+          "type": "integer"
+        },
+        "champion_game_count": {
+          "title": "Champion Game Count",
+          "type": "integer"
+        },
+        "champion_win_count": {
+          "title": "Champion Win Count",
+          "type": "integer"
+        },
+        "is_main_champion": {
+          "title": "Is Main Champion",
+          "type": "boolean"
+        },
+        "is_one_trick": {
+          "title": "Is One Trick",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "recent_game_count",
+        "recent_win_count",
+        "streak",
+        "champion_game_count",
+        "champion_win_count",
+        "is_main_champion",
+        "is_one_trick"
+      ],
+      "title": "QueueRecord",
       "type": "object"
     },
     "RankedStanding": {

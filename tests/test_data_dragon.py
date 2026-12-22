@@ -191,6 +191,15 @@ def test_a_champion_is_found_by_the_games_raw_name_or_by_its_name() -> None:
     assert stats.champion_base_stats("game_character_displayname_Nobody", "Nobody") is None
 
 
+def test_a_champion_is_found_by_the_games_other_raw_name_too() -> None:
+    # "Character_Seraphine_Name" and "Character_Aatrox_Name" are in 10 of the 47 recorded games.
+    stats = PatchStats.from_data_dragon("16.19.1", FIXTURE_FILES)
+    assert stats is not None
+    by_other_raw_name = stats.champion_base_stats("Character_MonkeyKing_Name", "悟空")
+    assert by_other_raw_name is not None
+    assert by_other_raw_name.health == 610
+
+
 def test_an_item_has_its_stat_bonuses() -> None:
     stats = PatchStats.from_data_dragon("16.19.1", FIXTURE_FILES)
     assert stats is not None
@@ -307,3 +316,18 @@ def test_a_patch_with_its_own_growth_keeps_it() -> None:
     stats = PatchStats.from_data_dragon("16.19.1", FIXTURE_FILES)
     assert stats is not None
     assert stats.growth_version is None
+
+
+async def test_a_patch_that_cannot_be_kept_on_disk_is_still_used(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A folder under a regular file fails like a full or read-only disk does: with an OSError.
+    blocking_file = tmp_path / "not-a-folder"
+    blocking_file.write_text("in the way")
+    store = PatchStatsStore(blocking_file / "patch-data")
+    requested_paths: list[str] = []
+    async with data_dragon_client(requested_paths) as client:
+        stats = await load_patch_stats(client, store, "16.19.712.1234")
+    assert stats is not None
+    assert stats.version == "16.19.1"
+    assert "could not keep patch 16.19.1's stats on disk (NotADirectoryError)" in caplog.text

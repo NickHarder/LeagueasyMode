@@ -1,7 +1,8 @@
 # Releases of LeagueasyMode.app.
 #
-# A version tag (v0.2.0) builds the app, checks it as CI's `macos-app` job does, and publishes it as
-# a GitHub release with the zip and its SHA-256. The app's update check reads the latest release.
+# A version tag (v0.2.0) runs every check of ci.yml on the tagged commit, and only when all of them
+# pass builds the app, checks it as CI's `macos-app` job does, and publishes it as a GitHub release
+# with the zip and its SHA-256. The app's update check reads the latest release.
 #
 # The tag must be pyproject.toml's version with a v before it: `uv version --bump minor` in a pull
 # request, merged, then `git tag v0.2.0 origin/main && git push origin v0.2.0`.
@@ -22,7 +23,19 @@ permissions:
   contents: read
 
 jobs:
+  # CI's checks, for this commit. GitHub starts a called workflow only when its caller grants all that
+  # any of its jobs asks for, and CI's `prerelease` asks to write. That job runs on main alone, so not
+  # here, and the others keep to ci.yml's own `contents: read`.
+  checks:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/ci.yml
+
+  # Said in full, since a job with no condition is also skipped for a job skipped further back, as
+  # `prerelease` is here.
   release:
+    needs: checks
+    if: ${{ !cancelled() && needs.checks.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 30
     permissions:
@@ -41,6 +54,8 @@ jobs:
       - run: overlay/macos/scripts/build_app.sh "$RUNNER_TEMP/app"
         env:
           BUILD_NUMBER: ${{ github.run_number }}
+          # A tagged release does not install main's builds by itself (OverlayCore's UpdateChannel).
+          UPDATE_CHANNEL: release
       - run: overlay/macos/scripts/smoke_test_app.sh "$RUNNER_TEMP/app/LeagueasyMode.app"
       - name: Publish the release
         working-directory: ${{ runner.temp }}/app

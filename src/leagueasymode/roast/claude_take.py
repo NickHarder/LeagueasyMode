@@ -12,9 +12,9 @@ checked like any line, and more: every slot kept once and none added, no digit o
 capitalised name that was not there, one line within the chat limit, the safety floor and the
 moderation list. Any failure, or no answer within the time limit, and the approved line stands.
 
-Rewording takes seconds, so it runs in the background: the approved line is ready at once, and
-Claude's take replaces it for copying when it arrives. The tests never call Claude; a stand-in
-`claude` answers with canned text.
+Rewording takes seconds, so it runs in the background, at most `MOST_CLAUDES_AT_ONCE` lines at a
+time: the approved line is ready at once, and Claude's take replaces it for copying when it
+arrives. The tests never call Claude; a stand-in `claude` answers with canned text.
 """
 
 import asyncio
@@ -29,7 +29,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from leagueasymode.atomic_write import write_whole
+from leagueasymode.choices_file import load_choices, save_choices
 from leagueasymode.roast.safety import floor_problems, moderation_problems
 
 logger = logging.getLogger(__name__)
@@ -44,12 +44,18 @@ EXTRA_COMMAND_DIRECTORIES: Final = (
     "/usr/local/bin",
 )
 ANSWER_TIMEOUT_SECONDS: Final = 30.0
+# A new style asks for every line of the game again, and each pick in the post-game window for
+# another line. Each answer is a program of its own, for seconds, beside a game: a few run at once,
+# and the other lines wait their turn, approved as they stand.
+MOST_CLAUDES_AT_ONCE: Final = 3
 NUMBER_PATTERN: Final = re.compile(r"[-+]?\d[\d,]*(?:[.:]\d+)?%?k?")
 SLOT_PATTERN: Final = re.compile(r"\{\w+\}")
 CAPITALISED_WORD_PATTERN: Final = re.compile(r"[A-Z][\w']*")
 SENTENCE_ENDS: Final = ".!?"
 LONGEST_STYLE_CHARACTERS: Final = 200
 LONGEST_MODEL_CHARACTERS: Final = 80
+# The model goes on the `claude` command's line, where a word that begins with "-" is an option.
+EMPTY_OR_NO_OPTION_PATTERN: Final = r"^([^-]|$)"
 PROMPT: Final = """\
 Reword this one line from a League of Legends overlay, to be pasted in game chat, in this style: \
 {style}
@@ -75,7 +81,9 @@ class ClaudeTakeSettings(BaseModel):
     # The style, in the owner's words, such as "pirate" or "sports commentator".
     style: str = Field(default="", max_length=LONGEST_STYLE_CHARACTERS)
     # The model the `claude` command uses; empty for the command's own default.
-    model: str = Field(default="", max_length=LONGEST_MODEL_CHARACTERS)
+    model: str = Field(
+        default="", max_length=LONGEST_MODEL_CHARACTERS, pattern=EMPTY_OR_NO_OPTION_PATTERN
+    )
 
 
 @dataclass(frozen=True)
@@ -243,7 +251,7 @@ async def ask_claude(
 
 @dataclass
 class ClaudeTake:
-    """Rewords lines in the background, and remembers each answer for this run."""
+    """Rewords lines in the background, a few at once, and remembers each answer for this run."""
 
     settings: ClaudeTakeSettings
     command: Path | None
@@ -251,6 +259,9 @@ class ClaudeTake:
     # Each line's take by (line, style, model): the filled line, or None when it failed.
     _takes: dict[tuple[str, str, str], str | None] = field(default_factory=dict)
     _tasks: set[asyncio.Task[None]] = field(default_factory=set)
+    _turns: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(MOST_CLAUDES_AT_ONCE)
+    )
 
     @property
     def is_available(self) -> bool:
@@ -327,8 +338,16 @@ class ClaudeTake:
     async def _write(
         self, key: tuple[str, str, str], champion_names: frozenset[str], limit_characters: int
     ) -> None:
-        """Write one take and keep it, or keep that there is none."""
-        self._takes[key] = await self.reword(key[0], champion_names, limit_characters)
+        """Write one take when its turn comes and keep it, or keep that there is none.
+
+        A line whose turn comes after the owner turned takes off, or chose another style or model,
+        is left: were it wanted again, it would be asked for again.
+        """
+        text, style, model = key
+        async with self._turns:
+            settings = self.settings
+            if settings.enabled and (settings.style, settings.model) == (style, model):
+                self._takes[key] = await self.reword(text, champion_names, limit_characters)
 
 
 def load_claude_take_settings(settings_path: Path) -> ClaudeTakeSettings:
@@ -338,10 +357,12 @@ def load_claude_take_settings(settings_path: Path) -> ClaudeTakeSettings:
         settings_path: The file.
 
     Returns:
-        The choices; off when the file is missing or cannot be read.
+        The choices, without a name this build does not know; off when the file is missing, cannot
+        be read, as one that is cut or is not UTF-8, or holds a value this build refuses. Such a
+        value is not left out alone: `claude` is run with what the owner chose, or not at all.
     """
     try:
-        return ClaudeTakeSettings.model_validate_json(settings_path.read_text())
+        return load_choices(ClaudeTakeSettings, settings_path, takes_part_of_the_values=False)
     except FileNotFoundError:
         return ClaudeTakeSettings()
     except (OSError, ValidationError):
@@ -350,10 +371,10 @@ def load_claude_take_settings(settings_path: Path) -> ClaudeTakeSettings:
 
 
 def save_claude_take_settings(settings_path: Path, settings: ClaudeTakeSettings) -> None:
-    """Keep the owner's choices for Claude's take, replacing the file whole.
+    """Keep the owner's choices for Claude's take.
 
     Args:
         settings_path: The file.
         settings: The choices.
     """
-    write_whole(settings_path, settings.model_dump_json(indent=2) + "\n")
+    save_choices(settings_path, settings)

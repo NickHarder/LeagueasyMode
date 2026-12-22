@@ -11,8 +11,9 @@ from pathlib import Path
 
 import aiohttp
 import pytest
-from playwright.async_api import Page, async_playwright, expect
+from playwright.async_api import Page, expect
 
+from browser_pages import open_page
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.friends import FriendsList, load_friends, save_friends
 from leagueasymode.game_api import GameApiClient
@@ -46,16 +47,9 @@ async def open_settings(
             friends_path=friends_path,
             claude_take_path=claude_take_path,
         )
-        async with serve(application) as overlay_url, async_playwright() as playwright:
-            browser = await playwright.chromium.launch(
-                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
-            )
-            page = await browser.new_page(viewport={"width": 800, "height": 900})
+        async with serve(application) as overlay_url, open_page(width=800, height=900) as page:
             await page.goto(overlay_url + "/settings.html")
-            try:
-                yield page, engine
-            finally:
-                await browser.close()
+            yield page, engine
 
 
 async def test_each_switch_starts_as_its_default_and_a_change_is_kept(tmp_path: Path) -> None:
@@ -68,8 +62,10 @@ async def test_each_switch_starts_as_its_default_and_a_change_is_kept(tmp_path: 
         # "Details only while Tab or ⌥ is held", on (the owner asked for details on a key; the
         # count was 14 before it), and "Show experimental estimates", off (16 since: an
         # independent review, 2026-11-04, found the win chance and the likely places no better
-        # than chance on the owner's recorded Rift games).
-        await expect(switches).to_have_count(16, timeout=5000)
+        # than chance on the owner's recorded Rift games). 17 since "Records in this mode", which
+        # adds to what ARAM's overview shows and so waits to be turned on, and 18 since "Count the
+        # ultimates learned", which waits too.
+        await expect(switches).to_have_count(18, timeout=5000)
         # Everything shows; speaking the callouts and clicking to mark wait to be turned on.
         for index in range(10):
             await expect(switches.nth(index)).to_be_checked()
@@ -79,6 +75,8 @@ async def test_each_switch_starts_as_its_default_and_a_change_is_kept(tmp_path: 
         await expect(page.get_by_label("Detailed enemy rows")).not_to_be_checked()
         await expect(page.get_by_label("Details only while Tab or ⌥ is held")).to_be_checked()
         await expect(page.get_by_label("Show experimental estimates")).not_to_be_checked()
+        await expect(page.get_by_label("Records in this mode")).not_to_be_checked()
+        await expect(page.get_by_label("Count the ultimates learned")).not_to_be_checked()
         await page.get_by_label("Win chance").uncheck()
         await expect(page.locator(".settings-status")).to_have_text("Saved")
         assert not engine.preferences.show_win_chance
@@ -184,6 +182,33 @@ async def test_the_layout_sliders_place_and_size_each_widget_as_they_move(tmp_pa
         screenshot_directory = os.environ.get("OVERLAY_SCREENSHOT_DIRECTORY")
         if screenshot_directory:
             await section.screenshot(path=str(Path(screenshot_directory) / "settings-layout.png"))
+
+
+async def test_a_layout_slider_shows_the_place_the_engine_kept(tmp_path: Path) -> None:
+    # The sliders run a whole screen each way, and the engine keeps a widget in the window or close
+    # to it: the page said "Saved" beside a place that was not kept.
+    async with open_settings(tmp_path / "preferences.json") as (page, engine):
+        section = page.locator(".settings-layout")
+        for name, output_id, asked, kept in (
+            ("Callouts X", "callouts-x", "80", "50"),
+            ("Enemy strip X", "enemy_strip-x", "60", "2"),
+            ("Enemy strip Y", "enemy_strip-y", "90", "68"),
+        ):
+            await section.get_by_label(name).fill(asked, timeout=5000)
+            await expect(section.get_by_label(name)).to_have_value(kept)
+            await expect(section.locator(f"output[for='{output_id}']")).to_have_text(f"{kept}%")
+            await expect(section.locator(".settings-layout-status")).to_have_text("Saved")
+        # A place the engine keeps as asked stays as it was typed, the pulled back ones with it.
+        await section.get_by_label("You panel X").fill("25")
+        moved = OverlayLayout(
+            offsets={
+                "callouts": WidgetOffset(x_share=0.5, y_share=0.0),
+                "enemy_strip": WidgetOffset(x_share=0.02, y_share=0.68),
+                "you_panel": WidgetOffset(x_share=0.25, y_share=0.0),
+            }
+        )
+        assert await layout_when(engine, moved) == moved
+        await expect(section.get_by_label("You panel X")).to_have_value("25")
 
 
 async def test_the_minimap_layer_is_fitted_from_the_settings(tmp_path: Path) -> None:

@@ -11,7 +11,12 @@ be back a little sooner than shown.
 from typing import Final, Literal
 
 from leagueasymode.data_dragon import ItemHaste, PatchStats
-from leagueasymode.game_state import GameSnapshot, ScoreboardPlayer, SummonerSpell
+from leagueasymode.game_state import (
+    GameSnapshot,
+    ScoreboardPlayer,
+    SummonerSpell,
+    champion_alias_of,
+)
 from leagueasymode.inference.roles import assign_roles
 from leagueasymode.overlay_state import CooldownTimer
 
@@ -27,6 +32,14 @@ ULTIMATE_POINT_LEVELS: Final = (6, 11, 16)
 # Elise, Nidalee), which rank up at 6, 11 and 16 too.
 USUAL_ULTIMATE_RANKS: Final = 3
 EARLY_ULTIMATE_RANKS: Final = 4
+# The level at which a player has their ultimate, by the champion's alias in lower case; at 6 for
+# any champion not named. Kept by hand and not read from the patch's files, so that it is known
+# from the first second and without them. Elise, Jayce, Karma and Nidalee start the game with
+# theirs, which switches their form or strengthens another ability.
+FIRST_ULTIMATE_LEVELS: Final = {"elise": 1, "jayce": 1, "karma": 1, "nidalee": 1}
+USUAL_FIRST_ULTIMATE_LEVEL: Final = ULTIMATE_POINT_LEVELS[0]
+# Udyr's four abilities are all basic ones, learned from level 1 and ranked alike.
+CHAMPIONS_WITHOUT_AN_ULTIMATE: Final = frozenset({"udyr"})
 ULTIMATE_LABEL: Final = "R"
 ULTIMATE_NAME: Final = "ultimate"
 # The widget's short label for each summoner spell; any other is its name's first three letters.
@@ -98,7 +111,7 @@ def marked_cooldown(
     if spell == "ultimate":
         return _ultimate_timer(enemy, patch_stats, marked_at_seconds, item_hastes)
     summoner_spell = _summoner_spell_marked(enemy, is_flash=spell == "flash")
-    base_cooldown_seconds = patch_stats.summoner_spell_cooldown(summoner_spell.spell_id())
+    base_cooldown_seconds = _summoner_spell_cooldown_seconds(summoner_spell, patch_stats)
     if base_cooldown_seconds is None:
         return None
     summoner_spell_haste = sum(haste.summoner_spell_haste for haste in item_hastes)
@@ -108,7 +121,7 @@ def marked_cooldown(
         spell=spell,
         spell_name=summoner_spell.display_name,
         label=SUMMONER_SPELL_LABELS.get(
-            summoner_spell.spell_id(), summoner_spell.display_name[:3].upper()
+            summoner_spell.base_spell_id(), summoner_spell.display_name[:3].upper()
         ),
         marked_at_game_time_seconds=marked_at_seconds,
         ready_at_game_time_seconds=marked_at_seconds
@@ -210,6 +223,24 @@ def player_ultimate_rank(player: ScoreboardPlayer, patch_stats: PatchStats | Non
     return ultimate_rank(player.level, len(cooldowns_by_rank))
 
 
+def has_learned_ultimate(raw_champion_name: str, level: int) -> bool:
+    """Return whether a champion has learned their ultimate by a level.
+
+    Whether it is ready is another matter, which the game does not say.
+
+    Args:
+        raw_champion_name: The scoreboard's raw name for the champion.
+        level: The champion's level.
+
+    Returns:
+        Whether the level gives them their ultimate; always False for a champion without one.
+    """
+    alias = champion_alias_of(raw_champion_name).lower()
+    if alias in CHAMPIONS_WITHOUT_AN_ULTIMATE:
+        return False
+    return level >= FIRST_ULTIMATE_LEVELS.get(alias, USUAL_FIRST_ULTIMATE_LEVEL)
+
+
 def marked_spell_names(enemy: ScoreboardPlayer) -> list[str]:
     """Return the spells a "flash" and a "summoner" mark name for an enemy, in that order.
 
@@ -245,6 +276,28 @@ def _summoner_spell_marked(enemy: ScoreboardPlayer, *, is_flash: bool) -> Summon
     if is_flash:
         return flash
     return next(spell for spell in spells if spell is not flash)
+
+
+def _summoner_spell_cooldown_seconds(
+    summoner_spell: SummonerSpell, patch_stats: PatchStats
+) -> float | None:
+    """Return a summoner spell's cooldown before haste, an upgraded spell's included.
+
+    The game renames Smite and Teleport in play. The patch's files are asked for the spell under
+    its own id first, since an upgrade may have its own cooldown there, and then under the base
+    spell's, which is the closest known cooldown for an upgrade the files leave out.
+
+    Args:
+        summoner_spell: The spell.
+        patch_stats: The patch's cooldowns.
+
+    Returns:
+        The cooldown in seconds, or None for a spell the patch's files do not have.
+    """
+    own_cooldown_seconds = patch_stats.summoner_spell_cooldown(summoner_spell.spell_id())
+    if own_cooldown_seconds is not None:
+        return own_cooldown_seconds
+    return patch_stats.summoner_spell_cooldown(summoner_spell.base_spell_id())
 
 
 def _hasted(cooldown_seconds: float, haste: float) -> float:

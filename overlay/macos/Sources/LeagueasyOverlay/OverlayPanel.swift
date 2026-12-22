@@ -24,9 +24,11 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate {
     // Looks whether Tab or Option is held, and tells the page when that changes.
     private var detailsKeyTimer: Timer?
     private var detailsKeyWatcher = DetailsKeyWatcher()
-    // When the panel last gave the keyboard back; at most once a second, so that a panel AppKit
-    // made key again on showing could never hide and show itself without end.
-    private var lastKeyboardHandBack: Date?
+    // The address the engine announced, the only one the web view may go to (`OverlayNavigation`).
+    private var announcedOverlayURL: URL?
+    // How often the panel gives the keyboard back: at most once a second, a second time within
+    // it looked at again once it is over (`KeyboardHandBackThrottle`).
+    private var keyboardHandBackThrottle = KeyboardHandBackThrottle()
     /// Called when the player presses Escape in edit mode.
     var onEscape: (@MainActor () -> Void)?
     /// Called when the page starts loading, has loaded, or did not load.
@@ -136,6 +138,7 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate {
     ///
     /// - Parameter overlayURL: The address the engine announced.
     func loadOverlay(from overlayURL: URL) {
+        announcedOverlayURL = overlayURL
         webView.load(URLRequest(url: overlayURL))
     }
 
@@ -185,17 +188,18 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate {
     }
 
     @objc private func handKeyboardBack() {
-        let now = Date()
-        guard
-            isKeyWindow,
-            !isEditingLayout,
-            lastKeyboardHandBack.map({ now.timeIntervalSince($0) >= 1 }) ?? true
-        else {
+        guard isKeyWindow, !isEditingLayout else {
             return
         }
-        lastKeyboardHandBack = now
-        releaseKeyboard()
-        onKeyboardHandedBack?()
+        switch keyboardHandBackThrottle.step(at: Date()) {
+        case .handBackNow:
+            releaseKeyboard()
+            onKeyboardHandedBack?()
+        case .retry(let afterSeconds):
+            perform(#selector(handKeyboardBack), with: nil, afterDelay: afterSeconds)
+        case .drop:
+            return
+        }
     }
 
     /// Hides the panel and shows it again, which leaves the keyboard to the window below it.
@@ -228,6 +232,19 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate {
     ///   - lowestLevel: The level that clears League's window, when League raised it.
     func place(at levelChoice: WindowLevelChoice, atLeast lowestLevel: Int? = nil) {
         level = NSWindow.Level(rawValue: max(levelChoice.windowLevel.rawValue, lowestLevel ?? Int.min))
+    }
+
+    // MARK: - Where the page may go
+
+    /// Lets the web view load the engine's pages at its announced local address and nothing else
+    /// (`OverlayNavigation`): the view gives its page the app's voice and the clipboard.
+    func webView(
+        _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+        let isAllowed = OverlayNavigation.isAllowed(
+            to: navigationAction.request.url, announcedURL: announcedOverlayURL
+        )
+        return isAllowed ? .allow : .cancel
     }
 
     // MARK: - Whether the page loaded

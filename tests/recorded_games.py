@@ -129,11 +129,13 @@ def write_scored_recording(
     client_answers: dict[str, JsonValue] | None = None,
     details: JsonValue | None = None,
     map_number: int = 11,
+    game_mode: str = "CLASSIC",
+    last_minute: int = 15,
 ) -> Path:
-    """A recording of a built game, one answer a minute to 15:00; the feed shows each event from
-    its time on. Past games' timelines, by game id, and other answers of the client, by path, are
-    recorded at the start, as the player lookups ask for them. The game's details are built from
-    the positions unless given."""
+    """A recording of a built game, one answer a minute to 15:00 (or to `last_minute`); the feed
+    shows each event from its time on. Past games' timelines, by game id, and other answers of
+    the client, by path, are recorded at the start, as the player lookups ask for them. The
+    game's details are built from the positions unless given."""
     writer = RecordingWriter(directory / "game.jsonl", keyframe_interval_seconds=60.0)
     writer.write_started(
         started_at=datetime.datetime(2026, 10, 8, tzinfo=datetime.UTC),
@@ -163,7 +165,7 @@ def write_scored_recording(
         writer.write_client_resource(
             received_at_seconds=0.0, path=ITEMS_PATH, payload=items_payload
         )
-    for minute in range(16):
+    for minute in range(last_minute + 1):
         has_zed_bought = zed_buys_at_minute is not None and minute >= zed_buys_at_minute
         writer.write_snapshot(
             received_at_seconds=minute * 60.0,
@@ -185,6 +187,7 @@ def write_scored_recording(
                     for seed in players
                 ),
                 map_number=map_number,
+                game_mode=game_mode,
             ),
         )
     details_positions = positions_by_champion or {

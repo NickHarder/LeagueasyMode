@@ -268,12 +268,22 @@ def champion_summary() -> JsonValue:
     return champions
 
 
-def gameflow_session(phase: str = "InProgress") -> JsonValue:
+# The client's queue ids: solo queue, and the two ARAM queues of the recorded games' histories.
+RANKED_SOLO_QUEUE_ID: Final = 420
+ARAM_QUEUE_ID: Final = 450
+ARAM_MAYHEM_QUEUE_ID: Final = 2400
+
+
+def gameflow_session(
+    phase: str = "InProgress",
+    queue_id: int = RANKED_SOLO_QUEUE_ID,
+    players: tuple[PlayerSeed, ...] = DEFAULT_PLAYERS,
+) -> JsonValue:
     return {
         "phase": phase,
         "gameData": {
             "gameId": GAME_ID,
-            "queue": {"id": 420, "description": "Ranked Solo/Duo"},
+            "queue": {"id": queue_id},
             "teamOne": [
                 {
                     "summonerName": seed.riot_id,
@@ -281,7 +291,7 @@ def gameflow_session(phase: str = "InProgress") -> JsonValue:
                     "summonerId": 41000000 + index,
                     "championId": CHAMPION_IDS[seed.champion_name],
                 }
-                for index, seed in enumerate(DEFAULT_PLAYERS[:5])
+                for index, seed in enumerate(players[:5])
             ],
             "teamTwo": [
                 {
@@ -290,7 +300,7 @@ def gameflow_session(phase: str = "InProgress") -> JsonValue:
                     "summonerId": 42000000 + index,
                     "championId": CHAMPION_IDS[seed.champion_name],
                 }
-                for index, seed in enumerate(DEFAULT_PLAYERS[5:])
+                for index, seed in enumerate(players[5:])
             ],
         },
     }
@@ -334,6 +344,7 @@ class PastGame:
     item_ids: tuple[int, ...] = ()
     creep_score: int = 0
     team_id: int = 100
+    queue_id: int = RANKED_SOLO_QUEUE_ID
 
 
 def match_history(
@@ -352,7 +363,7 @@ def match_history(
                     "gameDuration": past_game.duration_seconds,
                     "gameMode": "CLASSIC",
                     "mapId": past_game.map_id,
-                    "queueId": 420,
+                    "queueId": past_game.queue_id,
                     "participantIdentities": [
                         {"participantId": 1, "player": {"puuid": puuid, "accountId": 9000001}}
                     ],
@@ -469,6 +480,18 @@ def herald_kill_event(event_id: int, event_time: float, killer_name: str) -> dic
     }
 
 
+def voidgrub_kill_event(event_id: int, event_time: float, killer_name: str) -> dict[str, JsonValue]:
+    # One "HordeKill" for each of the three Voidgrubs, as the recorded Draft Pick games send it.
+    return {
+        "EventID": event_id,
+        "EventName": "HordeKill",
+        "EventTime": event_time,
+        "Stolen": "False",
+        "KillerName": killer_name,
+        "Assisters": [],
+    }
+
+
 def inhibitor_killed_event(
     event_id: int, event_time: float, inhibitor_name: str, killer_name: str
 ) -> dict[str, JsonValue]:
@@ -490,6 +513,17 @@ def inhibitor_respawned_event(
         "EventName": "InhibRespawned",
         "EventTime": event_time,
         "InhibRespawned": inhibitor_name,
+    }
+
+
+def inhibitor_respawning_soon_event(
+    event_id: int, event_time: float, inhibitor_name: str
+) -> dict[str, JsonValue]:
+    return {
+        "EventID": event_id,
+        "EventName": "InhibRespawningSoon",
+        "EventTime": event_time,
+        "InhibRespawningSoon": inhibitor_name,
     }
 
 

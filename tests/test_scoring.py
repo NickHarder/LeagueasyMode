@@ -36,6 +36,7 @@ from leagueasymode.recording.writer import RecordingWriter
 from leagueasymode.refit import MIN_GAMES_TO_FIT, load_model_weights
 from leagueasymode.scoring import (
     ESTIMATOR_NAMES,
+    counts_toward_thresholds,
     read_recorded_game,
     score_backs,
     score_combat_stats,
@@ -131,6 +132,21 @@ def test_score_prints_each_estimators_score(
     printed = capsys.readouterr().out
     assert "roles: 10/10 correct (100%)" in printed
     assert "combat stats (yours): 16 moments, 0.0% off on average" in printed
+
+
+def test_score_says_which_estimators_the_timeline_cannot_score(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Review A7: the timeline the League client gives has no purchase and no ward in it, in any of
+    # the owner's 1,020; the three estimators went unmentioned, as if nothing were missing.
+    monkeypatch.setenv("LEAGUEASYMODE_PATCH_DATA_DIRECTORY", str(tmp_path / "patch-data"))
+    monkeypatch.setenv("LEAGUEASYMODE_DOWNLOAD_PATCH_STATS", "false")
+    recording = write_scored_recording(tmp_path, DEFAULT_PLAYERS, timeline=game_timeline())
+    assert main(["score", str(recording)]) == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert "next item: cannot be scored, the timeline holds no purchase" in printed
+    assert "backs: cannot be scored, the timeline holds no purchase" in printed
+    assert "control wards: cannot be scored, the timeline holds no ward placed" in printed
 
 
 def test_scores_come_together_for_a_recording(tmp_path: Path) -> None:
@@ -335,6 +351,8 @@ def test_backs_are_scored_against_the_timelines_purchases(tmp_path: Path) -> Non
         DEFAULT_PLAYERS,
         timeline=game_timeline(events_by_minute=events_by_minute),
         zed_buys_at_minute=8,
+        # A trip is read at the patch's prices, so the recording holds the client's catalog.
+        items_payload=ITEMS_FOR_THE_BUILD_PATH,
     )
     of_the_timeline, of_those_seen = score_backs(read_recorded_game(recording))
     assert of_the_timeline.describe() == "backs (of the timeline's): 1/3 matched (33%)"
@@ -782,6 +800,65 @@ async def test_a_game_recorded_while_running_is_scored_and_summed_up(tmp_path: P
 def test_the_list_of_estimators_is_every_name_the_harness_scores() -> None:
     source = (Path(__file__).parents[1] / "src" / "leagueasymode" / "scoring.py").read_text()
     assert set(re.findall(r'estimator="([^"]+)"', source)) == ESTIMATOR_NAMES
+
+
+def remade_details() -> JsonValue:
+    # As the two recorded remakes' details say it (both ended at 1:15).
+    details = game_details({seed.champion_name: seed.position for seed in DEFAULT_PLAYERS})
+    assert isinstance(details, dict) and isinstance(details["participants"], list)
+    for participant in details["participants"]:
+        assert isinstance(participant, dict)
+        participant["stats"] = {"gameEndedInEarlySurrender": True}
+    return details
+
+
+def recording_in(
+    directory: Path,
+    *,
+    game_mode: str = "CLASSIC",
+    details: JsonValue | None = None,
+    last_minute: int = 15,
+) -> Path:
+    directory.mkdir()
+    return write_scored_recording(
+        directory,
+        players_at(are_positions_given=True, level=1),
+        game_mode=game_mode,
+        details=details,
+        last_minute=last_minute,
+    )
+
+
+def test_a_remake_and_a_practice_tool_game_are_not_games_for_the_thresholds(
+    tmp_path: Path,
+) -> None:
+    def counts(recording: Path) -> bool:
+        return counts_toward_thresholds(read_recorded_game(recording))
+
+    assert counts(recording_in(tmp_path / "whole"))
+    assert not counts(recording_in(tmp_path / "practice", game_mode="PRACTICETOOL"))
+    assert not counts(recording_in(tmp_path / "remake", details=remade_details(), last_minute=1))
+    # A game that long is not a remake, whatever its details lack; one that short is, even when
+    # the client never gave its details.
+    assert counts(recording_in(tmp_path / "no-details", details={}))
+    assert not counts(recording_in(tmp_path / "short", details={}, last_minute=1))
+
+
+def test_the_thresholds_command_leaves_out_remakes_and_practice_tool_games(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fit_settings(tmp_path, monkeypatch)
+    recordings = [
+        recording_in(tmp_path / "whole"),
+        recording_in(tmp_path / "practice", game_mode="PRACTICETOOL"),
+        recording_in(tmp_path / "remake", details=remade_details(), last_minute=1),
+    ]
+    thresholds_path = tmp_path / "accuracy_thresholds.json"
+    recording_arguments = [str(recording) for recording in recordings]
+    assert main(["thresholds", *recording_arguments, "--file", str(thresholds_path)]) == 0
+    printed = capsys.readouterr().out
+    assert "no estimator has 20 games yet: roles has 1" in printed
+    assert "2 of 3 recordings left out: remakes and Practice Tool games" in printed
 
 
 def test_thresholds_need_twenty_games(

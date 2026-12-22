@@ -2,6 +2,7 @@ import dataclasses
 from typing import Final
 
 import pytest
+from pydantic import JsonValue
 
 from data_dragon_fixtures import fixture_patch_stats
 from game_payloads import DEFAULT_PLAYERS, PlayerSeed, all_game_data, player_payload
@@ -10,12 +11,13 @@ from leagueasymode.game_state import GameSnapshot, ScoreboardPlayer
 from leagueasymode.inference.combat_stats import (
     ATTACK_SPEED_CAP,
     DEFAULT_MOVE_SPEED,
+    combat_stats_of,
     estimated_combat_stats,
     move_speed_after_caps,
     move_speed_of,
     stat_growth,
 )
-from leagueasymode.inference.jungle_path import JunglePathTracker
+from leagueasymode.inference.jungle_path import JunglePathTracker, travel_seconds
 from leagueasymode.inference.players import player_cards
 from leagueasymode.overlay_state import CombatStats
 
@@ -173,3 +175,37 @@ def test_a_move_speed_of_zero_from_the_game_is_no_speed_at_all() -> None:
     assert move_speed_of(snapshot, you, None) == DEFAULT_MOVE_SPEED
     state = compute_overlay_state(payload, jungle_tracker=JunglePathTracker())
     assert state.is_game_running
+
+
+def loading_payload(game_time_seconds: float = 0.0) -> dict[str, JsonValue]:
+    # As 27 of the 47 recorded games answer while they load, for up to 3:40 of real time: the
+    # player's max health is right, their armor and move speed are 0.
+    payload = all_game_data(game_time_seconds)
+    assert isinstance(payload, dict)
+    active_player = payload["activePlayer"]
+    assert isinstance(active_player, dict)
+    champion_stats = active_player["championStats"]
+    assert isinstance(champion_stats, dict)
+    champion_stats.update({"armor": 0.0, "moveSpeed": 0.0})
+    return payload
+
+
+def test_stats_the_game_has_not_worked_out_yet_are_not_shown_as_exact() -> None:
+    snapshot = GameSnapshot.model_validate(loading_payload())
+    you = next(player for player in snapshot.players if snapshot.is_active_player(player))
+    # The estimate stands in while the patch's stats are known, and nothing does without them.
+    estimated = combat_stats_of(snapshot, you, fixture_patch_stats())
+    assert estimated is not None
+    assert estimated.source == "estimate"
+    assert (estimated.armor > 0, estimated.move_speed > 0) == (True, True)
+    assert combat_stats_of(snapshot, you, None) is None
+    state = compute_overlay_state(loading_payload())
+    own_card = next(card for card in state.players if card.is_you)
+    assert own_card.combat_stats is None
+
+
+def test_a_walk_at_no_speed_takes_as_long_as_at_the_usual_speed() -> None:
+    # A second line of defence: every caller hands a speed already checked (`move_speed_of`).
+    usual_seconds = travel_seconds("chaos_red_buff", "chaos_krugs", DEFAULT_MOVE_SPEED)
+    assert travel_seconds("chaos_red_buff", "chaos_krugs", 0.0) == usual_seconds
+    assert travel_seconds("chaos_red_buff", "chaos_krugs", -5.0) == usual_seconds

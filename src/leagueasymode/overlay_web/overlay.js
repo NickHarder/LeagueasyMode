@@ -2,15 +2,25 @@
  * The overlay's widgets: listen to the engine's stream of states and draw them.
  *
  * The engine sends a state about twice a second. Between two, the countdown is moved on from the
- * time the last one arrived, so it ticks smoothly; it is never moved on by more than a couple of
- * seconds, so a paused or stalled game does not run its timers down.
+ * time the last one arrived, so it ticks smoothly. It is moved on only while the game's clock is
+ * seen to run, the last state's clock ahead of the one before, and by no more than those two were
+ * apart: the engine sends no state while the clock stands still, and a countdown that ran ahead
+ * then would step back with the next state.
+ *
+ * With no new state the engine sends a sign of life every two seconds. Five seconds without a
+ * word from it, during a game, and the page dims its widgets: their timers stand still then, and
+ * must not pass for running ones.
  */
-import { isOverlayState, } from "./state.js";
-import { applyLayout, isEditingLayout, startLayoutEditing } from "./layout.js";
+import { isOverlayState, overlayStateProblem, } from "./state.js";
+import { applyLayout, enemyStripRoomPixels, isEditingLayout, keepCalloutsBesideOverview, keepWidgetsInWindow, startLayoutEditing, } from "./layout.js";
 import { listenForMarks, markButtonsElement, reportClickRegions } from "./marking.js";
 import { updateRoastCard } from "./roast_card.js";
 import { speak } from "./speech.js";
 const EVENTS_PATH = "/events";
+// The stream's event that says the engine is there while it has no new state to send.
+const SIGN_OF_LIFE_EVENT = "alive";
+// With no word from the engine for this long during a game, the widgets dim.
+const ENGINE_AWAY_AFTER_MILLISECONDS = 5000;
 const RENDER_INTERVAL_MILLISECONDS = 250;
 const LONGEST_EXTRAPOLATION_SECONDS = 2;
 const MILLISECONDS_PER_SECOND = 1000;
@@ -85,7 +95,23 @@ const ROLE_SHORT_NAMES = {
 };
 // A timer whose rule is not yet confirmed for this season is shown with this mark.
 const PROVISIONAL_MARK = "~";
+// When the strip is wider than the window, pills are left out until it fits, the highest rank
+// here first and, within a rank, the last in the strip first. What asks for an action now (a
+// numbers window, a monster up or close, its contest) goes last; what a player can read off the
+// map (turrets down, an inhibitor's timer) goes first.
+const PILL_DROP_RANKS = {
+    numbers: 0,
+    objective: 1,
+    contest: 2,
+    buff: 3,
+    inhibitor: 4,
+    structures: 5,
+};
+// The strip keeps this far from each edge of the window, in pixels.
+const STRIP_EDGE_GAP_PIXELS = 8;
 let latestReceivedState = null;
+// When the engine was last heard, a state or a sign of life, on this page's clock.
+let engineHeardAtMilliseconds = null;
 // Whether Tab or Option is held, as the macOS app tells the page; the details show while it is.
 let isDetailsKeyHeld = false;
 // The callouts already read aloud, so that one held back at a glance is not spoken when it shows.
@@ -127,14 +153,30 @@ const OFF_SCREEN_CALLOUT_KINDS = new Set([
 function areDetailsShown(state) {
     return !state.preferences.details_on_hold || isDetailsKeyHeld || isEditingLayout();
 }
-/** Return the game's clock now, moved on from the last state by at most a couple of seconds. */
+/**
+ * Return how far the game's clock may be moved on from a new state: as long as it and the state
+ * before were apart, a couple of seconds at most, when the clock ran between the two; not at all
+ * when it stood still, or when there is no state before to tell.
+ */
+function longestExtrapolationSeconds(previous, gameTimeSeconds, receivedAtMilliseconds) {
+    const previousGameTimeSeconds = previous?.state.game_time_seconds ?? null;
+    if (previous === null ||
+        previousGameTimeSeconds === null ||
+        gameTimeSeconds === null ||
+        gameTimeSeconds <= previousGameTimeSeconds) {
+        return 0;
+    }
+    const secondsApart = (receivedAtMilliseconds - previous.receivedAtMilliseconds) / MILLISECONDS_PER_SECOND;
+    return Math.min(Math.max(secondsApart, 0), LONGEST_EXTRAPOLATION_SECONDS);
+}
+/** Return the game's clock now, moved on from the last state while the clock is seen to run. */
 function currentGameTimeSeconds(received, nowMilliseconds) {
     const reportedGameTimeSeconds = received.state.game_time_seconds;
     if (reportedGameTimeSeconds === null) {
         return null;
     }
     const elapsedSeconds = (nowMilliseconds - received.receivedAtMilliseconds) / MILLISECONDS_PER_SECOND;
-    return reportedGameTimeSeconds + Math.min(Math.max(elapsedSeconds, 0), LONGEST_EXTRAPOLATION_SECONDS);
+    return reportedGameTimeSeconds + Math.min(Math.max(elapsedSeconds, 0), received.longestExtrapolationSeconds);
 }
 /** Return a duration as minutes and seconds, rounded up: 61.2 seconds is "1:02". */
 export function formatCountdown(remainingSeconds) {
@@ -319,7 +361,37 @@ function renderObjectivePills(nowMilliseconds) {
         pillRow.replaceChildren();
         return;
     }
-    pillRow.replaceChildren(...stripPills(received.state, gameTimeSeconds).map(pillElement));
+    const pills = stripPills(received.state, gameTimeSeconds);
+    const pillElements = pills.map(pillElement);
+    pillRow.replaceChildren(...pillElements);
+    dropPillsUntilTheStripFits(pills, pillElements);
+}
+/** Return how wide the objective strip is drawn: the dragon widget and the pills beside it. */
+function stripWidthPixels() {
+    const boxes = [requireElement("dragon-widget"), requireElement("objective-pills")]
+        .map((element) => element.getBoundingClientRect())
+        .filter((box) => box.width > 0);
+    if (boxes.length === 0) {
+        return 0;
+    }
+    return Math.max(...boxes.map((box) => box.right)) - Math.min(...boxes.map((box) => box.left));
+}
+/**
+ * Leave pills out of the strip, the least urgent first, until it is no wider than the window. A
+ * busy late game holds more than a 1280-point window has room for, and a strip that runs past
+ * both edges loses its first and last pills, whichever they are.
+ */
+function dropPillsUntilTheStripFits(pills, pillElements) {
+    const widestPixels = window.innerWidth - 2 * STRIP_EDGE_GAP_PIXELS;
+    const dropOrder = pills
+        .map((pill, pillIndex) => ({ dropRank: PILL_DROP_RANKS[pill.kind], pillIndex }))
+        .sort((first, second) => second.dropRank - first.dropRank || second.pillIndex - first.pillIndex);
+    for (const { pillIndex } of dropOrder) {
+        if (stripWidthPixels() <= widestPixels) {
+            return;
+        }
+        pillElements[pillIndex]?.remove();
+    }
 }
 /** Return gold in thousands with one decimal: 3400 is "3.4k". */
 export function formatGold(gold) {
@@ -329,9 +401,16 @@ export function formatGold(gold) {
 export function formatThousands(amount) {
     return `${(amount / ONE_THOUSAND).toFixed(1)}k`;
 }
+/**
+ * Return a lead as it is shown, to the nearest 100 gold. A lead is colored by this too, so that
+ * one that reads "even" is not in a team's color.
+ */
+export function shownGoldLead(leadGold) {
+    return Math.round(leadGold / 100) * 100;
+}
 /** Return a team's item-gold lead with its sign: "+1.2k", "−0.8k", or "even". */
 export function formatGoldLead(leadGold) {
-    const roundedLead = Math.round(leadGold / 100) * 100;
+    const roundedLead = shownGoldLead(leadGold);
     if (roundedLead === 0) {
         return "even";
     }
@@ -492,13 +571,13 @@ function leadElements(state) {
     const itemGold = state.team_item_gold;
     if (itemGold !== null) {
         const itemLeadGold = itemGold.ally_item_gold - itemGold.enemy_item_gold;
-        headers.push(leadElement("items", "Item gold", itemLeadGold, formatGoldLead(itemLeadGold)));
+        headers.push(leadElement("items", "Item gold", shownGoldLead(itemLeadGold), formatGoldLead(itemLeadGold)));
     }
     const teamGold = state.team_gold;
     if (teamGold !== null) {
         const goldLead = teamGold.ally_total_gold - teamGold.enemy_total_gold;
         const valueText = `${formatGoldLead(goldLead)}${formatBand(teamGold.lead_band_gold)}`;
-        headers.push(leadElement("gold-lead", "Gold", goldLead, valueText));
+        headers.push(leadElement("gold-lead", "Gold", shownGoldLead(goldLead), valueText));
     }
     return headers;
 }
@@ -575,11 +654,41 @@ export function formatUltimateRank(rank) {
     }
     return rank === 0 ? "no R" : `R${String(rank)}`;
 }
+/**
+ * Return the line of an enemy's numbers in the detailed rows: their health, armor and magic resist
+ * and the gold they hold, as far as each is known; null when neither is. They share a line, for
+ * two would take the room of every other line in a small window.
+ */
+function enemyNumbersElement(card) {
+    const numberElements = [];
+    if (card.combat_stats !== null) {
+        const statsElement = document.createElement("span");
+        statsElement.className = "enemy-stats";
+        statsElement.dataset["source"] = card.combat_stats.source;
+        statsElement.textContent = formatDefensiveStats(card.combat_stats);
+        numberElements.push(statsElement);
+    }
+    if (card.gold !== null) {
+        const unspentElement = document.createElement("span");
+        unspentElement.className = "enemy-unspent";
+        unspentElement.dataset["source"] = card.gold.source;
+        unspentElement.textContent = formatUnspentGold(card.gold);
+        numberElements.push(unspentElement);
+    }
+    if (numberElements.length === 0) {
+        return null;
+    }
+    const line = document.createElement("span");
+    line.className = "enemy-numbers";
+    line.append(...numberElements);
+    return line;
+}
 /** Return the row that draws one enemy: champion, level, item gold, the death timer and stats. */
 function enemyRowElement(card, gameTimeSeconds, cooldowns, junglePaths, hasMarkButtons, isDetailed, isGlance) {
     const row = document.createElement("div");
     row.className = "enemy-row";
     row.dataset["dead"] = card.is_dead ? "true" : "false";
+    row.dataset["role"] = card.role;
     const roleElement = document.createElement("span");
     roleElement.className = "enemy-role";
     roleElement.dataset["confidence"] = card.role_confidence;
@@ -647,12 +756,9 @@ function enemyRowElement(card, gameTimeSeconds, cooldowns, junglePaths, hasMarkB
         intelElement.textContent = formatIntel(card.intel);
         row.append(intelElement);
     }
-    if (card.combat_stats !== null && isDetailed) {
-        const statsElement = document.createElement("span");
-        statsElement.className = "enemy-stats";
-        statsElement.dataset["source"] = card.combat_stats.source;
-        statsElement.textContent = formatDefensiveStats(card.combat_stats);
-        row.append(statsElement);
+    const numbersElement = isDetailed ? enemyNumbersElement(card) : null;
+    if (numbersElement !== null) {
+        row.append(numbersElement);
     }
     const powerLevelText = card.level_estimate === null ? null : formatPowerLevelSoon(card.level_estimate, gameTimeSeconds);
     if (powerLevelText !== null) {
@@ -708,13 +814,6 @@ function enemyRowElement(card, gameTimeSeconds, cooldowns, junglePaths, hasMarkB
         nextItemElement.dataset["likely"] = chance !== null && chance >= LIKELY_TO_AFFORD ? "true" : "false";
         nextItemElement.textContent = formatNextItem(card.next_item);
         row.append(nextItemElement);
-    }
-    if (card.gold !== null && isDetailed) {
-        const unspentElement = document.createElement("span");
-        unspentElement.className = "enemy-unspent";
-        unspentElement.dataset["source"] = card.gold.source;
-        unspentElement.textContent = formatUnspentGold(card.gold);
-        row.append(unspentElement);
     }
     return row;
 }
@@ -833,6 +932,63 @@ function renderYouPanel() {
 function withoutEstimates(card) {
     return { ...card, gold: null, level_estimate: null, last_back: null, next_item: null, last_clue: null, location: null };
 }
+// When the enemy strip is taller than the room it has, lines are left out until it fits: first of
+// the rows, a kind at a time in this order, then of what the strip opens with. Each enemy's own
+// line, their marked spells and the buttons to mark them always stay.
+const ENEMY_LINE_DROP_ORDER = [
+    ".enemy-seen",
+    ".enemy-jungle-path",
+    ".enemy-next-item",
+    ".enemy-intel",
+    ".enemy-back",
+    ".enemy-location",
+    // Late, for a player who has it on asked for it: only "Detailed enemy rows" shows this line.
+    ".enemy-numbers",
+    ".enemy-power-level",
+];
+const ENEMY_STRIP_HEADER_DROP_ORDER = [
+    ".ward-list",
+    ".camp-timers",
+    ".gold-lead",
+    ".items",
+    ".fight-chance",
+    ".win-chance",
+];
+/** Return when a row loses a line of a kind: a dead enemy's first, the jungler's last. */
+function rowDropRank(row) {
+    if (row.dataset["dead"] === "true") {
+        return 0;
+    }
+    return row.dataset["role"] === "JUNGLE" ? 2 : 1;
+}
+/** Return the strip's lines that may be left out, the first to go first. */
+function linesInDropOrder(strip) {
+    // Between two laners, the lower in the strip first.
+    const rows = [...strip.querySelectorAll(".enemy-row")]
+        .reverse()
+        .sort((first, second) => rowDropRank(first) - rowDropRank(second));
+    const rowLines = ENEMY_LINE_DROP_ORDER.flatMap((lineSelector) => rows.flatMap((row) => [...row.querySelectorAll(lineSelector)]));
+    const headerLines = ENEMY_STRIP_HEADER_DROP_ORDER.flatMap((lineSelector) => [
+        ...strip.querySelectorAll(lineSelector),
+    ]);
+    return [...rowLines, ...headerLines];
+}
+/**
+ * Leave lines out of the enemy strip, one at a time, until it is no taller than the room it has
+ * once moved up (`enemyStripRoomPixels`). With every setting that shows more turned on, five
+ * enemies' rows are taller than a 1440-point window has room for between League's kill feed and
+ * its minimap, and the last enemies were drawn under the minimap layer or past the window's
+ * bottom edge.
+ */
+function dropLinesUntilTheEnemyStripFits(strip) {
+    const roomPixels = enemyStripRoomPixels();
+    for (const line of linesInDropOrder(strip)) {
+        if (strip.getBoundingClientRect().height <= roomPixels) {
+            return;
+        }
+        line.remove();
+    }
+}
 /** Draw the enemy strip: each enemy's champion, level and death timer. */
 function renderEnemyStrip(nowMilliseconds) {
     const strip = requireElement("enemy-strip");
@@ -853,6 +1009,7 @@ function renderEnemyStrip(nowMilliseconds) {
     const rows = enemyCards.map((card) => enemyRowElement(card, gameTimeSeconds, received.state.cooldowns, areEstimatesShown ? received.state.jungle_paths : [], hasMarkButtons, received.state.preferences.detailed_enemy_rows, isGlance));
     if (isGlance) {
         strip.replaceChildren(...rows);
+        dropLinesUntilTheEnemyStripFits(strip);
         return;
     }
     const campTimersText = areEstimatesShown
@@ -875,6 +1032,7 @@ function renderEnemyStrip(nowMilliseconds) {
         campElements.push(wardsElement);
     }
     strip.replaceChildren(...leadElements(received.state), ...campElements, ...rows);
+    dropLinesUntilTheEnemyStripFits(strip);
 }
 /** Return the element that draws one callout. */
 function calloutElement(callout) {
@@ -940,6 +1098,11 @@ const MARK_BASE_RADIUS_UNITS = 600;
 const MARK_CHANCE_RADIUS_UNITS = 900;
 const MARK_LABEL_LENGTH = 3;
 const WARD_HALF_SIZE_UNITS = 260;
+// A camp's timer on the minimap: its letters' height in map units, and the least they are drawn
+// at in the page's points, the size of the smallest text elsewhere on the overlay. At League's
+// usual minimap size the map units alone give 6.4 points in a 720-point window.
+const CAMP_TIMER_FONT_UNITS = 600;
+const SMALLEST_CAMP_TIMER_FONT_POINTS = 10;
 /** Return an element of the minimap's drawing. */
 function svgElement(name, attributes) {
     const element = document.createElementNS(SVG_NAMESPACE, name);
@@ -983,6 +1146,7 @@ function renderMinimap(nowMilliseconds) {
     const received = latestReceivedState;
     const gameTimeSeconds = received === null ? null : currentGameTimeSeconds(received, nowMilliseconds);
     if (received === null || !received.state.is_game_running || gameTimeSeconds === null) {
+        minimap.dataset["layer"] = "off";
         minimap.hidden = true;
         minimap.replaceChildren();
         return;
@@ -990,10 +1154,13 @@ function renderMinimap(nowMilliseconds) {
     const state = received.state;
     // League's minimap off the Rift is another map, which the layer's places do not fit.
     if (!state.preferences.show_minimap || !state.is_summoners_rift) {
+        minimap.dataset["layer"] = "off";
         minimap.hidden = true;
         minimap.replaceChildren();
         return;
     }
+    // On for this game, also while it has nothing to draw: the enemy strip stays above it.
+    minimap.dataset["layer"] = "on";
     const layout = state.minimap ?? { scale: 1, is_flipped: false };
     minimap.style.setProperty("--minimap-scale", String(layout.scale));
     minimap.dataset["side"] = layout.is_flipped ? "left" : "right";
@@ -1026,6 +1193,12 @@ function renderMinimap(nowMilliseconds) {
     drawing.replaceChildren(...camps, ...wards, ...unseenEnemyCards.flatMap(enemyMarks));
     minimap.hidden = drawing.childElementCount === 0;
     minimap.replaceChildren(drawing);
+    // Measured once the layer shows: hidden, it has no size.
+    const pointsPerUnit = minimap.getBoundingClientRect().width / MAP_SIZE_UNITS;
+    const campTimerFontUnits = pointsPerUnit > 0
+        ? Math.max(CAMP_TIMER_FONT_UNITS, SMALLEST_CAMP_TIMER_FONT_POINTS / pointsPerUnit)
+        : CAMP_TIMER_FONT_UNITS;
+    drawing.style.setProperty("--minimap-camp-font-size", `${String(campTimerFontUnits)}px`);
 }
 // A streak this long is a tag in the overview.
 const OVERVIEW_STREAK = 3;
@@ -1046,21 +1219,36 @@ function overviewTags(intel) {
     }
     return tags;
 }
-/** Return a player's row in the overview. */
-function overviewRowElement(card) {
+/**
+ * Return how many of a team have learned their ultimate, "3 ults learned". "Learned", since their
+ * level says no more: whether one is ready is not known.
+ */
+function learnedUltimatesText(cards) {
+    const learnedCount = cards.filter((card) => card.has_learned_ultimate).length;
+    return `${String(learnedCount)} ${learnedCount === 1 ? "ult" : "ults"} learned`;
+}
+/**
+ * Return a player's row in the overview. With `isQueueRecordShown`, the record, the games on the
+ * champion and the tags are of this game's queue, for a player whose record there is known.
+ */
+function overviewRowElement(card, isQueueRecordShown) {
     const row = document.createElement("div");
     row.className = "overview-row";
     row.dataset["champion"] = card.champion_name;
     row.dataset["side"] = card.side;
-    const intel = card.intel;
+    const queueRecord = isQueueRecordShown ? card.queue_record : null;
+    const intel = card.intel === null || queueRecord === null ? card.intel : { ...card.intel, ...queueRecord };
     const recordText = intel === null || intel.recent_game_count === 0
         ? ""
         : `${String(intel.recent_win_count)}\u2013${String(intel.recent_game_count - intel.recent_win_count)}`;
+    // In a queue's record one game on the champion is the usual count, and none is not news: ARAM
+    // deals the champions, and two in three players of the recorded ones had not had theirs lately.
+    const gamesWord = queueRecord?.champion_game_count === 1 ? "game" : "games";
     const championRecordText = intel === null
         ? ""
         : intel.champion_game_count > 0
-            ? `${String(intel.champion_game_count)} games ${String(Math.round((intel.champion_win_count / intel.champion_game_count) * PERCENT))}%`
-            : intel.recent_game_count >= GAMES_TO_CALL_A_CHAMPION_NEW
+            ? `${String(intel.champion_game_count)} ${gamesWord} ${String(Math.round((intel.champion_win_count / intel.champion_game_count) * PERCENT))}%`
+            : queueRecord === null && intel.recent_game_count >= GAMES_TO_CALL_A_CHAMPION_NEW
                 ? "new on champ"
                 : "";
     const cells = [
@@ -1110,14 +1298,18 @@ function renderOverview() {
     }
     const allyCards = teamCards(state, "ally");
     const enemyCards = teamCards(state, "enemy");
+    const isQueueRecordShown = !state.is_summoners_rift && state.preferences.show_queue_records;
     const teamElement = (side, cards) => {
         const column = document.createElement("div");
         column.className = "overview-team";
         column.dataset["side"] = side;
         const heading = document.createElement("div");
         heading.className = "overview-heading";
-        heading.textContent = side === "ally" ? "Your team" : "Enemy team";
-        column.append(heading, ...cards.map(overviewRowElement));
+        const teamName = side === "ally" ? "Your team" : "Enemy team";
+        heading.textContent = state.preferences.show_ultimate_count
+            ? `${teamName} \u00b7 ${learnedUltimatesText(cards)}`
+            : teamName;
+        column.append(heading, ...cards.map((card) => overviewRowElement(card, isQueueRecordShown)));
         return column;
     };
     const lanes = document.createElement("div");
@@ -1132,7 +1324,8 @@ function renderOverview() {
             const lane = document.createElement("div");
             lane.className = "overview-lane";
             const lead = ally?.item_gold == null || enemy?.item_gold == null ? null : ally.item_gold - enemy.item_gold;
-            lane.dataset["lead"] = lead === null ? "even" : lead > 0 ? "ally" : lead < 0 ? "enemy" : "even";
+            const shownLead = lead === null ? 0 : shownGoldLead(lead);
+            lane.dataset["lead"] = shownLead > 0 ? "ally" : shownLead < 0 ? "enemy" : "even";
             lane.textContent = lead === null ? "" : formatGoldLead(lead);
             return lane;
         }));
@@ -1140,29 +1333,86 @@ function renderOverview() {
     panel.hidden = false;
     panel.replaceChildren(teamElement("ally", allyCards), lanes, teamElement("enemy", enemyCards));
 }
+/**
+ * Say on the page whether the engine has gone quiet during a game, which dims the widgets
+ * (overlay.css): what they show is then as old as the engine's last word.
+ */
+function markEngineAway(nowMilliseconds) {
+    const isAway = latestReceivedState !== null &&
+        latestReceivedState.state.is_game_running &&
+        engineHeardAtMilliseconds !== null &&
+        nowMilliseconds - engineHeardAtMilliseconds > ENGINE_AWAY_AFTER_MILLISECONDS;
+    if (isAway) {
+        document.body.dataset["engine"] = "away";
+    }
+    else {
+        delete document.body.dataset["engine"];
+    }
+}
 function render() {
     const nowMilliseconds = performance.now();
+    markEngineAway(nowMilliseconds);
     renderDragonWidget(nowMilliseconds);
     renderObjectivePills(nowMilliseconds);
+    // Before the enemy strip, which ends above the minimap layer when that is on.
+    renderMinimap(nowMilliseconds);
     renderEnemyStrip(nowMilliseconds);
     renderCallouts(nowMilliseconds);
-    renderMinimap(nowMilliseconds);
     renderYouPanel();
     renderOverview();
+    keepCalloutsBesideOverview();
+    keepWidgetsInWindow();
     updateRoastCard(latestReceivedState?.state.is_game_running ?? false);
     reportClickRegions();
+}
+/** Return a message's text read as JSON, or why it could not be. */
+function parsedOrProblem(messageText) {
+    try {
+        const value = JSON.parse(messageText);
+        return { value, problem: null };
+    }
+    catch {
+        return { value: null, problem: "not JSON" };
+    }
+}
+// Why the last state left out could not be read, so that a reason is said once and not with
+// every state, twice a second.
+let lastLeftOutProblem = null;
+/**
+ * Say in the console that a state was left out, and why. Such a state comes from an engine of
+ * another build than this page's script; the widgets keep the last state they could read, and dim
+ * after five seconds as with a stopped engine.
+ */
+function sayStateLeftOut(problem) {
+    if (problem === lastLeftOutProblem) {
+        return;
+    }
+    lastLeftOutProblem = problem;
+    console.error(`LeagueasyMode: a state from the engine was left out, for the page cannot read it (${problem}). ` +
+        "The engine and the page's script are of different builds.");
 }
 /** Listen to the engine; the browser reconnects by itself when the stream drops. */
 function listenToEngine() {
     const stateStream = new EventSource(EVENTS_PATH);
     stateStream.addEventListener("message", (message) => {
-        const parsedState = JSON.parse(message.data);
-        if (!isOverlayState(parsedState)) {
+        const parsedState = parsedOrProblem(message.data);
+        if (!isOverlayState(parsedState.value)) {
+            sayStateLeftOut(parsedState.problem ?? overlayStateProblem(parsedState.value) ?? "unknown");
             return;
         }
-        latestReceivedState = { state: parsedState, receivedAtMilliseconds: performance.now() };
-        applyLayout(parsedState.layout);
+        lastLeftOutProblem = null;
+        const receivedAtMilliseconds = performance.now();
+        latestReceivedState = {
+            state: parsedState.value,
+            receivedAtMilliseconds,
+            longestExtrapolationSeconds: longestExtrapolationSeconds(latestReceivedState, parsedState.value.game_time_seconds, receivedAtMilliseconds),
+        };
+        engineHeardAtMilliseconds = receivedAtMilliseconds;
+        applyLayout(parsedState.value.layout);
         render();
+    });
+    stateStream.addEventListener(SIGN_OF_LIFE_EVENT, () => {
+        engineHeardAtMilliseconds = performance.now();
     });
 }
 startLayoutEditing();

@@ -16,9 +16,10 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from playwright.async_api import Page, async_playwright, expect
+from playwright.async_api import Page, expect
 from pydantic import JsonValue, TypeAdapter
 
+from browser_pages import open_page
 from data_dragon_fixtures import FIXTURE_VERSIONS, fake_data_dragon
 from game_payloads import (
     CHAMPION_IDS,
@@ -341,22 +342,19 @@ async def open_overlay(
         stop_requested = asyncio.Event()
         overlay_task = asyncio.create_task(run_overlay(settings, stop_requested, note_overlay_url))
         await overlay_is_up.wait()
-        async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch(
-                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
-            )
-            page = await browser.new_page(viewport={"width": 1280, "height": 200})
-            if init_script is not None:
-                await page.add_init_script(init_script)
-            await page.goto(overlay_urls[0])
-            if hold_details:
-                await hold_the_details_key(page, is_held=True)
-            try:
+        try:
+            # A window as tall as a small screen's: the enemy strip leaves lines out where it
+            # has no room above the minimap layer, and none of these tests is about that.
+            async with open_page(width=1280, height=720) as page:
+                if init_script is not None:
+                    await page.add_init_script(init_script)
+                await page.goto(overlay_urls[0])
+                if hold_details:
+                    await hold_the_details_key(page, is_held=True)
                 yield page
-            finally:
-                await browser.close()
-                stop_requested.set()
-                await overlay_task
+        finally:
+            stop_requested.set()
+            await overlay_task
 
 
 async def hold_the_details_key(page: Page, *, is_held: bool) -> None:
@@ -769,13 +767,18 @@ async def test_the_enemy_strip_shows_what_each_enemy_holds_and_the_gold_lead(
         speed=1.0,
         preferences=OverlayPreferences(detailed_enemy_rows=True),
     ) as page:
+        # Five detailed rows are taller than a 720-point window has room for above the minimap
+        # layer; what each enemy holds unspent is among the last lines left out there.
         caitlyn_unspent = page.locator("#enemy-strip .enemy-row", has_text="Caitlyn").locator(
             ".enemy-unspent"
         )
         # At 23:15 Caitlyn has earned about 3.6k (starting and passive gold, and Baron's 300) and
-        # holds an Infinity Edge (3.4k): about 0.2k in hand, give or take 0.3k.
+        # holds an Infinity Edge (3.4k): about 0.2k in hand, give or take 0.5k. No League client
+        # answers here, so there is no item catalog, and without one a rise in an inventory's
+        # worth is not taken for a shopping trip (audit E3): the band stays as wide as the
+        # model's own, where a trip weighed against it had narrowed it to 0.3k.
         await expect(caitlyn_unspent).to_have_text(
-            re.compile(r"^0\.[23]k \u00b10\.3k unspent$"), timeout=5000
+            re.compile(r"^0\.[23]k \u00b10\.5k unspent$"), timeout=5000
         )
         await expect(caitlyn_unspent).to_have_attribute("data-source", "estimate")
         # The built game gives your Ahri 500 gold all game, so their team leads. The lead's band

@@ -16,6 +16,7 @@ the other players' match histories, ranked stats and past timelines are left out
 
 from collections.abc import Iterator
 from functools import cache
+from itertools import islice
 from pathlib import Path
 from typing import Final
 
@@ -34,8 +35,9 @@ from leagueasymode.patch_data import ITEMS_PATH, ItemCatalog
 from leagueasymode.recording.file_format import ClientResource
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
 
-# One answer every this many seconds of game time is replayed: every answer took minutes.
-REPLAY_STEP_SECONDS: Final = 5.0
+# One of every this many answers is replayed, about one a second of game time: all of them take some
+# 28 seconds of a test run, every other one about 14.
+REPLAYED_ANSWER_STRIDE: Final = 2
 RECORDINGS_DIRECTORY: Final = Path(__file__).parent / "fixtures" / "recorded-games"
 RIFT_GAME: Final = RECORDINGS_DIRECTORY / "game-2026-10-29T04-00-16Z-anonymized.jsonl.xz"
 ARAM_GAME: Final = RECORDINGS_DIRECTORY / "game-2026-10-29T21-09-39Z-anonymized.jsonl.xz"
@@ -43,8 +45,7 @@ ARAM_GAME: Final = RECORDINGS_DIRECTORY / "game-2026-10-29T21-09-39Z-anonymized.
 
 @cache
 def replayed(recording_path: Path) -> tuple[tuple[GameSnapshot, OverlayState], ...]:
-    """An answer every few seconds of a recording, with the state the engine made of it, every
-    tracker on."""
+    """Every other answer of a recording, with the state the engine made of it, every tracker on."""
     items_payload = next(
         record.payload
         for record in iter_recording_lines(recording_path)
@@ -60,14 +61,13 @@ def replayed(recording_path: Path) -> tuple[tuple[GameSnapshot, OverlayState], .
     ward_tracker = WardTracker()
     you_tracker = YouTracker()
     pairs: list[tuple[GameSnapshot, OverlayState]] = []
-    next_game_time_seconds = 0.0
-    for frame in iter_game_frames(recording_path):
-        if not isinstance(frame.payload, dict) or "gameData" not in frame.payload:
-            continue
+    game_answers = (
+        frame
+        for frame in iter_game_frames(recording_path)
+        if isinstance(frame.payload, dict) and "gameData" in frame.payload
+    )
+    for frame in islice(game_answers, 0, None, REPLAYED_ANSWER_STRIDE):
         snapshot = GameSnapshot.model_validate(frame.payload)
-        if snapshot.game_data.game_time_seconds < next_game_time_seconds:
-            continue
-        next_game_time_seconds = snapshot.game_data.game_time_seconds + REPLAY_STEP_SECONDS
         state = compute_overlay_state(
             frame.payload,
             item_catalog,
@@ -95,7 +95,7 @@ def states_from(recording_path: Path, game_time_seconds: float) -> Iterator[Over
 def test_both_games_make_a_state_with_ten_players_all_through() -> None:
     for recording_path in (RIFT_GAME, ARAM_GAME):
         states = [state for _, state in replayed(recording_path)]
-        assert len(states) > 150
+        assert len(states) > 1000
         assert all(state.is_game_running for state in states)
         assert all(len(state.players) == 10 for state in states)
 

@@ -87,7 +87,7 @@ const DESCRIPTIONS: Readonly<Record<PreferenceName, readonly [string, string]>> 
   speak_callouts: ["Speak callouts", "Each new callout read aloud in macOS’s voice, as it shows. Off unless turned on."],
   detailed_enemy_rows: [
     "Detailed enemy rows",
-    "Every line on each enemy’s row: rank and record all game, health, armor and magic resist, unspent gold, next item and likely place. Off: only what may change a decision now.",
+    "Every line on each enemy’s row that there is room for above League’s minimap: rank and record all game, health, armor and magic resist, unspent gold, next item and likely place. In a small window the last-seen and next-item lines are left out first. Off: only what may change a decision now.",
   ],
   minimap_roamers_only: [
     "Minimap: jungler and roamers only",
@@ -100,6 +100,14 @@ const DESCRIPTIONS: Readonly<Record<PreferenceName, readonly [string, string]>> 
   show_experimental_estimates: [
     "Show experimental estimates",
     "The win chance, each enemy’s likely place and the jungler’s likely path. Off until each beats chance on 20 or more recorded Rift games: on the games so far, the win chance did no better than a coin flip and the likely place was right a third of the time.",
+  ],
+  show_queue_records: [
+    "Records in this mode",
+    "In ARAM and the other modes off Summoner’s Rift, the overview you hold Tab or ⌥ for shows each player’s wins and losses in the mode being played, and their games on this champion in it, from their last 20 games. Off: their games on the Rift, if any. Off unless turned on.",
+  ],
+  show_ultimate_count: [
+    "Count the ultimates learned",
+    "Beside each team’s name in the overview you hold Tab or ⌥ for, how many of its players have learned their ultimate, going by their level: 6 for most champions. Not how many are ready: the game does not show anyone’s cooldowns. Off unless turned on.",
   ],
   click_to_mark: [
     "Click to mark spells",
@@ -363,13 +371,28 @@ function layoutElement(startLayout: OverlayLayout): HTMLElement {
   const section = htmlElement("section", "settings-layout");
   const status = htmlElement("p", "settings-layout-status");
   status.setAttribute("role", "status");
+  const refreshers: (() => void)[] = [];
+  /** Show the layout the engine keeps, on every slider. */
+  const showKeptLayout = (keptLayout: OverlayLayout): void => {
+    layout = keptLayout;
+    for (const refresh of refreshers) {
+      refresh();
+    }
+  };
   const saveLayout = async (): Promise<void> => {
+    const sentLayout = layout;
     try {
       const response = await fetch("/layout", {
         method: "PUT",
         headers: { "Content-Type": "application/json", [REQUEST_HEADER]: LAYOUT_REQUEST_VALUE },
-        body: JSON.stringify(layout),
+        body: JSON.stringify(sentLayout),
       });
+      const answer: unknown = response.ok ? await response.json() : null;
+      // The engine pulls a place far outside the window back: the slider goes where the widget
+      // is, unless it was moved again since.
+      if (isOverlayLayout(answer) && layout === sentLayout) {
+        showKeptLayout(answer);
+      }
       status.textContent = response.ok ? "Saved" : `Not saved: the engine answered ${String(response.status)}`;
       status.dataset["state"] = response.ok ? "saved" : "failed";
     } catch {
@@ -397,7 +420,6 @@ function layoutElement(startLayout: OverlayLayout): HTMLElement {
   const setFit = (fit: MinimapFit): void => {
     change({ ...layout, minimap_fit: fit });
   };
-  const refreshers: (() => void)[] = [];
   const widgetGroups = MOVABLE_WIDGETS.map((widget) => {
     const title = WIDGET_TITLES[widget];
     const placeRange = { min: -PERCENT, max: PERCENT, step: 0.5 };
@@ -504,10 +526,7 @@ function layoutElement(startLayout: OverlayLayout): HTMLElement {
         const response = await fetch("/layout");
         const answer: unknown = response.ok ? await response.json() : null;
         if (isOverlayLayout(answer) && saveTimer === undefined) {
-          layout = answer;
-          for (const refresh of refreshers) {
-            refresh();
-          }
+          showKeptLayout(answer);
         }
       } catch {
         // The engine has stopped; the sliders stay as they are.

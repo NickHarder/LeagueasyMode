@@ -16,7 +16,7 @@ from game_payloads import DEFAULT_PLAYERS, all_game_data, dragon_kill_event, gam
 from leagueasymode.accuracy_history import GameAccuracy, append_game_accuracy
 from leagueasymode.data_dragon import PatchStats
 from leagueasymode.engine import OverlayEngine, compute_overlay_state
-from leagueasymode.game_api import GameApiClient
+from leagueasymode.game_api import POLLING_RULES, GameApiClient
 from leagueasymode.league_client import LeagueClient
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.overlay_state import OverlayPreferences, OverlayState
@@ -146,6 +146,61 @@ async def test_a_request_for_another_host_is_refused() -> None:
                 assert allowed_response.status == 200
 
 
+async def status_line_for(overlay_url: str, raw_request: str) -> str:
+    """Send a request byte for byte, as no client library would; return the answer's first line."""
+    host, _, port = overlay_url.removeprefix("http://").partition(":")
+    reader, writer = await asyncio.open_connection(host, int(port))
+    try:
+        writer.write(raw_request.encode())
+        await writer.drain()
+        return (await asyncio.wait_for(reader.readline(), timeout=5)).decode().strip()
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+@pytest.mark.parametrize(
+    ("host_header", "answer"),
+    [
+        ("127.0.0.1", "HTTP/1.1 200 OK"),
+        ("127.0.0.1:52011", "HTTP/1.1 200 OK"),
+        ("localhost:52011", "HTTP/1.1 200 OK"),
+        ("127.0.0.1:x@evil.example", "HTTP/1.1 403 Forbidden"),
+        ("127.0.0.1:x@evil.example:52011", "HTTP/1.1 403 Forbidden"),
+        ("localhost@evil.example", "HTTP/1.1 403 Forbidden"),
+        ("evil.example@127.0.0.1:52011", "HTTP/1.1 403 Forbidden"),
+        ("127.0.0.1:port", "HTTP/1.1 403 Forbidden"),
+        ("127.0.0.1.evil.example:52011", "HTTP/1.1 403 Forbidden"),
+        ("", "HTTP/1.1 403 Forbidden"),
+    ],
+)
+async def test_the_host_is_read_whole_with_nothing_but_a_port_after_it(
+    host_header: str, answer: str
+) -> None:
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None), poll_interval_seconds=1
+        )
+        async with serve(create_overlay_application(engine)) as overlay_url:
+            request = f"GET /state HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n\r\n"
+            assert await status_line_for(overlay_url, request) == answer
+
+
+async def test_a_request_that_names_no_host_is_refused() -> None:
+    # HTTP/1.0 lets a request leave its Host out, and aiohttp then gives the socket's own address.
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None), poll_interval_seconds=1
+        )
+        async with serve(create_overlay_application(engine)) as overlay_url:
+            nameless = await status_line_for(overlay_url, "GET /state HTTP/1.0\r\n\r\n")
+            named = await status_line_for(
+                overlay_url, "GET /state HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n"
+            )
+    assert nameless == "HTTP/1.0 403 Forbidden"
+    assert named == "HTTP/1.0 200 OK"
+
+
 def test_the_state_carries_every_objective_buff_and_inhibitor() -> None:
     state = compute_overlay_state(game_with_a_dragon_taken_at(400.0, 450.0))
     assert [timer.objective for timer in state.objectives] == ["voidgrubs", "rift_herald", "baron"]
@@ -169,6 +224,24 @@ async def test_the_server_stops_promptly_while_a_page_still_listens() -> None:
             await asyncio.wait_for(runner.cleanup(), timeout=10)
             stop_seconds = asyncio.get_running_loop().time() - started_at
     assert stop_seconds < 2.0
+
+
+async def test_with_no_new_state_the_stream_sends_a_sign_of_life_the_page_can_hear() -> None:
+    # A comment keeps the connection open, but a page cannot hear it. The page takes five seconds
+    # of silence for a stopped engine, so a game whose clock stands still must not be silent.
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None), poll_interval_seconds=1
+        )
+        async with (
+            serve(create_overlay_application(engine)) as overlay_url,
+            session.get(overlay_url + "/events") as events_response,
+        ):
+            await events_response.content.readuntil(b"\n\n")
+            sign_of_life = await asyncio.wait_for(
+                events_response.content.readuntil(b"\n\n"), timeout=3
+            )
+    assert sign_of_life == b"event: alive\ndata: 1\n\n"
 
 
 def test_the_state_carries_the_players_and_the_numbers_window() -> None:
@@ -322,10 +395,14 @@ async def test_without_the_league_client_the_patch_stats_are_loaded_for_no_versi
 
 
 async def test_each_new_game_loads_the_patch_data_again() -> None:
-    # A game, a pause between games, and a second game: a patch can land in between.
+    # A game, a pause between games, and a second game: a patch can land in between. The pause
+    # is as many unanswered polls as end a game (one or three no longer do), and the second
+    # game's clock starts over, as a new game's does: the same clock after a silence is the same
+    # game come back, which keeps what it had.
     first_game = [game_with_a_dragon_taken_at(400.0, 450.0 + index) for index in range(5)]
-    second_game = [game_with_a_dragon_taken_at(400.0, 450.0 + index) for index in range(50)]
-    answers: list[JsonValue] = [*first_game, None, None, None, *second_game]
+    second_game = [all_game_data(50.0 + index) for index in range(50)]
+    pause: list[JsonValue] = [None] * POLLING_RULES.unanswered_polls_before_no_game
+    answers: list[JsonValue] = [*first_game, *pause, *second_game]
     asked_game_versions: list[str | None] = []
 
     async def load_patch_stats(game_version: str | None) -> PatchStats | None:

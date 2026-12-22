@@ -15,6 +15,9 @@ public struct AvailableBuild: Equatable, Sendable {
     /// The prerelease's page on GitHub.
     public let pageURL: URL
 
+    /// The channel every such build is published on: the builds of `main`.
+    public static let channel = UpdateChannel.mainBuilds
+
     /// The menu item that installs it.
     public var menuTitle: String {
         "Install update: build \(buildNumber) (\(version))\u{2026}"
@@ -205,5 +208,72 @@ public enum UpdateTarget {
     /// - Returns: The running app, or Applications' LeagueasyMode.app for a translocated one.
     public static func installURL(runningAppURL: URL) -> URL {
         isTranslocated(runningAppURL) ? applicationsAppURL : runningAppURL
+    }
+}
+
+/// Which builds the app does not install by itself, because their install failed. A failure that
+/// lies with the build (its checksum, its signature, a folder that cannot be written) keeps the
+/// build from being tried again by itself; the menu still offers it. A failure that lies with the
+/// line (no network, GitHub answering with an error of its own) did the same until the app was
+/// started again, which a moment without Wi-Fi could cause: such a build is now tried again after
+/// a quarter of an hour.
+public struct FailedInstalls: Sendable {
+    /// How long after a passing failure the app tries the build again by itself.
+    public static let retryAfterSeconds: TimeInterval = 15 * 60
+
+    private var failedForGoodBuildNumber: Int?
+    private var passingFailureBuildNumber: Int?
+    private var passingFailureAt: Date?
+
+    public init() {}
+
+    /// Returns whether a failed install is worth trying again by itself.
+    ///
+    /// - Parameters:
+    ///   - isNetworkError: Whether the request itself failed: no network, a timeout, a lost line.
+    ///   - downloadStatusCode: The HTTP status of a download that was answered with an error; nil
+    ///     for any other failure.
+    /// - Returns: True for a network error and for the statuses that pass (408, 429 and 500 to
+    ///   599); false for every other failure, a missing file (404) included.
+    public static func isPassing(isNetworkError: Bool, downloadStatusCode: Int?) -> Bool {
+        if isNetworkError {
+            return true
+        }
+        guard let downloadStatusCode else {
+            return false
+        }
+        return downloadStatusCode == 408 || downloadStatusCode == 429 || (500...599).contains(downloadStatusCode)
+    }
+
+    /// Remembers that a build's install failed.
+    ///
+    /// - Parameters:
+    ///   - buildNumber: The build.
+    ///   - isPassing: Whether the failure is one that passes (`isPassing`).
+    ///   - now: The time.
+    public mutating func installDidFail(buildNumber: Int, isPassing: Bool, at now: Date) {
+        if isPassing {
+            passingFailureBuildNumber = buildNumber
+            passingFailureAt = now
+        } else {
+            failedForGoodBuildNumber = buildNumber
+        }
+    }
+
+    /// Returns whether the app may install a build by itself.
+    ///
+    /// - Parameters:
+    ///   - buildNumber: The build.
+    ///   - now: The time.
+    /// - Returns: False for the build that failed for good, and for a build whose passing failure
+    ///   is less than `retryAfterSeconds` old; true otherwise.
+    public func mayInstallByItself(buildNumber: Int, at now: Date) -> Bool {
+        if buildNumber == failedForGoodBuildNumber {
+            return false
+        }
+        guard buildNumber == passingFailureBuildNumber, let passingFailureAt else {
+            return true
+        }
+        return !(0..<Self.retryAfterSeconds).contains(now.timeIntervalSince(passingFailureAt))
     }
 }

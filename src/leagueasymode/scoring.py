@@ -100,7 +100,9 @@ from leagueasymode.overlay_state import (
     PositionEstimate,
 )
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH, ITEMS_PATH, ItemCatalog
+from leagueasymode.player_forms import PlayerFormTracker
 from leagueasymode.player_intel import (
+    SHORTEST_COUNTED_GAME_SECONDS,
     PlayerRecords,
     champion_aliases,
     history_position,
@@ -112,6 +114,8 @@ from leagueasymode.recording.reader import iter_game_frames, iter_recording_line
 from leagueasymode.tuning import DEFAULT_TUNING, Tuning
 
 GAME_DETAILS_PATH_PREFIX: Final = "/lol-match-history/v1/games/"
+# The game's mode in a Practice Tool game's answers, as the two recorded ones give it.
+PRACTICE_TOOL_GAME_MODE: Final = "PRACTICETOOL"
 TIMELINE_PATH_PREFIX: Final = "/lol-match-history/v1/game-timelines/"
 MILLISECONDS_PER_SECOND: Final = 1000.0
 # An estimate stands for a minute's timeline frame when it is this close after the frame's time.
@@ -309,6 +313,13 @@ class DetailsTimeline(RiotPayloadModel):
     role: str = ""
 
 
+class DetailsStats(RiotPayloadModel):
+    """A participant's stats in the game's details: here, only whether the game was remade."""
+
+    # True for every participant of a remake (both recorded ones, ended at 1:15, say so).
+    ended_in_early_surrender: bool = Field(default=False, alias="gameEndedInEarlySurrender")
+
+
 class DetailsParticipant(RiotPayloadModel):
     """One participant of the game's details."""
 
@@ -317,6 +328,7 @@ class DetailsParticipant(RiotPayloadModel):
     team_id: int = Field(default=0, alias="teamId")
     team_position: str = Field(default="", alias="teamPosition")
     timeline: DetailsTimeline = Field(default_factory=DetailsTimeline)
+    stats: DetailsStats = Field(default_factory=DetailsStats)
 
 
 class DetailsTeam(RiotPayloadModel):
@@ -390,11 +402,7 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
     fight_snapshots: dict[float, GameSnapshot] = {}
     take_times = [take.seconds for take in monster_takes(timeline)] if timeline else []
     contest_moments: dict[float, tuple[GameSnapshot, Mapping[PlayerKey, list[PositionClue]]]] = {}
-    for frame in iter_game_frames(recording_path):
-        try:
-            snapshot = GameSnapshot.model_validate(frame.payload)
-        except ValidationError:
-            continue
+    for snapshot in _snapshots_of(recording_path):
         game_time_seconds = snapshot.game_data.game_time_seconds
         game_minute = int(game_time_seconds // SECONDS_PER_MINUTE)
         snapshot_by_minute[game_minute] = snapshot
@@ -447,6 +455,27 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
         player_records=player_records,
         tuning=tuning,
     )
+
+
+def _snapshots_of(recording_path: Path) -> Iterator[GameSnapshot]:
+    """Yield a recording's answers, every player on the champion they play.
+
+    A champion in another form is given back their own, as the engine does before its estimators
+    read an answer and as the match timeline names them.
+
+    Args:
+        recording_path: The recording.
+
+    Yields:
+        Each answer that can be read, in order.
+    """
+    player_forms = PlayerFormTracker()
+    for frame in iter_game_frames(recording_path):
+        try:
+            answer = GameSnapshot.model_validate(frame.payload)
+        except ValidationError:
+            continue
+        yield player_forms.in_own_forms(answer)
 
 
 def score_roles(game: RecordedGame) -> EstimatorScore | None:
@@ -628,6 +657,36 @@ def score_experience(game: RecordedGame) -> list[EstimatorScore]:
             / pair_count,
             measure="share_within_band",
         ),
+    ]
+
+
+def lines_on_missing_truth(game: RecordedGame) -> list[str]:
+    """Say which estimators have a scorer but nothing in this game's timeline to score them by.
+
+    They need the timeline's purchases and ward placements. Riot's public timeline holds both, but
+    the one the League client gives, which is what a recording has, holds neither: without a word on
+    it, their missing scores read as an oversight.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        A line for each such estimator the overlay uses on the game's map; none without a timeline.
+    """
+    timeline = _game_timeline(game)
+    if timeline is None:
+        return []
+    event_types = {event.event_type for frame in timeline.frames for event in frame.events}
+    needs_on_any_map = [("next item", ITEM_PURCHASED_EVENT, "purchase")]
+    needs_on_the_rift = [
+        ("backs", ITEM_PURCHASED_EVENT, "purchase"),
+        ("control wards", WARD_PLACED_EVENT, "ward placed"),
+    ]
+    needs = needs_on_any_map + (needs_on_the_rift if _is_on_the_rift(game) else [])
+    return [
+        f"{estimator}: cannot be scored, the timeline holds no {needed_thing}"
+        for estimator, event_type, needed_thing in needs
+        if event_type not in event_types
     ]
 
 
@@ -1176,6 +1235,38 @@ def score_recording(recording_path: Path, patch_stats: PatchStats | None) -> lis
         The scores, in the plan's order of the estimators; one that cannot be scored is left out.
     """
     return score_game(read_recorded_game(recording_path), patch_stats)
+
+
+def counts_toward_thresholds(game: RecordedGame) -> bool:
+    """Return whether a recorded game is one the estimators' thresholds are set from.
+
+    Not a remake, which ends before anything can be estimated, nor a Practice Tool game, whose
+    gold, levels and dummies are the player's to set: either would count as one of the 20 games
+    a threshold needs, and pull it toward what no real game scores.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        False for a Practice Tool game, for a game its details call an early surrender, and for
+        one whose clock never reached the length below which a game counts as remade.
+    """
+    is_practice_tool = any(
+        snapshot.game_data.game_mode == PRACTICE_TOOL_GAME_MODE
+        for snapshot in game.minute_snapshots
+    )
+    details = _game_details(game)
+    was_remade = details is not None and any(
+        participant.stats.ended_in_early_surrender for participant in details.participants
+    )
+    last_game_time_seconds = max(
+        (snapshot.game_data.game_time_seconds for snapshot in game.minute_snapshots), default=0.0
+    )
+    return (
+        not is_practice_tool
+        and not was_remade
+        and last_game_time_seconds >= SHORTEST_COUNTED_GAME_SECONDS
+    )
 
 
 def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[EstimatorScore]:

@@ -4,14 +4,16 @@ A callout states a fact at the moment it becomes true ("Zed is level 6", "Baron 
 enemies down for 0:24"), or an estimate sure enough to act on ("Zed hits 6 in ~0:15"), and is shown
 for a few seconds; a suggestion (`suggestions.py`) names an
 action when facts line up, as the owner's policy allows. Each callout is made once per game; a state
-whose clock runs backwards starts a new game.
+whose clock runs backwards starts a new game, and a game that stops answering for a while and
+comes back is the same game: what changed in between is old news, and is not called out, but for a
+Baron or Elder buff with most of its time left.
 """
 
-import math
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
+from leagueasymode.clock_text import countdown_text
 from leagueasymode.inference.positions import reach_seconds_of
 from leagueasymode.inference.suggestions import SUGGESTION_RULES, SuggestionRules, suggestions
 from leagueasymode.overlay_state import Callout, CalloutKind, OverlayState, PlayerCard
@@ -21,7 +23,9 @@ LANE_OF_ROLE: Final = {"TOP": "top", "MIDDLE": "mid", "BOTTOM": "bot", "UTILITY"
 MAP_HALF_TEXT: Final = {"top": "top side", "mid": "mid", "bot": "bot side"}
 # A clock this far behind the last one is a new game, not a replayed second.
 NEW_GAME_CLOCK_DROP_SECONDS: Final = 5.0
-SECONDS_PER_MINUTE: Final = 60
+# A state this much later than the last follows a silence, as a reconnect or a Mac asleep leaves
+# (the one recorded was 26.5 seconds). A few answers missed in a row are a few seconds.
+SILENCE_SECONDS: Final = 20.0
 PROVISIONAL_MARK: Final = "~"
 OBJECTIVE_NAMES: Final = {
     "dragon": "Dragon",
@@ -127,18 +131,25 @@ class CalloutTracker:
         """
         game_time_seconds = state.game_time_seconds
         if not state.is_game_running or game_time_seconds is None:
-            self._forget_the_game()
+            # Nothing is forgotten: a game that stops answering for a while and comes back is
+            # the same game, whose callouts are not made again. A new game's clock starts over.
             return []
-        previous_state = self._previous_state
-        previous_game_time_seconds = (
-            previous_state.game_time_seconds if previous_state is not None else None
+        last_game_time_seconds = (
+            self._previous_state.game_time_seconds if self._previous_state is not None else None
         )
-        if (
-            previous_game_time_seconds is not None
-            and game_time_seconds < previous_game_time_seconds - NEW_GAME_CLOCK_DROP_SECONDS
-        ):
-            self._forget_the_game()
-        is_fighting = self._note_deaths(previous_state, state, game_time_seconds)
+        passed_seconds = (
+            game_time_seconds - last_game_time_seconds
+            if last_game_time_seconds is not None
+            else 0.0
+        )
+        is_after_a_silence = passed_seconds > SILENCE_SECONDS
+        if passed_seconds < -NEW_GAME_CLOCK_DROP_SECONDS:
+            self.forget_the_game()
+        elif is_after_a_silence:
+            # What changed meanwhile may be minutes old, so none of it is called out as if it had
+            # just happened: this state is compared with no other, like the first seen.
+            self._previous_state = None
+        is_fighting = self._note_deaths(self._previous_state, state, game_time_seconds)
         candidate_callouts = [
             *self._level_spikes(state, game_time_seconds),
             *_levels_soon(state, game_time_seconds, self.rules),
@@ -153,7 +164,13 @@ class CalloutTracker:
             *self._item_spikes(state, game_time_seconds),
             *self._cooldowns_ready(state, game_time_seconds),
             *self._inhibitors_opened(state, game_time_seconds),
-            *suggestions(self._previous_state, state, game_time_seconds, self.suggestion_rules),
+            *suggestions(
+                self._previous_state,
+                state,
+                game_time_seconds,
+                self.suggestion_rules,
+                is_after_a_silence=is_after_a_silence,
+            ),
         ]
         ready_callouts = self._hold_in_fights(candidate_callouts, game_time_seconds, is_fighting)
         # Each is shown for as long as the rules say from now.
@@ -180,8 +197,8 @@ class CalloutTracker:
         self._previous_state = state
         return list(self._shown_callouts)
 
-    def _forget_the_game(self) -> None:
-        """Start over, for a new game or none."""
+    def forget_the_game(self) -> None:
+        """Start over, for a new game: by its clock, or when the engine says it is one."""
         self._previous_state = None
         self._made_callout_ids = set()
         self._shown_callouts = []
@@ -330,7 +347,7 @@ class CalloutTracker:
                 f"back:{card.champion_name}:{last_back.shopped_at_game_time_seconds:.0f}",
                 "went_back",
                 f"{card.champion_name} went back: in the jungle again in "
-                f"~{_clock_text(last_back.returns_at_game_time_seconds - game_time_seconds)}",
+                f"~{countdown_text(last_back.returns_at_game_time_seconds - game_time_seconds)}",
                 game_time_seconds,
             )
             for card in state.players
@@ -374,8 +391,8 @@ class CalloutTracker:
             _callout(
                 f"missing:{champion_name}:{game_time_seconds:.0f}",
                 "missing",
-                f"{champion_name} missing {_clock_text(unseen_seconds)}: can reach {lane} "
-                f"in ~{_clock_text(reach_seconds)}",
+                f"{champion_name} missing {countdown_text(unseen_seconds)}: can reach {lane} "
+                f"in ~{countdown_text(reach_seconds)}",
                 game_time_seconds,
             )
         ]
@@ -500,7 +517,7 @@ class CalloutTracker:
         ):
             return []
         enemy_text = "enemy" if window.enemy_dead_count == 1 else "enemies"
-        remaining_text = _clock_text(window.ends_at_game_time_seconds - game_time_seconds)
+        remaining_text = countdown_text(window.ends_at_game_time_seconds - game_time_seconds)
         return [
             _callout(
                 f"numbers:{window.ends_at_game_time_seconds:.0f}:{window.enemy_dead_count}",
@@ -512,6 +529,10 @@ class CalloutTracker:
 
     def _objectives_soon(self, state: OverlayState, game_time_seconds: float) -> list[Callout]:
         """Return a callout for each objective that is now a minute or less from spawning.
+
+        The text states the time really left: a minute when the objective is seen coming, and
+        less when it is first seen inside its last minute (the overlay started mid-game, the
+        game was silent for a while, or a respawn timer appeared late).
 
         Args:
             state: The new state.
@@ -531,7 +552,8 @@ class CalloutTracker:
                 f"soon:{objective_name}:{spawns_at_seconds:.0f}",
                 "objective_soon",
                 f"{OBJECTIVE_NAMES[objective_name]} in "
-                f"{'' if is_verified else PROVISIONAL_MARK}{_clock_text(soon_seconds)}",
+                f"{'' if is_verified else PROVISIONAL_MARK}"
+                f"{countdown_text(spawns_at_seconds - game_time_seconds)}",
                 game_time_seconds,
             )
             for objective_name, spawns_at_seconds, is_verified in upcoming
@@ -724,7 +746,8 @@ def _level_soon(card: PlayerCard, game_time_seconds: float, rules: CalloutRules)
     return _callout(
         f"level-soon:{card.champion_name}:{estimate.next_power_level}",
         "level_soon",
-        f"{card.champion_name} hits {estimate.next_power_level} in ~{_clock_text(seconds_to_go)}",
+        f"{card.champion_name} hits {estimate.next_power_level} "
+        f"in ~{countdown_text(seconds_to_go)}",
         game_time_seconds,
     )
 
@@ -813,16 +836,3 @@ def _callout(callout_id: str, kind: CalloutKind, text: str, game_time_seconds: f
         text=text,
         shown_until_game_time_seconds=game_time_seconds + CALLOUT_RULES.shown_seconds,
     )
-
-
-def _clock_text(seconds: float) -> str:
-    """Return a duration as minutes and seconds, rounded up.
-
-    Args:
-        seconds: The duration.
-
-    Returns:
-        Such as "1:00" or "0:24".
-    """
-    whole_seconds = max(0, math.ceil(seconds))
-    return f"{whole_seconds // SECONDS_PER_MINUTE}:{whole_seconds % SECONDS_PER_MINUTE:02d}"

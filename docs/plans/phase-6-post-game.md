@@ -4,7 +4,7 @@ title: "Phase 6: the post-game window and accuracy history"
 description: The slices of phase 6 of the approved plan, the accuracy history, the accuracy thresholds CI holds, the game reconstructed and the post-game window, in a proposed build order with what each needs and where the owner decides.
 tags: [plan, phase-6, post-game]
 status: stable
-generated: { by: claude-code/cloud, at: 2026-10-09T00:30:00Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T06:36:10Z }
 verified:
   - { by: human:nickharder, at: 2026-10-09T04:38:24Z }
 approved_sha256: 873196ee2de0800c1da78b6408c99586f403fa3515584ae0eb14f64498a87e28
@@ -30,6 +30,9 @@ against its timeline; phase 6 keeps those scores, checks them, and shows them.
 | 6.2 | Thresholds in CI | A failing check when an estimator falls below its threshold on the recordings in the repository | Anonymized recordings in `tests/fixtures/recorded-games/`, each estimator's threshold in `tests/accuracy_thresholds.json`, set from the first batch and never lowered; until then there is nothing to hold |
 | 6.3 | The game reconstructed | Nothing alone; 6.4 shows it | From the recording: the result, the win chance each minute, the gold lead each minute estimated and as the timeline has it, the moments that moved the win chance most and what happened then, the kills and objectives, and each estimator's score; served by the engine at `/summary` for the last game recorded |
 | 6.4 | The post-game window | The game reconstructed, and the accuracy history over the last games | A page of its own at `/summary.html`, a normal window rather than the click-through overlay; the macOS app's menu gains "Last game…", which opens it |
+
+Added on 2026-12-22, beside the window: `/trends.html`, the record and the last games against every
+recorded game, linked from it. Its wording and look wait for the owner.
 
 ## How each is verified
 

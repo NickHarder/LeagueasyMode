@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Final
 
 import aiohttp
+import pytest
 from aiohttp import web
 from aiohttp.client_reqrep import ConnectionKey
 from pydantic import JsonValue
@@ -163,6 +164,42 @@ async def test_nothing_listening_is_waiting_for_a_game() -> None:
     assert no_answer is not None
     assert not no_answer.is_problem
     assert "no game is running" in no_answer.text
+    assert not game_api.is_something_there
+
+
+@pytest.mark.parametrize(
+    ("answer_text", "status_code"),
+    [("{}", 200), ("not JSON", 200), ("{}", 404), ("{}", 500)],
+    ids=["an answer", "no JSON", "a loading screen", "an error"],
+)
+async def test_whatever_answers_on_the_games_port_is_there(
+    answer_text: str, status_code: int
+) -> None:
+    async def answer(_request: web.Request) -> web.Response:
+        return web.Response(text=answer_text, status=status_code)
+
+    game = web.Application()
+    game.router.add_get("/liveclientdata/allgamedata", answer)
+    async with serve(game) as game_url, aiohttp.ClientSession() as session:
+        game_api = GameApiClient(session, game_url, tls_context=None)
+        await game_api.fetch_all_game_data()
+        assert game_api.is_something_there
+
+
+async def test_a_game_too_slow_to_answer_is_there() -> None:
+    is_asked_in_vain = asyncio.Event()
+
+    async def never_answer(_request: web.Request) -> web.Response:
+        await is_asked_in_vain.wait()
+        return web.Response()
+
+    game = web.Application()
+    game.router.add_get("/liveclientdata/allgamedata", never_answer)
+    async with serve(game) as game_url, aiohttp.ClientSession() as session:
+        game_api = GameApiClient(session, game_url, tls_context=None, request_timeout_seconds=0.05)
+        assert await game_api.fetch_all_game_data() is None
+        is_asked_in_vain.set()
+        assert game_api.is_something_there
 
 
 async def test_a_game_that_answers_says_so_and_lists_the_feeds_event_names() -> None:
@@ -284,6 +321,7 @@ def test_the_event_names_read_are_those_the_estimators_read() -> None:
         objectives.BARON_KILL_EVENT,
         objectives.INHIBITOR_KILLED_EVENT,
         objectives.INHIBITOR_RESPAWNED_EVENT,
+        objectives.INHIBITOR_RESPAWNING_SOON_EVENT,
         gold.CHAMPION_KILL_EVENT,
         gold.TURRET_KILLED_EVENT,
         GAME_END_EVENT_NAME,

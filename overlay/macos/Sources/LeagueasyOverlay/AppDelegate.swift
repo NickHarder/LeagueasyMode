@@ -3,6 +3,10 @@ import Carbon.HIToolbox
 import OverlayCore
 import ServiceManagement
 
+/// Does nothing with a signal: what `quitOnTerminateSignal` has SIGTERM call. A function of its
+/// own, for it runs on whichever thread the signal reaches, not on the app delegate's main actor.
+private func takeNoAction(onSignal signalNumber: Int32) {}
+
 /// The app: a menu bar item, the overlay panel, the engine it starts and the show/hide shortcut.
 /// It runs on the main thread, as AppKit does.
 @MainActor
@@ -14,8 +18,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // ⌃⌥C copies the last game's closing line for the player to paste; nothing is sent to chat.
     private static let copyShortcutDescription = "⌃⌥C"
     private static let copyHotKeyIdentifier: UInt32 = 3
-    // How long the app waits before starting a stopped engine again, so its port is free.
-    private static let engineRestartDelaySeconds: TimeInterval = 3
     // ⌃⌥1 to ⌃⌥5 pick an enemy in role order; ⌃⌥F, ⌃⌥D and ⌃⌥R name the spell they used.
     private static let firstPickHotKeyIdentifier: UInt32 = 10
     private static let firstSpellHotKeyIdentifier: UInt32 = 20
@@ -55,6 +57,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var copyPresses = CopyPresses()
     private lazy var toastPanel = ToastPanel()
     private var markHotKeys: [GlobalHotKey] = []
+    // Whether the marking keys were asked for, as they are only while a game runs; apart from
+    // `markHotKeys`, which is empty too when another app has every one of them.
+    private var areMarkHotKeysRegistered = false
+    private var reportKeyPresses = ReportKeyPresses()
     private var markSequence = MarkSequence()
     private var overlayURL: URL?
     private var levelChoice = WindowLevelChoice.initialChoice
@@ -70,14 +76,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pageState = OverlayPageState.waiting
     // How many times the overlay found itself holding the keyboard and gave it back to the game.
     private var keyboardHandBackCount = 0
+    // How many times the app itself became the active app, which takes the keyboard from the game.
+    private var appActivationCount = 0
     private var availableRelease: AvailableRelease?
     // A newer build CI published from main, which "Install update" puts in place.
     private var availableBuild: AvailableBuild?
     // What became of the last install, for the menu; nil before the first.
     private var updateStatusText: String?
     private var isInstallingUpdate = false
-    // A build whose automatic install failed is not tried again by itself; the menu still offers it.
-    private var failedBuildNumber: Int?
+    // Whether an install was allowed to put its build in place of the app; a second one is refused.
+    private var isReplacingApp = false
+    // A build whose automatic install failed is not tried again by itself, or only after a while
+    // when the failure was the network's (`FailedInstalls`); the menu still offers it.
+    private var failedInstalls = FailedInstalls()
     private var updateTimer: Timer?
     private var gamePlacement: GamePlacement?
     // The level that clears League's window when League raised it (borderless can); else nil.
@@ -85,7 +96,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var gameWindowTimer: Timer?
     // How often a stopped engine is started again; none once the app is quitting.
     private var restartPolicy = EngineRestartPolicy()
+    // When the running engine was started, until it announces its address; nil otherwise.
+    private var engineStartedAt: Date?
+    // When an engine that did not announce its address was asked to stop, until it has; nil otherwise.
+    private var engineAskedToStopAt: Date?
     private var isTerminating = false
+    // Hears SIGTERM, to quit as from the menu; kept so that it goes on hearing.
+    private var terminateSignalSource: (any DispatchSourceSignal)?
     // What became of the last problem report, for the menu; nil before the first.
     private var reportStatusText: String?
 
@@ -124,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keyCode: UInt32(kVK_ANSI_R),
             modifiers: UInt32(cmdKey | optionKey | controlKey)
         ) { [weak self] in
-            self?.sendProblemReport(note: "")
+            self?.reportKeyPressed()
         }
         if reportHotKey == nil {
             NSLog("LeagueasyMode: the shortcut %@ is taken; use the menu", Self.reportShortcutDescription)
@@ -139,13 +156,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if copyHotKey == nil {
             NSLog("LeagueasyMode: the shortcut %@ is taken by another app", Self.copyShortcutDescription)
         }
-        registerMarkHotKeys()
+        updateMarkHotKeys()
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(screensDidChange(_:)),
             name: NSApplication.didChangeScreenParametersNotification,
             object: nil
         )
+        quitOnTerminateSignal()
         startEngine()
         UserDefaults.standard.register(defaults: [Self.checksForUpdatesKey: true, Self.installsUpdatesKey: true])
         sayWhetherAnUpdateWasInstalled()
@@ -167,9 +185,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    /// Counts each time the app became the active app, for the menu and a problem report: an
+    /// active app has the keyboard, which the game then lacks (`AppActivation`).
+    func applicationDidBecomeActive(_ notification: Notification) {
+        appActivationCount += 1
+        NSLog("LeagueasyMode: the app became the active app (%ld so far)", appActivationCount)
+        statusItem?.menu = makeMenu()
+    }
+
+    /// Shows an alert in front of every app, then gives the front back to the app that had it,
+    /// which during a game is League: without this the app stayed active after its alert closed,
+    /// and the game's keys went nowhere.
+    private func runModalInFront(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        let previousFrontApp = NSWorkspace.shared.frontmostApplication
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        if let previousFrontApp, previousFrontApp != NSRunningApplication.current {
+            _ = previousFrontApp.activate(options: [])
+        }
+        return response
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         isTerminating = true
         engineProcess?.stop()
+    }
+
+    /// Quits as from the menu when the app is sent SIGTERM (`kill`, a shutdown, the smoke test),
+    /// so that its engine is asked to stop too. The signal alone ends the app at once, without
+    /// `applicationWillTerminate`, and left the engine running with no app.
+    private func quitOnTerminateSignal() {
+        // The source below hears the signal; the handler only keeps it from ending the app. Not
+        // SIG_IGN: the programs the app starts would inherit that, and `uv` then went on with its
+        // download when asked to stop. A handler is not inherited.
+        _ = signal(SIGTERM, takeNoAction)
+        let signalSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        signalSource.setEventHandler {
+            // The main queue runs on the main thread, where AppKit's calls belong.
+            MainActor.assumeIsolated {
+                NSApp.terminate(nil)
+            }
+        }
+        signalSource.resume()
+        terminateSignalSource = signalSource
     }
 
     // MARK: - The engine
@@ -207,6 +265,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             try process.start()
             engineProcess = process
+            engineStartedAt = Date()
+            updateEngineStatus("Engine: starting…")
         } catch {
             updateEngineStatus("Engine: could not start uv (\(error.localizedDescription))")
         }
@@ -214,6 +274,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func engineDidAnnounce(_ overlayURL: URL) {
         self.overlayURL = overlayURL
+        engineStartedAt = nil
+        engineAskedToStopAt = nil
         // A page loaded afresh is out of edit mode; so is the app.
         isEditingLayout = false
         editingStartedAt = nil
@@ -238,21 +300,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.open(pageURL)
     }
 
-    /// Starts a stopped engine again after a moment, unless the app is quitting or the engine has
-    /// stopped too often (`EngineRestartPolicy`); its log then holds why, in the previous run's file.
+    /// Starts a stopped engine again, unless the app is quitting: after a wait that grows with
+    /// each restart, and every few minutes once it has stopped too often (`EngineRestartPolicy`);
+    /// its log holds why it stopped, in the previous run's file.
     private func engineDidStop(exitStatus: Int32) {
         engineProcess = nil
         overlayURL = nil
+        engineStartedAt = nil
+        engineAskedToStopAt = nil
         guard !isTerminating else {
             return
         }
-        guard restartPolicy.shouldRestart(at: Date()) else {
-            updateEngineStatus("Engine: stopped (exit \(exitStatus)) after repeated restarts")
-            return
-        }
-        updateEngineStatus("Engine: stopped (exit \(exitStatus)); starting again…")
+        let nextStart = restartPolicy.nextStart(afterStopAt: Date())
+        updateEngineStatus(EngineRestartPolicy.stoppedText(exitStatus: exitStatus, nextStart: nextStart))
         Timer.scheduledTimer(
-            timeInterval: Self.engineRestartDelaySeconds,
+            timeInterval: nextStart.delaySeconds,
             target: self,
             selector: #selector(engineRestartTimerFired(_:)),
             userInfo: nil,
@@ -264,6 +326,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !isTerminating && engineProcess == nil {
             startEngine()
         }
+    }
+
+    /// The menu's "Start engine", shown while no engine runs: starts one without the wait.
+    @objc private func startEngineFromMenu(_ sender: NSMenuItem) {
+        if !isTerminating && engineProcess == nil {
+            startEngine()
+        }
+    }
+
+    /// Stops an engine that has not announced its address in time (`EngineRestartPolicy`), for good
+    /// when it still runs a while after it was asked; its stopping starts it again as any other
+    /// stop does.
+    private func stopAnEngineThatDoesNotAnnounce() {
+        if let engineAskedToStopAt, EngineRestartPolicy.hasStopTimedOut(askedAt: engineAskedToStopAt, now: Date()) {
+            self.engineAskedToStopAt = nil
+            engineProcess?.endForGood()
+            return
+        }
+        guard
+            let engineStartedAt,
+            overlayURL == nil,
+            EngineRestartPolicy.hasAnnounceTimedOut(startedAt: engineStartedAt, now: Date())
+        else {
+            return
+        }
+        self.engineStartedAt = nil
+        engineAskedToStopAt = Date()
+        updateEngineStatus(EngineRestartPolicy.announceTimeoutText)
+        engineProcess?.stop()
     }
 
     private func updateEngineStatus(_ statusText: String) {
@@ -369,11 +460,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Installs the newer build without asking, when the player allows it and no game is on screen
-    /// (`AutomaticUpdate`); otherwise it waits, and the game window's timer asks again.
+    /// (`AutomaticUpdate`); otherwise it waits, and the game window's timer asks again. A tagged
+    /// release never moves itself onto a build of main (`UpdateChannel`); its menu still offers it.
     private func installAutomaticallyIfPossible() {
         guard
             let build = availableBuild,
-            build.buildNumber != failedBuildNumber,
+            buildInfo.updateChannel.installsAutomatically(buildOf: AvailableBuild.channel),
+            failedInstalls.mayInstallByItself(buildNumber: build.buildNumber, at: Date()),
             AutomaticUpdate.canInstallNow(
                 isOn: installsUpdatesAutomatically,
                 placement: gamePlacement,
@@ -384,7 +477,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         else {
             return
         }
-        startInstalling(build)
+        startInstalling(build, wasConfirmedByPlayer: false)
+    }
+
+    /// Whether a game is on: League's game window is on screen, looked for anew, or its app runs.
+    private var isGameRunningOrOnScreen: Bool {
+        if case .mainScreen = Self.currentGameWindow().placement {
+            return Self.isLeaguesGameRunning
+        }
+        return true
+    }
+
+    /// What an install does now that its build is ready (`UpdateReplacement`): asked immediately
+    /// before the app is replaced, since a game may have started during the download.
+    private func replaceDecision(wasConfirmedByPlayer: Bool) -> UpdateReplaceDecision {
+        let decision = UpdateReplacement.decision(
+            isGameRunning: isGameRunningOrOnScreen,
+            isAnotherInstallInProgress: isReplacingApp || isTerminating,
+            isDownloadFinished: true,
+            wasConfirmedByPlayer: wasConfirmedByPlayer
+        )
+        if decision == .replaceNow {
+            isReplacingApp = true
+        }
+        return decision
     }
 
     /// Whether League's game app runs, its window on screen or not: in another Space or behind
@@ -441,15 +557,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             + "the overlay is back a few seconds later."
         alert.addButton(withTitle: "Install")
         alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else {
+        guard runModalInFront(alert) == .alertFirstButtonReturn else {
             return
         }
-        startInstalling(build)
+        // Asked again after the answer: an install may have started while the question was open.
+        let decisionBeforeDownload = UpdateReplacement.decision(
+            isGameRunning: isGameRunningOrOnScreen,
+            isAnotherInstallInProgress: isInstallingUpdate,
+            isDownloadFinished: false,
+            wasConfirmedByPlayer: true
+        )
+        guard decisionBeforeDownload != .refuse else {
+            return
+        }
+        startInstalling(build, wasConfirmedByPlayer: true)
     }
 
-    /// Downloads a build, puts it in place of this app, starts it and quits.
-    private func startInstalling(_ build: AvailableBuild) {
+    /// Downloads a build, puts it in place of this app, starts it and quits; unless, with the
+    /// build ready, a game has started that the player did not agree to interrupt.
+    private func startInstalling(_ build: AvailableBuild, wasConfirmedByPlayer: Bool) {
         isInstallingUpdate = true
         updateStatusText = "Update: downloading build \(build.buildNumber)…"
         statusItem?.menu = makeMenu()
@@ -457,19 +583,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appURL = UpdateTarget.installURL(runningAppURL: Bundle.main.bundleURL)
         Task { [weak self] in
             do {
-                try await UpdateInstaller.install(build, over: appURL)
+                try await UpdateInstaller.install(
+                    build,
+                    over: appURL,
+                    replaceDecision: { [weak self] in
+                        self?.replaceDecision(wasConfirmedByPlayer: wasConfirmedByPlayer) ?? .refuse
+                    }
+                )
                 UserDefaults.standard.set(build.buildNumber, forKey: Self.installingBuildKey)
                 try UpdateInstaller.startAgain(appURL)
                 NSApp.terminate(nil)
+            } catch UpdateInstaller.InstallError.waitsForTheGame {
+                self?.updateDidWait(buildNumber: build.buildNumber)
+            } catch UpdateInstaller.InstallError.anotherInstall {
+                // The other install has the app and says what becomes of it; this one says nothing.
+                NSLog("LeagueasyMode: a second install of build %ld was refused", build.buildNumber)
             } catch {
                 self?.updateDidFail(error, buildNumber: build.buildNumber)
             }
         }
     }
 
+    /// A game started during the download: nothing was replaced, and the game window's timer
+    /// starts the install again once no game runs.
+    private func updateDidWait(buildNumber: Int) {
+        isInstallingUpdate = false
+        updateStatusText = UpdateReplacement.waitingText(buildNumber: buildNumber)
+        statusItem?.menu = makeMenu()
+    }
+
     private func updateDidFail(_ error: any Error, buildNumber: Int) {
         isInstallingUpdate = false
-        failedBuildNumber = buildNumber
+        isReplacingApp = false
+        let isPassingFailure = FailedInstalls.isPassing(
+            isNetworkError: error is URLError,
+            downloadStatusCode: (error as? UpdateInstaller.InstallError)?.downloadStatusCode
+        )
+        failedInstalls.installDidFail(buildNumber: buildNumber, isPassing: isPassingFailure, at: Date())
         updateStatusText = "Update: not installed (\(error.localizedDescription))"
         NSLog("LeagueasyMode: the update was not installed: %@", error.localizedDescription)
         statusItem?.menu = makeMenu()
@@ -533,6 +683,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Marking cooldowns
+
+    /// Whether a game is on, from where the overlay was last put and whether League's game app
+    /// runs; the game window's timer keeps the placement current.
+    private var isGameRunningOrLastSeenOnScreen: Bool {
+        if case .some(.mainScreen) = gamePlacement {
+            return Self.isLeaguesGameRunning
+        }
+        return gamePlacement != nil
+    }
+
+    /// Takes the marking keys when a game starts and lets them go when it is over, so that they
+    /// are every other app's again outside a game (`MarkHotKeys`).
+    private func updateMarkHotKeys() {
+        let change = MarkHotKeys.change(
+            isGameRunning: isGameRunningOrLastSeenOnScreen, areRegistered: areMarkHotKeysRegistered
+        )
+        switch change {
+        case .register:
+            registerMarkHotKeys()
+            areMarkHotKeysRegistered = true
+        case .unregister:
+            // Letting a hot key go unregisters it.
+            markHotKeys = []
+            areMarkHotKeysRegistered = false
+        case .keep:
+            break
+        }
+    }
 
     private func registerMarkHotKeys() {
         let pickHotKeys = Self.pickKeys.enumerated().compactMap { offset, pickKey in
@@ -622,9 +800,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showToast(CopyOutcome.toastText(copied: CopiedLine(text: text, take: 0)))
     }
 
+    /// Shows a toast over League's window, or the screen, no lower than the overlay is.
     private func showToast(_ text: String) {
         let screenFrame = gamePlacement?.frame ?? NSScreen.main?.frame ?? .zero
-        toastPanel.show(text, over: screenFrame)
+        toastPanel.show(text, over: screenFrame, atLeast: overlayPanel?.level ?? .statusBar)
     }
 
     // MARK: - Problem reports
@@ -641,12 +820,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.accessoryView = noteField
         alert.addButton(withTitle: "Send report")
         alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
         alert.window.initialFirstResponder = noteField
-        guard alert.runModal() == .alertFirstButtonReturn else {
+        guard runModalInFront(alert) == .alertFirstButtonReturn else {
             return
         }
         sendProblemReport(note: noteField.stringValue)
+    }
+
+    /// The report key: the first press asks, in a toast that leaves the keyboard with the game,
+    /// and a second press within a few seconds sends a report without a note (`ReportKeyPresses`).
+    private func reportKeyPressed() {
+        switch reportKeyPresses.press(atSeconds: ProcessInfo.processInfo.systemUptime) {
+        case .askToConfirm:
+            showToast(ReportKeyPresses.confirmText)
+        case .send:
+            sendProblemReport(note: "")
+        }
     }
 
     /// Asks the engine for a problem report with the app's own lines, which it then sends.
@@ -680,8 +869,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Says how the report goes, in the menu and in a toast: the menu is out of sight in a game.
     private func reportDidFinish(_ statusText: String) {
         reportStatusText = statusText
+        showToast(statusText)
         statusItem?.menu = makeMenu()
     }
 
@@ -705,6 +896,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let keyboardText = KeyboardHandBack.menuText(handBackCount: keyboardHandBackCount) {
             facts["keyboard"] = keyboardText
         }
+        if let activationText = AppActivation.menuText(activationCount: appActivationCount) {
+            facts["app activations"] = activationText
+        }
         return facts
     }
 
@@ -723,9 +917,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(Self.disabledItem("LeagueasyMode \(buildInfo.label)"))
         menu.addItem(Self.disabledItem(engineStatusText))
+        if engineProcess == nil && !isTerminating {
+            let startEngineItem = NSMenuItem(
+                title: "Start engine", action: #selector(startEngineFromMenu(_:)), keyEquivalent: ""
+            )
+            startEngineItem.target = self
+            menu.addItem(startEngineItem)
+        }
         menu.addItem(Self.disabledItem(pageState.menuText))
         if let keyboardText = KeyboardHandBack.menuText(handBackCount: keyboardHandBackCount) {
             menu.addItem(Self.disabledItem(keyboardText))
+        }
+        if let activationText = AppActivation.menuText(activationCount: appActivationCount) {
+            menu.addItem(Self.disabledItem(activationText))
         }
         if let gamePlacement {
             menu.addItem(Self.disabledItem(gamePlacement.menuText))
@@ -761,7 +965,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         levelItem.submenu = makeLevelMenu()
         menu.addItem(levelItem)
         menu.addItem(.separator())
-        let reportTitle = "Report a problem… (\(Self.reportShortcutDescription) sends one without a note)"
+        let reportTitle = "Report a problem… (\(Self.reportShortcutDescription) twice sends one without a note)"
         if overlayURL != nil {
             let reportItem = NSMenuItem(
                 title: reportTitle, action: #selector(reportProblemFromMenu(_:)), keyEquivalent: ""
@@ -969,7 +1173,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func gameWindowTimerFired(_ timer: Timer) {
         followGameWindow()
+        updateMarkHotKeys()
         installAutomaticallyIfPossible()
+        stopAnEngineThatDoesNotAnnounce()
         if let editingStartedAt, LayoutEditing.hasRunOut(startedAt: editingStartedAt, now: Date()) {
             endEditingLayout()
         }

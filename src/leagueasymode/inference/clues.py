@@ -34,8 +34,8 @@ from leagueasymode.inference.roles import assign_roles
 from leagueasymode.inference.structure_names import read_inhibitor_name, read_turret_name
 from leagueasymode.overlay_state import BackEstimate, PositionClue
 
-# The epic monsters' pits, and their names in words. The Voidgrubs' event name is to be confirmed
-# on a recording.
+# The epic monsters' pits, and their names in words. The Voidgrubs' event is the one three
+# recorded standard Rift games send, once for each Voidgrub.
 PIT_BY_EVENT: Final[Mapping[str, tuple[str, str]]] = {
     DRAGON_KILL_EVENT: ("dragon_pit", "Dragon"),
     BARON_KILL_EVENT: ("baron_pit", "Baron"),

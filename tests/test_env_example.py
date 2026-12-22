@@ -50,8 +50,8 @@ def test_env_example_names_no_setting_the_code_does_not_have() -> None:
 
 def test_the_env_file_may_hold_the_names_of_other_layers(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
-    env_file.write_text(f"{PREFIX}ENVIRONMENT=staging\nGEMINI_API_KEY=another-layers-key\n")
-    assert Settings(_env_file=env_file).environment == "staging"
+    env_file.write_text(f"{PREFIX}LOG_LEVEL=DEBUG\nGEMINI_API_KEY=another-layers-key\n")
+    assert Settings(_env_file=env_file).log_level == "DEBUG"
 
 
 def test_a_misspelled_setting_in_the_env_file_is_an_error(tmp_path: Path) -> None:
@@ -61,18 +61,30 @@ def test_a_misspelled_setting_in_the_env_file_is_an_error(tmp_path: Path) -> Non
         Settings(_env_file=env_file)
 
 
+def test_an_env_file_copied_before_a_setting_was_retired_still_works(tmp_path: Path) -> None:
+    # `.env.example` says to copy it, and an unknown name stops the engine from starting.
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f"{PREFIX}ENVIRONMENT=development\n{PREFIX}MODEL_API_KEY=not-a-real-key\n"
+        f"{PREFIX}LOG_LEVEL=DEBUG\n"
+    )
+    settings = Settings(_env_file=env_file)
+    assert settings.log_level == "DEBUG"
+    assert "not-a-real-key" not in repr(settings)
+
+
 def test_an_empty_key_in_the_env_file_counts_as_not_set(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
-    env_file.write_text(f"{PREFIX}MODEL_API_KEY=\n")
-    assert Settings(_env_file=env_file).model_api_key is None
+    env_file.write_text(f"{PREFIX}GITHUB_TOKEN=\n")
+    assert Settings(_env_file=env_file).github_token is None
 
 
-def test_the_model_key_comes_from_the_env_file_and_is_never_printed(tmp_path: Path) -> None:
+def test_a_key_comes_from_the_env_file_and_is_never_printed(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
-    env_file.write_text(f"{PREFIX}MODEL_API_KEY=not-a-real-key\n")
+    env_file.write_text(f"{PREFIX}GITHUB_TOKEN=not-a-real-key\n")
     settings = Settings(_env_file=env_file)
-    assert settings.model_api_key is not None
-    assert settings.model_api_key.get_secret_value() == "not-a-real-key"
+    assert settings.github_token is not None
+    assert settings.github_token.get_secret_value() == "not-a-real-key"
     assert "not-a-real-key" not in repr(settings)
 
 
@@ -93,6 +105,7 @@ def test_no_test_writes_to_the_players_own_files() -> None:
     for file_path in (
         settings.accuracy_history,
         settings.last_game_summary,
+        settings.game_trends,
         settings.model_weights,
         settings.preferences,
         settings.layout,

@@ -12,11 +12,17 @@ from leagueasymode.inference.build_path import BUILD_RULES, BuildRules, next_ite
 from leagueasymode.inference.combat_stats import combat_stats_of, move_speed_of
 from leagueasymode.inference.cooldowns import (
     enemies_in_role_order,
+    has_learned_ultimate,
     marked_spell_names,
     player_ultimate_rank,
 )
 from leagueasymode.inference.gold import PlayerKey, player_key
-from leagueasymode.inference.intel import INTEL_RULES, IntelRules, player_intel
+from leagueasymode.inference.intel import (
+    INTEL_RULES,
+    IntelRules,
+    player_intel,
+    queue_record_of,
+)
 from leagueasymode.inference.positions import (
     POSITION_RULES,
     PositionRules,
@@ -34,10 +40,28 @@ from leagueasymode.overlay_state import (
     PlayerIntel,
     PositionClue,
     PositionEstimate,
+    QueueRecord,
     TeamItemGold,
 )
 from leagueasymode.patch_data import ItemCatalog
 from leagueasymode.player_intel import PlayerRecords
+
+
+def players_in_card_order(snapshot: GameSnapshot) -> list[ScoreboardPlayer]:
+    """Return the players as their cards list them: your team first, each in scoreboard order.
+
+    The scoreboard lists Order first, whichever team is yours.
+
+    Args:
+        snapshot: The game's state.
+
+    Returns:
+        Every player, the first for the first card.
+    """
+    ally_team = snapshot.ally_team()
+    allies = [player for player in snapshot.players if player.team == ally_team]
+    enemies = [player for player in snapshot.players if player.team != ally_team]
+    return [*allies, *enemies]
 
 
 def player_cards(
@@ -56,7 +80,7 @@ def player_cards(
     build_rules: BuildRules = BUILD_RULES,
     friend_riot_ids: frozenset[str] = frozenset(),
 ) -> list[PlayerCard]:
-    """Return a card for every player, the player's own team first, each team in scoreboard order.
+    """Return a card for every player, in the order of `players_in_card_order`.
 
     Args:
         snapshot: The game's state.
@@ -81,10 +105,10 @@ def player_cards(
     """
     ally_team = snapshot.ally_team()
     game_time_seconds = snapshot.game_data.game_time_seconds
-    role_guesses = assign_roles(snapshot)
-    indexed_players = list(enumerate(snapshot.players))
-    allies = [(index, player) for index, player in indexed_players if player.team == ally_team]
-    enemies = [(index, player) for index, player in indexed_players if player.team != ally_team]
+    role_guesses = {
+        player_key(player): role_guess
+        for player, role_guess in zip(snapshot.players, assign_roles(snapshot), strict=True)
+    }
     # The order a mark counts enemies in, so that a click and a shortcut name the same enemy.
     enemy_slots = {
         player_key(enemy): slot
@@ -97,15 +121,20 @@ def player_cards(
             is_you=snapshot.is_active_player(player),
             is_friend=_riot_id_key(player) in friend_riot_ids,
             position=player.position,
-            role=role_guesses[index].role,
-            role_confidence=role_guesses[index].confidence,
+            role=role_guesses[player_key(player)].role,
+            role_confidence=role_guesses[player_key(player)].confidence,
             level=player.level,
             is_dead=player.is_dead,
             respawns_at_game_time_seconds=_respawns_at_seconds(player, game_time_seconds),
             item_gold=_item_gold(player, item_catalog),
             finished_item_names=_finished_item_names(player, item_catalog),
             combat_stats=combat_stats_of(snapshot, player, patch_stats),
-            intel=_intel(player, role_guesses[index], player_records, intel_rules),
+            intel=_intel(player, role_guesses[player_key(player)], player_records, intel_rules),
+            queue_record=(
+                None
+                if snapshot.game_data.is_summoners_rift
+                else _queue_record(player, player_records, intel_rules)
+            ),
             gold=gold_estimates.get(player_key(player)) if gold_estimates is not None else None,
             level_estimate=(
                 level_estimates.get(player_key(player)) if level_estimates is not None else None
@@ -125,18 +154,19 @@ def player_cards(
             is_seen=_is_seen(player, sightings, game_time_seconds, position_rules),
             enemy_slot=enemy_slots.get(player_key(player)),
             ultimate_rank=player_ultimate_rank(player, patch_stats),
+            has_learned_ultimate=has_learned_ultimate(player.raw_champion_name, player.level),
             marked_spell_names=(marked_spell_names(player) if player.team != ally_team else []),
             location=_location(
                 snapshot,
                 player,
-                role_guesses[index].role,
+                role_guesses[player_key(player)].role,
                 patch_stats,
                 position_clues,
                 player_records=player_records,
                 rules=position_rules,
             ),
         )
-        for index, player in [*allies, *enemies]
+        for player in players_in_card_order(snapshot)
     ]
     return [
         card.model_copy(update={"is_roaming": is_roaming(card.role, card.location, position_rules)})
@@ -189,11 +219,7 @@ def _next_item(
     Returns:
         The item, or None without the catalog or any candidate.
     """
-    game_record = (
-        player_records.get((player.team, player.champion_alias().lower()))
-        if player_records is not None
-        else None
-    )
+    game_record = player_records.get(player_key(player)) if player_records is not None else None
     return next_item(
         player,
         item_catalog,
@@ -316,11 +342,7 @@ def _intel(
     Returns:
         The intel, or None when the player has no record.
     """
-    game_record = (
-        player_records.get((player.team, player.champion_alias().lower()))
-        if player_records is not None
-        else None
-    )
+    game_record = player_records.get(player_key(player)) if player_records is not None else None
     if game_record is None:
         return None
     is_position_known = role_guess.confidence in {"given", "likely"}
@@ -331,6 +353,25 @@ def _intel(
         team=player.team,
         rules=rules,
     )
+
+
+def _queue_record(
+    player: ScoreboardPlayer, player_records: PlayerRecords | None, rules: IntelRules
+) -> QueueRecord | None:
+    """Return a player's recent games in this game's queue, matched as their intel is.
+
+    Args:
+        player: The player.
+        player_records: Each player's record; None while unknown.
+        rules: The intel's hand-set thresholds.
+
+    Returns:
+        The record; None when the player has none, or this game's queue is not known.
+    """
+    game_record = player_records.get(player_key(player)) if player_records is not None else None
+    if game_record is None or game_record.queue_id <= 0:
+        return None
+    return queue_record_of(game_record.record, game_record.champion_id, game_record.queue_id, rules)
 
 
 def _item_gold(player: ScoreboardPlayer, item_catalog: ItemCatalog | None) -> int | None:
