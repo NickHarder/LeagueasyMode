@@ -4,10 +4,11 @@ If you are picking this work up, human or model: read this file top to bottom fi
 refreshes it; it describes the current state.
 
 Last updated: 2026-12-22, on `claude/exciting-wozniak-a1u8l8`. The whole-project review and the work
-on it were merged into `main` that day (`eeb66cb`), which publishes build 270 once CI has had a Mac;
-the owner's Mac runs build 262 until then. On the branch since: the public test games made again
+on it were merged into `main` that day (`eeb66cb`) and published as build 270, which the owner's Mac
+runs. On the branch since: the public test games made again
 from sound copies, what ARAM: Mayhem's recordings showed to be wrong, and the gold, experience and
-position estimates repaired on the sound games.
+position estimates repaired on the sound games. The owner approves what a player would see
+differently before any of it is merged.
 
 ## Where things stand
 
@@ -19,19 +20,19 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 2202 tests (168 more in Chromium), secrets; about 2 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-22) |
+| Gate | Green: lint, 2237 tests (168 more in Chromium), secrets; about 2 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-22) |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
 | Real game data | 47 games in the recordings repository, the newest of 2026-11-15: 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 2 Practice Tool. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
 | Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |
 | Tests on real games | Two trimmed, anonymized games, every other answer replayed, scores pinned (both made again from sound copies on 2026-12-22, without the server's region); every standard Rift game in the recordings repository, where it is beside the clone or named by `LEAGUEASYMODE_RECORDED_GAMES_DIRECTORY` | `tests/test_real_recordings.py`, `tests/test_fixture_scores.py` |
-| Accuracy | On five sound Rift games (3 standard, 2 Swiftplay) gold is 135 to 279 off and experience 141 to 452, both better than their baselines in every game; the gold band holds the truth 77 to 87% (80% is meant), the experience band 72 to 85%. The likely places beat theirs over all ten players but not for enemies out of sight, and the win chance (Brier 0.053 to 0.429) not a coin in every game. CI's thresholds are empty until 20 Rift games. The next item, trips to base and control wards cannot be scored: the client's timeline holds no purchase and no ward | `uv run leagueasymode score <recording>`; `tests/accuracy_thresholds.json` |
+| Accuracy | On five sound Rift games (3 standard, 2 Swiftplay) gold is 135 to 279 off and experience 141 to 452, both better than their baselines in every game; the gold band holds the truth 77 to 87% (80% is meant), the experience band 72 to 85%. The likely places beat theirs over all ten players but not for enemies out of sight, and the win chance (Brier 0.053 to 0.436) beats a coin in four of the five. The own exact gold, the leftover after a trip and Swiftplay's raise of the prices come from these same five games. CI's thresholds are empty until 20 Rift games. The next item, trips to base and control wards cannot be scored: the client's timeline holds no purchase and no ward | `uv run leagueasymode score <recording>`; `tests/accuracy_thresholds.json` |
 | ARAM: Mayhem | What is shown was held against 38 sound games: scoreboard, respawns, inhibitors, records and the last game's window are right. "Fight now", the damage mix and other players' armor are not checked: the patch's files cannot be reached from the cloud | `docs/log.md`, 2026-12-22; `tests/test_snowballs.py`, `tests/test_cooldowns.py` |
 | Experimental estimates | Win chance (in game and post-game), likely places, jungle path, estimated control wards: hidden unless "Show experimental estimates" is on | `tests/test_unproven_estimates.py` |
 | Structures | Turrets and inhibitors read by the names real games send; ARAM's inhibitors respawn 4:10 (32 of 32 seen) | `src/leagueasymode/inference/structure_names.py`; `tests/test_other_maps.py` |
 | Overlay | Quiet at a glance; details and the Tab overview only while Tab or Option is held; grey and dim when the engine has gone; no widget over another or outside the window in the busiest state | `tests/test_overlay_page.py`, `tests/test_pushed_states_page.py` |
 | New, off by default | "Records in this mode" and "Count the ultimates learned" in Settings; and a trends page over every recorded game, linked from "Last game…" | `tests/test_pushed_states_page.py`, `tests/test_trends_page.py` |
 | Recording and sending | Each game recorded and sent to the private repository; a leftover name no longer withholds a game; the server address, the spectator key and any JWT are blanked; two engines never write one recording, and none outlives the app | `tests/test_sender.py`, `tests/test_anonymize.py`, `tests/test_parent_watch.py`, `tests/test_recording_ownership.py` |
-| Games played without the app | Fetched from the League client's match history once the client is open and no game runs, and sent to `missed-games/`: result, stats and timeline, nothing live. Built against the recorded answers and a stand-in; **not yet seen with a real League client** | `tests/test_missed_games_run.py`; `docs/references/recordings.md` |
+| Games played without the app | Fetched from the League client's match history once the client is open and no game runs, and sent to `missed-games/`: result, stats and timeline, nothing live. On the owner's Mac build 270 fetched 21 games on 2026-12-22 and all arrived. The client lists only about the latest 21 games: older ones are lost unless their numbers are known | `tests/test_missed_games_run.py`; `docs/references/recordings.md` |
 | A round of sending that failed | Tried again after 1, 5 and 15 minutes, then every 30, never in a game | `tests/test_sending_retries.py` |
 | Updates | Never installed while League's game app runs, asked again just before the app is replaced | `AutomaticUpdate` in `overlay/macos/Sources/OverlayCore/BuildUpdate.swift` |
 
@@ -53,17 +54,13 @@ In `AGENTS.md`, this project's own included: every session reads that file.
 
 ## Open, for the owner
 
-1. **Open the app once build 270 or later is published**, with League's client: it updates itself,
-   and item 3 says what to look at.
+1. **Approve what would look different in the next build**, then the merge: the branch holds it.
 2. **Say whether players may be looked up again each game.** A rank and a record stood still from
    the first game after the app started. Asking again departs from two approved plans (phase 3,
    decision 3; phase 9, decision 2), left as they are; `3be4884` undoes it. About 70 requests a game,
    as settled below; 40 from a client that refuses, about 90 from one that answers the second time.
-3. **Look at the status page the first time the new build runs with League open.** "Missed games"
-   should end on "Fetched N games played without the app", and `missed-games/` appear in the
-   recordings repository. 23 games up to 2026-11-15 alone never got there, so N is well above that
-   unless the Mac holds their recordings or the client lists them no more. Anything else is worth a
-   problem report. The GitHub token in the Keychain worked on 2026-12-22 (`resend` sent with it).
+3. **Keep the recordings on the Mac**: they hold the numbers of some 23 games of 2026-10-28 to
+   11-15 which the client lists no more.
 4. **Say whose games are fetched.** Whoever is signed in to the League client counts as the player,
    so a second account's games since the first recording go too, and a guest's.
 5. **Who may build an update** (M1, S7, M2 in the review): sign it with a key held off GitHub, or

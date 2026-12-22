@@ -6,6 +6,21 @@ skill has the format.
 
 ## 2026-12-22
 
+- Build 270, the merged review, was published at 19:40 UTC, and the owner's Mac installed it. On its
+  first start with League open it fetched 21 games played without the app, of 2026-12-15 to 12-19,
+  and all 21 arrived in the recordings repository. The League client lists only about the latest 21
+  games, so the games of 2026-11-15 to 12-14 are gone for the app.
+- A correction to the entry below on gold: that no price came from a judged game is true of the 646
+  past games only. The player's own exact gold, what is left after a shopping trip and Swiftplay's
+  raise of the prices were read off the five judged games, so on other games the gold may be
+  further off than the 135 to 279 measured.
+- Three reviewers read the joined work and a fourth checked the repairs. Repaired: an older
+  `tuning.json` was thrown away whole for one retired name; the loading screen showed a gold deficit
+  that did not exist; an undone potion or pair of boots counted as spent; an enemy was shown to hold
+  too much gold after a shopping trip; a marked snowball could be counted down twice.
+- "4 enemies down for 0:14" was said with one of the four back in half a second: half of these
+  callouts overstated the time by 5 seconds or more. They now name as many as stay down, and are
+  made once a fight, as the documents promised.
 - Gold and experience were measured on sound recordings for the first time, and repaired. Swiftplay
   was priced and levelled as a standard game, several prices were wrong, an enemy jungler's farm out
   of sight was missing, and an enemy's shopping trip is seen late. Prices and rates now come from
