@@ -1468,7 +1468,7 @@
     },
     "PositionClue": {
       "additionalProperties": false,
-      "description": "A moment a player's place was known, or nearly: what pinned it, when, and where.\n\nInferred from the feed and the scoreboard (`inference/clues.py`): an objective's takers were\nat it, a respawn or a trip to base is in base, creep score rising is in a lane or the jungle.",
+      "description": "A moment a player's place was known, or nearly: what pinned it, when, and where.\n\nInferred from the feed and the scoreboard (`inference/clues.py`): an objective's takers were\nat it, a respawn or an ally's trip to base is in base, creep score rising is in a lane or the\njungle.",
       "properties": {
         "kind": {
           "enum": [

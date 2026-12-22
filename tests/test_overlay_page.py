@@ -633,6 +633,8 @@ async def test_jungler_and_roamers_only_leaves_laners_in_lane_off_the_minimap(
         snapshot_count=60,
         speed=1.0,
         preferences=OverlayPreferences(show_experimental_estimates=True, minimap_roamers_only=True),
+        # In the laning phase: after 21:00 a laner is likelier away from their lane than in it.
+        first_game_time_seconds=600.0,
     ) as page:
         minimap = page.locator("#minimap")
         # The jungler always shows.
