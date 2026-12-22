@@ -6,6 +6,24 @@ skill has the format.
 
 ## 2026-12-22
 
+- A second look at the repairs below, by reviewers who had not written them, before the pull request.
+  One repair was taken back: a lock by which only one of two engines on a folder recorded. An engine
+  run against a replay held it, and the app then did not record the real game. A game recorded twice
+  costs less than one not recorded, so each engine records again, and the documented commands for a
+  replay turn recording off.
+- What the second look had changed. A client that refuses the player questions is asked each twice a
+  game at most, 40 in all, where it had been 1,400 in half an hour; the bound of about 70 requests
+  named below is that of a client that answers, and one that answers the second time gets about 90.
+  A client that comes late gives the items too. A friend or a setting this build refuses is left out
+  alone in `friends.json` and `claude-take.json` as well, and in all four files what is left out
+  stays in the file. A long disguise is not taken for a player's own champion. A Baron or Elder buff
+  with two minutes left is called out after a silence. Large callouts stay in a small window.
+- Eight small findings closed. A misspelled setting in the environment is reported, and stops the
+  sending when it may be about where games go. Quitting the app as its engine starts leaves no
+  false crash report. Bots added in the Practice Tool keep the marks. Two teammates on one champion
+  are shown no rank or record, since the client does not say who is who. Small gray text and links
+  are darker in the light. The test of a killed app has two minutes for the engine's process to end,
+  for a busy machine; that the engine stops within ten seconds is still held, from its own log.
 - The overnight work on the review of the same day, asked for by the owner ("Start overnight work"):
   70 of its 84 findings fixed, 7 partly, 1 deferred, 6 left for the owner. Where each stands, with its
   commits, is a table in `docs/audit/review-2026-12-22.md`; what follows is why, area by area.
