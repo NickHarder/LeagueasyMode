@@ -79,6 +79,17 @@ async def test_the_objective_strip_stays_in_a_1280_window_in_the_busiest_late_ga
         await expect(page.locator("#dragon-widget")).to_be_visible()
 
 
+# How high each enemy's row is and where it ends, read in one go: the strip is drawn again four
+# times a second, and a row found before a redraw is gone when it is measured after it.
+ROW_HEIGHTS_AND_BOTTOMS: Final = """() => {
+    const rows = [...document.querySelectorAll('#enemy-strip .enemy-row')];
+    return rows.map((row) => {
+        const box = row.getBoundingClientRect();
+        return [box.height, box.bottom];
+    });
+}"""
+
+
 @pytest.mark.parametrize(("width", "height"), [(1280, 720), (1920, 1080)])
 async def test_the_enemy_strip_with_every_option_on_stays_above_the_minimap_and_in_the_window(
     tmp_path: Path, width: int, height: int
@@ -97,10 +108,11 @@ async def test_the_enemy_strip_with_every_option_on_stays_above_the_minimap_and_
         assert strip_bottom <= minimap_top
         # Every enemy is still there, with their marked spells and the buttons to mark them; the
         # lines left out are the ones that change no decision now.
-        for row_index in range(5):
-            row_box = await rows.nth(row_index).bounding_box()
-            assert row_box is not None
-            assert row_box["y"] + row_box["height"] <= strip_bottom
+        row_heights_and_bottoms = await page.evaluate(ROW_HEIGHTS_AND_BOTTOMS)
+        assert len(row_heights_and_bottoms) == 5
+        for row_height, row_bottom in row_heights_and_bottoms:
+            assert row_height > 0
+            assert row_bottom <= strip_bottom
         await expect(page.locator("#enemy-strip .enemy-cooldowns")).to_have_count(5)
         await expect(page.locator("#enemy-strip .mark-buttons")).to_have_count(3)
 
