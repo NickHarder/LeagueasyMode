@@ -218,17 +218,24 @@ before its next question; it goes on within a minute of that game's end. A game 
 the client is found may not be in the list yet: it is fetched at the next start of the app or the
 client.
 
-**Which games.** A game is missed when no recording is of it. A recording, in the folder or in
-`sent-games.json`, is of the last game created before it started, if it started before that game was
-over: between a minute before the game's `gameCreation` and five minutes after its end by the
-client's clock. No game older than the first recording is fetched; for a player without a recording,
-none older than the first time the app looked. The list is read 20 games at a time until a page
-brings nothing new or is older than that, and at most 200 games are fetched at once. Held on
-2026-12-22 against the 47 recordings: the 45 that hold their own game's answer were all taken for
-recorded, and with its own recording left out exactly that game was missed in 44 of the 45 (the
-other was recorded in two parts). Two limits follow from it. A game recorded on another Mac counts
-as missed on this one, so it is fetched too. And the history lists every mode, so Practice Tool
-games, custom games and remakes are fetched as well: their `gameType`, `gameMode` and length say so.
+**Which games.** A game is missed when no recording is of it. A recording says which game it is of
+by the id in the client's gameflow session, which the recorder asks for first: all 47 recordings hold
+it, and it is the id of the game's own answer in the 45 that hold one. Where the client gave no id, or
+the file is gone and only `sent-games.json` names it, its start tells: it is of the last game created
+before it started, if it started before that game was over, that is between a minute before the
+game's `gameCreation` and five minutes after its end by the client's clock. No game older than the
+first recording is fetched; for a player without a recording, none older than the first time the app
+looked. The list is read 20 games at a time until a page brings nothing new or is older than that,
+and at most 200 games are fetched at once.
+
+Held on 2026-12-22 against the 47 recordings, the 45 with their own game's answer were all taken for
+recorded, and with its own recording left out exactly that game was missed in 44 of the 45 (the other
+was recorded in two parts). The id matters when the list does not hold the next game, not yet or
+never: by the start alone the next game's recording would then have hidden 16 of the 45.
+
+Two limits follow. A game recorded on another Mac counts as missed on this one, so it is fetched
+too. And the history lists every mode, so Practice Tool games, custom games and remakes are fetched
+as well: their `gameType`, `gameMode` and length say so.
 
 **How gently.** One question at a time, at least a second apart: one for each 20 games of the list,
 two for each missed game. What the client does not give is left for a later try, after 10 minutes

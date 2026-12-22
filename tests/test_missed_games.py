@@ -8,9 +8,11 @@ from typing import Final
 import pytest
 from pydantic import JsonValue
 
+from game_payloads import all_game_data
 from leagueasymode.doctor import examine_recordings
 from leagueasymode.engine_status import StatusBoard
 from leagueasymode.finished_games import recordings_in
+from leagueasymode.league_client import GAMEFLOW_SESSION_PATH
 from leagueasymode.missed_games import (
     REASON_FETCHED,
     ListedGame,
@@ -18,6 +20,7 @@ from leagueasymode.missed_games import (
     games_on_page,
     missed_game_stem,
     missed_games,
+    recorded_game_ids,
     recorded_starts,
     write_missed_game,
 )
@@ -36,6 +39,7 @@ from leagueasymode.recording.sender import (
     finish_interrupted_recordings,
     finished_recordings,
 )
+from leagueasymode.recording.writer import RecordingWriter
 from match_history_client import PlayedGame, details_path_of, timeline_path_of
 
 EVENING: Final = datetime.datetime(2026, 11, 20, 18, 0, tzinfo=datetime.UTC)
@@ -93,6 +97,20 @@ def test_a_game_recorded_in_two_parts_leaves_the_others_missed() -> None:
     assert missed_games([third, second, first], recorded, LONG_AGO) == [first, third]
 
 
+def test_a_recording_that_names_its_game_counts_for_that_one_alone() -> None:
+    first = listed(7, EVENING, lasted_minutes=30)
+    second = listed(8, EVENING + minutes(60), lasted_minutes=30)
+    # Three minutes after the first ended, of a game the history does not list, or not yet.
+    unlisted_start = EVENING + minutes(33)
+    assert missed_games([second, first], [unlisted_start], LONG_AGO, {unlisted_start: 9}) == [
+        first,
+        second,
+    ]
+    # The clocks of the Mac and of the game's server are two minutes apart.
+    early_start = EVENING + minutes(58)
+    assert missed_games([second, first], [early_start], LONG_AGO, {early_start: 8}) == [first]
+
+
 def test_no_game_older_than_the_start_is_missed() -> None:
     old = listed(7, EVENING - minutes(1))
     new = listed(8, EVENING + minutes(1))
@@ -124,6 +142,37 @@ def test_the_recordings_and_the_sent_log_both_say_what_was_recorded(tmp_path: Pa
         "11-04 18:00:21 UTC",
     ]
     assert recorded_starts(tmp_path / "no-such-folder") == []
+
+
+def open_recording(directory: Path, name: str, session: JsonValue | None) -> RecordingWriter:
+    """A recording still open, with the client's answer on which game it is when there is one."""
+    writer = RecordingWriter(directory / f"{name}.jsonl")
+    writer.write_started(started_at=EVENING, recorder_version="test", poll_interval_seconds=1.0)
+    writer.write_snapshot(received_at_seconds=0.0, payload=all_game_data(10.0))
+    if session is not None:
+        writer.write_client_resource(0.1, GAMEFLOW_SESSION_PATH, session)
+    writer.write_snapshot(received_at_seconds=1.0, payload=all_game_data(11.0))
+    return writer
+
+
+def test_a_recording_names_its_game_where_the_client_said_it(tmp_path: Path) -> None:
+    session: JsonValue = {"phase": "InProgress", "gameData": {"gameId": 5210000042}}
+    # One left open by an engine that stopped, and one closed.
+    open_recording(tmp_path, "game-2026-11-01T18-00-21Z", session).abandon()
+    open_recording(tmp_path, "game-2026-11-02T18-00-21Z", session).close()
+    # The client did not run, or named no game; a copy's ids are made up.
+    open_recording(tmp_path, "game-2026-11-03T18-00-21Z", None).close()
+    open_recording(tmp_path, "game-2026-11-04T18-00-21Z", {"gameData": {"gameId": 0}}).close()
+    open_recording(tmp_path, "game-2026-11-05T18-00-21Z-anonymized", session).close()
+    # None of these can be read.
+    (tmp_path / "game-2026-11-06T18-00-21Z.jsonl.xz").write_bytes(b"")
+    (tmp_path / "game-2026-11-07T18-00-21Z.jsonl.xz").write_bytes(b"not xz")
+    (tmp_path / "game-2026-11-08T18-00-21Z.jsonl").mkdir()
+    assert recorded_game_ids(tmp_path) == {
+        datetime.datetime(2026, 11, day, 18, 0, 21, tzinfo=datetime.UTC): 5210000042
+        for day in (1, 2)
+    }
+    assert recorded_game_ids(tmp_path / "no-such-folder") == {}
 
 
 @pytest.mark.parametrize(

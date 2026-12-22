@@ -6,11 +6,13 @@ its timeline: once the app and the client both run, and no game does, the games 
 lack are fetched from there and sent like the recorded ones (the owner, 2026-12-22: "It still
 should upload games even if it wasn't active as soon as I come back / start it back up").
 
-A game is missed when no recording starts within its time, told by the recordings' names and the
-sent log, and it is not older than the player's first recording. Each is kept as one file of
-`missed-games/` in the recordings' folder, in the format of a recording (`file_format.py`) with
-the client's answers alone. It has no answer of the game's API, so it can be neither replayed nor
-scored, and the folder is its own so that nothing takes it for a recorded game.
+A game is missed when no recording is of it, and it is not older than the player's first
+recording. A recording says which game it is of by the id the client gave when it started; where
+the file is gone, or the client gave none, its start tells, which its name and the sent log hold.
+Each missed game is kept as one file of `missed-games/` in the recordings' folder, in the format of
+a recording (`file_format.py`) with the client's answers alone. It has no answer of the game's API,
+so it can be neither replayed nor scored, and the folder is its own so that nothing takes it for a
+recorded game.
 
 That a game's answer and its timeline can be had, and the list by a PUUID, is known from the
 recorded games. Not known from any recording: `/lol-summoner/v1/current-summoner`, the path of the
@@ -29,8 +31,9 @@ import re
 import urllib.parse
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from typing import Final
 
@@ -41,7 +44,12 @@ from leagueasymode.atomic_write import write_whole
 from leagueasymode.engine_status import PartState, StatusBoard, utc_now
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.game_state import RiotPayloadModel
-from leagueasymode.league_client import ClientConnector, LeagueClient
+from leagueasymode.league_client import (
+    GAMEFLOW_SESSION_PATH,
+    ClientConnector,
+    LeagueClient,
+    game_id_of,
+)
 from leagueasymode.recorder import (
     GAME_DETAILS_PATH_TEMPLATE,
     TIMELINE_PATH_TEMPLATE,
@@ -53,10 +61,13 @@ from leagueasymode.recording.file_format import (
     PLAIN_SUFFIX,
     ClientResource,
     RecordingEnded,
+    RecordingFormatError,
     RecordingStarted,
 )
+from leagueasymode.recording.reader import iter_recording_lines
 from leagueasymode.recording.resend import games_text
 from leagueasymode.recording.sender import (
+    ANONYMIZED_SUFFIX,
     DISK_FULL_ERROR_NUMBERS,
     MISSED_GAMES_FOLDER,
     SENT_LOG_NAME,
@@ -74,6 +85,9 @@ LOADING_MARGIN: Final = datetime.timedelta(minutes=5)
 # The start in a recording's name, as the recorder writes it.
 RECORDING_START_PATTERN: Final = re.compile(r"game-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)")
 NAME_TIME_FORMAT: Final = "%Y-%m-%dT%H-%M-%SZ"
+# The recorder asks the client which game it is before all else: the answer was the third line of
+# each of 47 recordings. One that has no such answer is read no further than this.
+MOST_LINES_BEFORE_THE_GAME_ID: Final = 50
 REASON_FETCHED: Final = "fetched from the match history: the game was played without the app"
 # The year 3000 and a day: a number past either is no time of creation, or no duration in seconds.
 LATEST_CREATION_MILLISECONDS: Final = 32_503_680_000_000
@@ -172,14 +186,69 @@ def recorded_starts(recordings_directory: Path) -> list[datetime.datetime]:
     Returns:
         The starts, in UTC, the earliest first.
     """
-    stems = {
-        recording_stem(path)
-        for path in (recordings_directory.iterdir() if recordings_directory.is_dir() else ())
-        if path.name.endswith((PLAIN_SUFFIX, COMPRESSED_SUFFIX))
-    }
+    stems = {recording_stem(path) for path in _recording_files(recordings_directory)}
     stems.update(read_sent_log(recordings_directory / SENT_LOG_NAME).sent)
     starts = (_start_in_name(stem) for stem in stems)
     return sorted(start for start in starts if start is not None)
+
+
+def recorded_game_ids(recordings_directory: Path) -> dict[datetime.datetime, int]:
+    """Return which game each recording in the folder is of, where it says so itself.
+
+    Args:
+        recordings_directory: The recordings' folder.
+
+    Returns:
+        The game's id by when its recording started, in UTC. A recording made without the client,
+        one that cannot be read, and a copy, whose ids are made up, are left out.
+    """
+    game_ids: dict[datetime.datetime, int] = {}
+    for path in _recording_files(recordings_directory):
+        stem = recording_stem(path)
+        start = _start_in_name(stem)
+        if start is None or stem.endswith(ANONYMIZED_SUFFIX):
+            continue
+        game_id = _game_id_in(path)
+        if game_id is not None:
+            game_ids[start] = game_id
+    return game_ids
+
+
+def _recording_files(recordings_directory: Path) -> list[Path]:
+    """Return the files of a folder that are recordings by their name, open, closed or copies.
+
+    Args:
+        recordings_directory: The recordings' folder.
+
+    Returns:
+        The files, in no order.
+    """
+    if not recordings_directory.is_dir():
+        return []
+    return [
+        path
+        for path in recordings_directory.iterdir()
+        if path.name.endswith((PLAIN_SUFFIX, COMPRESSED_SUFFIX))
+    ]
+
+
+def _game_id_in(recording_path: Path) -> int | None:
+    """Return the id the client gave the game when its recording started.
+
+    Args:
+        recording_path: The recording.
+
+    Returns:
+        The id; None when the client gave none, or the file cannot be read.
+    """
+    first_lines = islice(iter_recording_lines(recording_path), MOST_LINES_BEFORE_THE_GAME_ID)
+    try:
+        for line in first_lines:
+            if isinstance(line, ClientResource) and line.path == GAMEFLOW_SESSION_PATH:
+                return game_id_of(line.payload)
+    except (OSError, RecordingFormatError):
+        logger.debug("could not read which game %s is of", recording_path.name)
+    return None
 
 
 def _start_in_name(stem: str) -> datetime.datetime | None:
@@ -206,25 +275,31 @@ def missed_games(
     listed_games: Sequence[ListedGame],
     starts: Sequence[datetime.datetime],
     since: datetime.datetime,
+    game_ids: Mapping[datetime.datetime, int] | None = None,
 ) -> list[ListedGame]:
     """Return the games of the match history that no recording was made of.
 
-    A recording is of the last game created before it started, if it started before that game was
-    over. So it counts for one game alone: with the app opened between two games, the recording
-    of the second may start within the first's margin, and must not hide that the first is missed.
+    A recording that says which game it is of counts for that one alone, listed or not. Any other
+    is of the last game created before it started, if it started before that game was over. So it
+    counts for one game too: with the app opened between two games, the recording of the second
+    may start within the first's margin, and must not hide that the first is missed.
 
     Args:
         listed_games: The games the match history lists.
         starts: When each recording started.
         since: Games created before this are left out.
+        game_ids: Which game a recording is of, by its start, where that is known.
 
     Returns:
         The missed games, the earliest first.
     """
+    known_ids = game_ids or {}
     games_by_creation = sorted(listed_games, key=lambda game: game.created_milliseconds)
     earliest_starts = [game.created_at - CLOCK_MARGIN for game in games_by_creation]
-    recorded_ids: set[int] = set()
+    recorded_ids = set(known_ids.values())
     for start in starts:
+        if start in known_ids:
+            continue
         game_index = bisect_right(earliest_starts, start) - 1
         if game_index < 0:
             continue
@@ -634,6 +709,7 @@ class MissedGamesFetcher:
         """
         since = catch_up.since
         starts = await asyncio.to_thread(recorded_starts, self.recordings_directory)
+        game_ids = await asyncio.to_thread(recorded_game_ids, self.recordings_directory)
         games_by_id: dict[int, ListedGame] = {}
         missed: list[ListedGame] = []
         given_count = 0
@@ -657,7 +733,7 @@ class MissedGamesFetcher:
             games_by_id.update((game.game_id, game) for game in new_games)
             missed = [
                 game
-                for game in missed_games(list(games_by_id.values()), starts, since)
+                for game in missed_games(list(games_by_id.values()), starts, since, game_ids)
                 if missed_game_stem(game) not in catch_up.fetched_before
             ]
             if all(game.created_at < since for game in new_games):

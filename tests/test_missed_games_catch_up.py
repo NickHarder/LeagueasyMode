@@ -38,6 +38,7 @@ from match_history_client import (
     time_zone,
     timeline_path_of,
 )
+from test_missed_games import open_recording
 
 FAST_TIMINGS: Final = MissedGamesTimings(
     look_seconds=0.01,
@@ -219,6 +220,24 @@ async def test_with_every_game_recorded_nothing_is_fetched_or_sent(tmp_path: Pat
         assert machine.kept_names() == []
         assert machine.sent_rounds == []
         assert machine.part()[1] == "No game was played without the app since 28 October"
+
+
+async def test_a_game_is_missed_though_the_next_one_recorded_is_not_in_the_list(
+    tmp_path: Path,
+) -> None:
+    # The app was opened between two games: the second's recording starts three minutes after the
+    # first ended, and the list does not hold the second, not yet or never.
+    [missed, first] = games_since(FIRST_GAME, 1)
+    recorded_at = missed.created_at + datetime.timedelta(seconds=missed.duration_seconds + 180)
+    client = StandInLeagueClient([missed, first])
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded(machine.recordings, first)
+        session: JsonValue = {"gameData": {"gameId": missed.game_id + 1}}
+        recorded_name = f"game-{recorded_at:%Y-%m-%dT%H-%M-%SZ}"
+        open_recording(machine.recordings, recorded_name, session).close()
+        async with running(machine.fetcher()):
+            await until(lambda: machine.part()[0] == "ok")
+        assert machine.kept_names() == names_of([missed])
 
 
 async def test_it_waits_for_the_client_and_looks_again_when_the_client_starts_anew(
