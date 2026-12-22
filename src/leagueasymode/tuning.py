@@ -32,7 +32,7 @@ from leagueasymode.inference.build_path import BuildRules
 from leagueasymode.inference.callouts import CalloutRules
 from leagueasymode.inference.contests import ContestRules
 from leagueasymode.inference.experience import ExperienceRules, SwiftplayExperienceRules
-from leagueasymode.inference.gold import GoldRules
+from leagueasymode.inference.gold import GoldRules, SwiftplayGoldRules
 from leagueasymode.inference.intel import IntelRules
 from leagueasymode.inference.jungle_path import CampRules
 from leagueasymode.inference.objectives import DragonRules
@@ -59,6 +59,7 @@ class Tuning(BaseModel):
     dragon: DragonRules = Field(default_factory=DragonRules)
     backs: BackRules = Field(default_factory=BackRules)
     gold: GoldRules = Field(default_factory=GoldRules)
+    swiftplay_gold: SwiftplayGoldRules = Field(default_factory=SwiftplayGoldRules)
     contests: ContestRules = Field(default_factory=ContestRules)
     build_path: BuildRules = Field(default_factory=BuildRules)
     you: YouRules = Field(default_factory=YouRules)

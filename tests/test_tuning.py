@@ -65,6 +65,7 @@ def test_the_written_file_holds_every_value_and_reads_back_the_same(tmp_path: Pa
         "dragon",
         "backs",
         "gold",
+        "swiftplay_gold",
         "contests",
         "build_path",
         "you",

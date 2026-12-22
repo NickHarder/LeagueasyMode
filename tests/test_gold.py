@@ -1,4 +1,5 @@
 import dataclasses
+import math
 from itertools import pairwise
 from typing import Final, TypedDict
 
@@ -20,17 +21,22 @@ from game_payloads import (
 from leagueasymode.engine import compute_overlay_state
 from leagueasymode.game_state import GameSnapshot, SummonerSpell
 from leagueasymode.inference.gold import (
+    BAND_STANDARD_DEVIATIONS,
     GOLD_RULES,
+    SWIFTPLAY_GOLD_RULES,
     FeedGold,
     GoldRules,
     GoldTracker,
     PlayerKey,
+    SwiftplayGoldRules,
     base_bounty_gold,
     chance_of_affording,
     creep_kind_of,
     feed_gold,
+    gold_per_creep,
     passive_gold,
     team_gold,
+    unseen_role_gold,
 )
 from leagueasymode.overlay_state import GoldEstimate, PlayerCard
 from leagueasymode.patch_data import CatalogItem, ItemCatalog
@@ -42,10 +48,9 @@ DORANS_BLADE: Final = (1055, "Doran's Blade", 450)
 HEALTH_POTION: Final = (2003, "Health Potion", 50)
 JUNGLE_PET: Final = (1101, "Scorchclaw Pup", 450)
 GIVEN_BOOTS: Final = (2422, "Slightly Magical Footwear", 300)
+PLAIN_BOOTS: Final = (1001, "Boots", 300)
 BERSERKERS_GREAVES: Final = (3006, "Berserker's Greaves", 1100)
 GIVEN_BISCUIT: Final = (2010, "Total Biscuit of Everlasting Will", 50)
-WORLD_ATLAS: Final = (3865, "World Atlas", 400)
-RUNIC_COMPASS: Final = (3866, "Runic Compass", 0)
 CATALOG: Final = ItemCatalog(
     [
         CatalogItem.model_validate(item)
@@ -75,7 +80,14 @@ CATALOG: Final = ItemCatalog(
                     "categories": ["Boots"],
                     "inStore": False,
                 },
-                {"id": 3006, "name": "Berserker's Greaves", "priceTotal": 1100, "from": [2422]},
+                {"id": 1001, "name": "Boots", "priceTotal": 300, "categories": ["Boots"]},
+                {
+                    "id": 3006,
+                    "name": "Berserker's Greaves",
+                    "priceTotal": 1100,
+                    "from": [2422],
+                    "categories": ["Boots", "AttackSpeed"],
+                },
                 {
                     "id": 2010,
                     "name": "Total Biscuit of Everlasting Will",
@@ -140,6 +152,17 @@ def gold_of(estimates: dict[PlayerKey, GoldEstimate], key: PlayerKey) -> GoldEst
     return estimates[key]
 
 
+def usual_gold(role: str, game_time_seconds: float) -> float:
+    """What a player whose scoreboard shows nothing has: the start's gold, passive gold, what their
+    role earns unseen, and the 4.5 creeps a creep score of 0 leaves out on average."""
+    return (
+        500
+        + passive_gold(game_time_seconds)
+        + unseen_role_gold(role, game_time_seconds)
+        + 4.5 * (22.7 if role == "JUNGLE" else 20.0)
+    )
+
+
 def test_passive_gold_is_the_same_all_game_from_1_05() -> None:
     # As the player's own exact gold grew in three recorded games of standard Rift, minute 2 as
     # minute 30: the raises at 15:00 and 25:00 that were here are not in any of them.
@@ -190,7 +213,8 @@ def test_a_kill_is_worth_what_it_was_when_it_happened() -> None:
     seen_late = GoldTracker().update(
         snapshot_at(1800.0, players=at_level[18], events=events), CATALOG
     )
-    assert seen_late[GAREN].total_gold - seen_then[GAREN].total_gold == 120
+    # The rest is the 4.5 creeps nobody shows, dearer when they are first counted late.
+    assert seen_late[GAREN].total_gold - seen_then[GAREN].total_gold == pytest.approx(120, abs=10)
 
 
 def darius_kills(count: int) -> list[dict[str, JsonValue]]:
@@ -317,17 +341,22 @@ def test_everyone_starts_with_500_gold_exactly() -> None:
     )
 
 
-def test_with_nothing_else_gold_grows_by_passive_gold() -> None:
+def test_with_nothing_on_the_scoreboard_gold_grows_as_the_roles_does() -> None:
     darius = GoldTracker().update(snapshot_at(600.0), CATALOG)[DARIUS]
-    assert darius.total_gold == round(500 + 535 * 2.04)
+    # Passive gold since 1:05, a top laner's unseen 0.3 a second since 5:00, and 4.5 creeps.
+    assert darius.total_gold == round(500 + 535 * 2.04 + 300 * 0.3 + 4.5 * 20)
     assert darius.unspent_gold == darius.total_gold
-    assert 0 < darius.band_gold < 200
+    # 0.3 gold for each second since 2:30, and the 2.9 creeps' gold the score may be off by.
+    standard_deviation = math.hypot(0.3 * 450, 2.9 * 20)
+    assert darius.band_gold == round(1.06 * BAND_STANDARD_DEVIATIONS * standard_deviation)
 
 
 def test_the_band_is_as_wide_as_the_recorded_games_measured() -> None:
-    # The band held the truth 63% of 35 player-minutes on the owner's three Rift recordings of
-    # 2026-10-29, though meant to hold it 4 times in 5; widened by the measured 1.7 it holds 80%.
-    assert GOLD_RULES.band_width_scale == pytest.approx(1.7)
+    # As wide as the spreads alone make it, the band held the truth 78% of 1,179 player-minutes on
+    # the owner's five full Rift recordings; widened by the 1.00 to 1.09 measured on four, it held
+    # it 75, 75, 84, 76 and 86% of the time on the fifth. The 1.7 before was measured on damaged
+    # copies, and the band it gave held the truth 26 to 65% of the time on sound ones.
+    assert GOLD_RULES.band_width_scale == pytest.approx(1.06)
     narrow = GoldTracker(rules=GoldRules(band_width_scale=1.0)).update(snapshot_at(600.0), CATALOG)
     wide = GoldTracker(rules=GoldRules(band_width_scale=2.0)).update(snapshot_at(600.0), CATALOG)
     assert wide[DARIUS].band_gold == pytest.approx(2 * narrow[DARIUS].band_gold, abs=1)
@@ -336,20 +365,83 @@ def test_the_band_is_as_wide_as_the_recorded_games_measured() -> None:
 
 def test_creeps_pay_by_when_they_died() -> None:
     tracker = GoldTracker()
-    tracker.update(snapshot_at(300.0, players=players_with(Zed={"creep_score": 40})), CATALOG)
+    tracker.update(snapshot_at(900.0, players=players_with(Zed={"creep_score": 100})), CATALOG)
     zed = tracker.update(
-        snapshot_at(1000.0, players=players_with(Zed={"creep_score": 90})), CATALOG
+        snapshot_at(1100.0, players=players_with(Zed={"creep_score": 130})), CATALOG
     )[ZED]
-    # 40 creeps by 5:00, counted at 2:30's rate; 50 more by 16:40, at 10:50's.
-    creep_gold = 40 * 20.0 + 50 * 20.0
-    assert zed.total_gold == round(500 + passive_gold(1000.0) + creep_gold)
+    # 100 creeps by 15:00, counted at 7:30's rate; 30 more by 18:20, at 16:40's.
+    creep_gold = 100 * 20.0 + 30 * 21.5
+    assert zed.total_gold == round(usual_gold("MIDDLE", 1100.0) + creep_gold)
+
+
+def test_a_creep_score_leaves_out_up_to_nine_creeps() -> None:
+    # The scoreboard gives every creep score in tens, rounded down: 40 is 40 to 49.
+    zed = GoldTracker().update(
+        snapshot_at(300.0, players=players_with(Zed={"creep_score": 40})), CATALOG
+    )[ZED]
+    assert zed.total_gold == round(500 + 235 * 2.04 + 44.5 * 20)
 
 
 def test_a_jungler_is_paid_by_the_jungles_rate() -> None:
     vi_gold = GoldTracker().update(
         snapshot_at(600.0, players=players_with(Vi={"creep_score": 50})), CATALOG
     )[VI_JUNGLER]
-    assert vi_gold.total_gold == round(500 + passive_gold(600.0) + 50 * 22.7)
+    assert vi_gold.total_gold == round(usual_gold("JUNGLE", 600.0) + 50 * 22.7)
+
+
+def test_an_enemy_jungler_farms_what_their_level_says_when_nobody_sees_them() -> None:
+    # At 10:00 five recorded enemy junglers' creep scores read 10 or 20, and were 46 to 73.
+    def level_nine(champion_name: str) -> tuple[PlayerSeed, ...]:
+        return tuple(
+            dataclasses.replace(seed, level=9, creep_score=10)
+            if seed.champion_name == champion_name
+            else seed
+            for seed in DEFAULT_PLAYERS
+        )
+
+    enemy = GoldTracker().update(snapshot_at(600.0, players=level_nine("Vi")), CATALOG)
+    ally = GoldTracker().update(snapshot_at(600.0, players=level_nine("LeeSin")), CATALOG)
+    without_creeps = 500 + passive_gold(600.0) + unseen_role_gold("JUNGLE", 600.0)
+    assert enemy[VI_JUNGLER].total_gold == round(without_creeps + 83 * 22.7)
+    # An ally's score is short of the last ten at most.
+    assert ally[LEE_SIN].total_gold == round(without_creeps + 14.5 * 22.7)
+
+
+@pytest.mark.parametrize(("game_mode", "level"), [("CLASSIC", 1), ("SWIFTPLAY", 3)])
+def test_an_enemy_jungler_has_farmed_nothing_before_the_camps_are_there(
+    game_mode: str, level: int
+) -> None:
+    players = tuple(dataclasses.replace(seed, level=level) for seed in DEFAULT_PLAYERS)
+    tracker = GoldTracker()
+    for game_time_seconds in (0.0, 60.0):
+        gold = tracker.update(
+            GameSnapshot.model_validate(
+                all_game_data(game_time_seconds, players=players, game_mode=game_mode)
+            ),
+            CATALOG,
+        )
+        assert gold[VI_JUNGLER].total_gold == gold[ZED].total_gold
+
+
+def test_an_enemy_jungler_goes_on_farming_within_a_level_up_to_the_next() -> None:
+    tracker = GoldTracker()
+    level_nine = tuple(
+        dataclasses.replace(seed, level=9) if seed.champion_name == "Vi" else seed
+        for seed in DEFAULT_PLAYERS
+    )
+
+    def farmed_gold(game_time_seconds: float) -> float:
+        vi_gold = tracker.update(snapshot_at(game_time_seconds, players=level_nine), CATALOG)
+        return (
+            vi_gold[VI_JUNGLER].total_gold
+            - passive_gold(game_time_seconds)
+            - unseen_role_gold("JUNGLE", game_time_seconds)
+        )
+
+    at_first, a_minute_on, long_after = (farmed_gold(seconds) for seconds in (600.0, 660.0, 1200.0))
+    # 6.4 creeps a minute, and 14 at most, which is what level 10 takes on top of level 9.
+    assert a_minute_on - at_first == pytest.approx(6.42 * 23.6, abs=2)
+    assert long_after - at_first == pytest.approx(6.42 * 23.6 + 7.58 * 24.6, abs=2)
 
 
 # Every summoner spell id the 47 recorded games send (their `rawDisplayName`, augments' spells
@@ -401,12 +493,12 @@ def test_every_recorded_smite_and_teleport_variant_is_its_base_spell() -> None:
 )
 def test_a_jungler_stays_a_jungler_when_smite_is_renamed(smite_spell_id: str) -> None:
     tracker = GoldTracker()
-    tracker.update(snapshot_at(240.0, players=players_with(Vi={"creep_score": 20})), CATALOG)
-    evolved = players_with(Vi={"creep_score": 50, "summoner_spells": ("Flash", smite_spell_id)})
+    tracker.update(snapshot_at(240.0, players=players_with(Vi={"creep_score": 40})), CATALOG)
+    evolved = players_with(Vi={"creep_score": 90, "summoner_spells": ("Flash", smite_spell_id)})
     snapshot = snapshot_at(600.0, players=evolved)
     assert creep_kind_of(snapshot.players[6]) == "jungle"
     vi_gold = tracker.update(snapshot, CATALOG)[VI_JUNGLER]
-    assert vi_gold.total_gold == round(500 + passive_gold(600.0) + 50 * 22.7)
+    assert vi_gold.total_gold == round(usual_gold("JUNGLE", 600.0) + 90 * 22.7)
 
 
 def test_nobody_owns_more_than_they_earned() -> None:
@@ -423,10 +515,10 @@ def test_a_finished_shopping_trip_is_weighed_against_the_model() -> None:
     ]
     events = [game_start_event(), *kills]
     tracker = GoldTracker()
-    before = tracker.update(snapshot_at(479.0, events=events), CATALOG)[DARIUS]
+    before = tracker.update(snapshot_at(1399.0, events=events), CATALOG)[DARIUS]
     bought = players_with(Darius={"items": (BF_SWORD,)})
-    while_shopping = tracker.update(snapshot_at(480.0, players=bought, events=events), CATALOG)
-    after = tracker.update(snapshot_at(486.0, players=bought, events=events), CATALOG)[DARIUS]
+    while_shopping = tracker.update(snapshot_at(1400.0, players=bought, events=events), CATALOG)
+    after = tracker.update(snapshot_at(1406.0, players=bought, events=events), CATALOG)[DARIUS]
     # While the trip lasts, only the floor applies.
     assert while_shopping[DARIUS].band_gold == pytest.approx(before.band_gold, abs=2)
     assert while_shopping[DARIUS].unspent_gold == pytest.approx(before.total_gold - 1300, abs=3)
@@ -462,7 +554,7 @@ def test_a_small_purchase_is_not_a_shopping_trip() -> None:
     tracker.update(snapshot_at(479.0), CATALOG)
     tracker.update(snapshot_at(480.0, players=with_potion), CATALOG)
     darius = tracker.update(snapshot_at(486.0, players=with_potion), CATALOG)[DARIUS]
-    assert darius.unspent_gold == round(500 + passive_gold(486.0) - 50)
+    assert darius.unspent_gold == round(usual_gold("TOP", 486.0) - 50)
 
 
 def test_your_own_gold_is_exact() -> None:
@@ -545,45 +637,142 @@ def test_your_own_gold_spent_on_what_never_shows_stays_earned() -> None:
     assert (later.total_gold, later.unspent_gold) == (2060, 1561)
 
 
-def test_the_support_items_quest_pins_its_gold_at_each_stage() -> None:
-    with_atlas = players_with(Lux={"items": (WORLD_ATLAS,)})
-    with_compass = players_with(Lux={"items": (RUNIC_COMPASS,)})
-    upgraded = GoldTracker()
-    upgraded.update(snapshot_at(60.0, players=with_atlas), CATALOG)
-    upgraded.update(snapshot_at(359.0, players=with_atlas), CATALOG)
-    upgraded.update(snapshot_at(360.0, players=with_compass), CATALOG)
-    lux_upgraded = upgraded.update(snapshot_at(480.0, players=with_compass), CATALOG)[LUX]
-    still_atlas = GoldTracker()
-    still_atlas.update(snapshot_at(60.0, players=with_atlas), CATALOG)
-    lux_atlas = still_atlas.update(snapshot_at(480.0, players=with_atlas), CATALOG)[LUX]
-    base_gold = 500 + passive_gold(480.0) - 400
-    # The quest's 400 gold at 6:00 is a rate of 400 / 270 s, carried on to 8:00.
-    assert lux_upgraded.unspent_gold == pytest.approx(base_gold + 400 + 120 * 400 / 270, abs=2)
-    assert lux_atlas.unspent_gold == pytest.approx(base_gold + 0.75 * 390, abs=2)
+def test_an_undone_purchase_gives_everything_back() -> None:
+    # A recorded jungler tried five items in the shop within half a minute and kept one.
+    tracker = GoldTracker()
+    with_sword = players_with(Darius={"items": (BF_SWORD,)})
+    before = tracker.update(snapshot_at(500.0), CATALOG)[DARIUS]
+    tracker.update(snapshot_at(501.0, players=with_sword), CATALOG)
+    undone = tracker.update(snapshot_at(503.0), CATALOG)[DARIUS]
+    assert undone.unspent_gold == pytest.approx(before.unspent_gold, abs=10)
 
 
-def test_the_first_stages_quest_gold_stops_at_its_threshold() -> None:
-    lux = GoldTracker().update(
-        snapshot_at(1200.0, players=players_with(Lux={"items": (WORLD_ATLAS,)})), CATALOG
-    )[LUX]
-    assert lux.unspent_gold == round(500 + passive_gold(1200.0) - 400 + 400)
+def test_a_bottom_laners_boots_that_leave_the_inventory_are_still_theirs() -> None:
+    # The bottom lane's quest gives the boots a place of their own. They were booked as sold.
+    def gold_after_losing(boots: tuple[int, str, int], champion_name: str) -> int:
+        tracker = GoldTracker()
+        key = ("CHAOS", champion_name.lower())
+        with_boots = tuple(
+            dataclasses.replace(seed, items=(boots,))
+            if seed.champion_name == champion_name
+            else seed
+            for seed in DEFAULT_PLAYERS
+        )
+        before = tracker.update(snapshot_at(780.0, players=with_boots), CATALOG)[key]
+        after = tracker.update(snapshot_at(840.0), CATALOG)[key]
+        income = (
+            passive_gold(840.0)
+            - passive_gold(780.0)
+            + unseen_role_gold("BOTTOM" if champion_name == "Caitlyn" else "TOP", 840.0)
+            - unseen_role_gold("BOTTOM" if champion_name == "Caitlyn" else "TOP", 780.0)
+        )
+        return round(after.unspent_gold - before.unspent_gold - income)
+
+    assert gold_after_losing(BERSERKERS_GREAVES, "Caitlyn") == pytest.approx(0, abs=1)
+    # A basic pair is finished there, out of sight, for 800 more.
+    assert gold_after_losing(PLAIN_BOOTS, "Caitlyn") == pytest.approx(-800, abs=1)
+    # Anyone else's were sold.
+    assert gold_after_losing(BERSERKERS_GREAVES, "Darius") == pytest.approx(0.7 * 1100, abs=1)
 
 
-def test_your_own_gold_tunes_creep_gold_for_players_of_your_kind() -> None:
-    farmed = players_with(
-        Ahri={"creep_score": 100}, Zed={"creep_score": 100}, Vi={"creep_score": 100}
+def test_your_own_gold_changes_nobody_elses() -> None:
+    # Over 300 past games of standard Rift, how far the model is off for one player says nothing of
+    # how far it is off for another: one player's luck was handed to nine.
+    farmed = players_with(Ahri={"creep_score": 100}, Zed={"creep_score": 100})
+    poor, rich = (
+        GoldTracker().update(snapshot_at(600.0, players=farmed, current_gold=current_gold), CATALOG)
+        for current_gold in (3000.0, 4000.0)
     )
-    modelled_ahri_gold = 500 + passive_gold(600.0) + 100 * 20.0
-    honest = GoldTracker().update(
-        snapshot_at(600.0, players=farmed, current_gold=modelled_ahri_gold), CATALOG
+    assert rich[AHRI].total_gold - poor[AHRI].total_gold == 1000
+    assert rich[ZED] == poor[ZED]
+
+
+def test_the_model_is_less_sure_the_later_it_is() -> None:
+    def band_after(shopped_at_seconds: float, seconds_on: float) -> int:
+        tracker = GoldTracker()
+        bought = players_with(Darius={"items": (INFINITY_EDGE,)})
+        tracker.update(snapshot_at(shopped_at_seconds - 6), CATALOG)
+        tracker.update(snapshot_at(shopped_at_seconds, players=bought), CATALOG)
+        tracker.update(snapshot_at(shopped_at_seconds + 6, players=bought), CATALOG)
+        later = snapshot_at(shopped_at_seconds + seconds_on, players=bought)
+        return tracker.update(later, CATALOG)[DARIUS].band_gold
+
+    def widening(shopped_at_seconds: float) -> float:
+        return (
+            band_after(shopped_at_seconds, 300.0) ** 2 - band_after(shopped_at_seconds, 10.0) ** 2
+        )
+
+    # The past games' error grows by larger steps later on: five minutes from 25:00 add about
+    # twice what five from 10:00 do. They added the same before, wherever they were.
+    assert widening(1500.0) > 1.9 * widening(600.0)
+
+
+SWIFTPLAY: Final = "SWIFTPLAY"
+
+
+def swiftplay_at(
+    game_time_seconds: float,
+    *,
+    players: tuple[PlayerSeed, ...] = DEFAULT_PLAYERS,
+    events: list[dict[str, JsonValue]] | None = None,
+    current_gold: float = 1400.0,
+) -> GameSnapshot:
+    return GameSnapshot.model_validate(
+        all_game_data(
+            game_time_seconds,
+            events=events,
+            players=players,
+            current_gold=current_gold,
+            game_mode=SWIFTPLAY,
+        )
     )
-    richer = GoldTracker().update(
-        snapshot_at(600.0, players=farmed, current_gold=modelled_ahri_gold + 1000), CATALOG
+
+
+def test_swiftplay_starts_everyone_with_1400_gold() -> None:
+    darius = GoldTracker().update(swiftplay_at(20.0), CATALOG)[DARIUS]
+    assert (darius.total_gold, darius.unspent_gold, darius.band_gold) == (1400, 1400, 0)
+
+
+def test_swiftplay_raises_every_price_with_the_clock() -> None:
+    first_kill = champion_kill_event(1, 100.0, "Bot Gap", "Headshot", [])
+    kill_at_eight = champion_kill_event(2, 480.0, "Garen Main", "Top Dog", ["Ahri"])
+    gold = feed_gold(
+        swiftplay_at(490.0, events=[game_start_event(), first_kill, kill_at_eight]),
+        SWIFTPLAY_GOLD_RULES,
     )
-    assert honest[ZED].total_gold == round(modelled_ahri_gold)
-    # Ahri's creeps paid 3000 rather than 2000: weighed against the model, that is +33% at most.
-    assert richer[ZED].total_gold == pytest.approx(500 + passive_gold(600.0) + 2000 * 1.33, abs=1)
-    assert richer[VI_JUNGLER].total_gold == honest[VI_JUNGLER].total_gold
+    assert gold[GAREN].champion_gold == pytest.approx(300 * 1.40)
+    assert gold[AHRI].champion_gold == pytest.approx(150 * 1.40)
+    assert gold_per_creep("lane", 1680.0, SWIFTPLAY_GOLD_RULES) == pytest.approx(25.0 * 1.61)
+    assert gold_per_creep("lane", 1680.0) == pytest.approx(25.0)
+
+
+def test_swiftplay_pays_those_behind() -> None:
+    # 0.0033 gold a second for each gold behind the ten players' average, as the player's own gold
+    # grew in a recorded game they were 1,500 behind in.
+    rich = tuple(
+        dataclasses.replace(seed, items=(INFINITY_EDGE, INFINITY_EDGE))
+        if seed.team == "ORDER"
+        else seed
+        for seed in DEFAULT_PLAYERS
+    )
+
+    def growth(rules: GoldRules) -> int:
+        tracker = GoldTracker(swiftplay_rules=rules)
+        first = tracker.update(swiftplay_at(300.0, players=rich), CATALOG)[DARIUS]
+        average = sum(
+            estimate.total_gold
+            for estimate in tracker.update(swiftplay_at(300.0, players=rich), CATALOG).values()
+        )
+        assert average / 10 - first.total_gold > 1500
+        return (
+            tracker.update(swiftplay_at(310.0, players=rich), CATALOG)[DARIUS].total_gold
+            - first.total_gold
+        )
+
+    paid_when_behind = growth(SwiftplayGoldRules()) - growth(
+        SwiftplayGoldRules(catch_up_gold_per_second=0.0)
+    )
+    assert 0.0033 * 1500 * 10 < paid_when_behind < 0.0033 * 3000 * 10
 
 
 def test_a_new_game_starts_the_tracker_over() -> None:
@@ -665,5 +854,9 @@ def test_the_overlay_shows_each_players_gold_and_the_teams() -> None:
     assert zed_gold is not None
     assert zed_gold.source == "estimate"
     assert state.team_gold is not None
-    assert state.team_gold.enemy_total_gold == 5 * zed_gold.total_gold
+    assert state.team_gold.enemy_total_gold == sum(
+        card.gold.total_gold
+        for card in state.players
+        if card.side == "enemy" and card.gold is not None
+    )
     assert compute_overlay_state(all_game_data(600.0), CATALOG).team_gold is None

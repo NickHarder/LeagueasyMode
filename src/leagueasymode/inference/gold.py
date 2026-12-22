@@ -3,28 +3,33 @@
 The game gives the gold of the player on this machine (`activePlayer.currentGold`) and nobody
 else's. Everyone else's is estimated in two parts.
 
-- **An income model**, from what the game does show: the starting gold, passive gold by the clock,
-  gold for each creep at the rate of when it died, kill and assist gold with the bounties the feed
-  implies, turret, inhibitor and Baron gold, and the support item's quest gold. Its numbers are
-  this season's, from the patch notes (`GoldRules`); those no source confirmed are marked, and the
-  scoring harness checks every one against the timelines of recorded games.
+- **An income model** (`GoldRules`). From what the game does show: the starting gold, passive gold
+  by the clock, gold for each creep at the rate of when it died, kill and assist gold with the
+  bounties the feed implies, and turret, inhibitor, Baron and Elder Dragon gold. And from what it
+  does not, as the match timelines of past games show it: the creeps a score given in tens leaves
+  out, the farm of an enemy jungler nobody sees, and what each role earns besides, by the clock
+  (the support's item, the quests of the roles, turret plates).
 - **A filter** (`GoldTracker`) that corrects the model with what the inventory proves. Total gold
-  is a normal estimate with a spread, carried forward by the model's income and widened by how
-  unsure each kind of income is. Nobody owns more than they earned, so the inventory's worth, with
-  what was drunk, placed or lost on a sale, is a floor. A shopping trip that ends leaves little in
-  hand, so its end is a measurement, total gold about the inventory's worth plus a small
-  leftover, which is weighed against the model's estimate as a Kalman filter weighs one. A support
-  item that reaches the next stage of its quest pins the quest's gold at that moment.
+  is a normal estimate with a spread that grows with the clock, as the model's error does over
+  past games. Nobody owns more than they earned, so the inventory's worth, with what was drunk,
+  placed or lost on a sale, is a floor. A shopping trip that ends leaves little in hand, so its
+  end is a measurement, total gold about the inventory's worth plus a small leftover, which is
+  weighed against the model's estimate as a Kalman filter weighs one.
 
-The model is tuned live on your own exact gold. Gold per creep is the same for every laner, and
-for every jungler, and is the model's least sure number: the gold your own creeps must have paid,
-everything else counted, corrects it for every player of your kind.
+Swiftplay has an economy of its own (`SwiftplayGoldRules`): more gold at the start, every price
+raised with the clock, and gold for players who are behind.
+
+Your own gold corrects nobody else's: over 300 past games of standard Rift, how far the model is
+off for one player says nothing of how far it is off for another (a correlation of 0.00 to 0.03
+with a teammate at 5:00 to 20:00). In 117 of Swiftplay it says a little early on, and more later
+(0.12 at 5:00, 0.45 at 20:00), which is not used yet.
 """
 
 import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from itertools import pairwise
 from statistics import NormalDist
 from typing import Final, Literal
 
@@ -43,6 +48,7 @@ from leagueasymode.inference.objectives import (
     ELDER_DRAGON_TYPE,
     INHIBITOR_KILLED_EVENT,
 )
+from leagueasymode.inference.roles import assign_roles
 from leagueasymode.inference.structure_names import read_inhibitor_name, read_turret_name
 from leagueasymode.overlay_state import GoldEstimate, PlayerCard, TeamGold
 from leagueasymode.patch_data import CONSUMABLE_CATEGORY, ItemCatalog
@@ -51,6 +57,8 @@ from leagueasymode.patch_data import CONSUMABLE_CATEGORY, ItemCatalog
 # second and later players of a champion a team has twice by "<alias>#<place>" (`player_key`).
 type PlayerKey = tuple[str, str]
 type CreepKind = Literal["lane", "jungle"]
+# A quantity at some moments or levels, in between on the straight line from one to the next.
+type Curve = tuple[tuple[float, float], ...]
 # Gold per second, each rate from its game time in seconds until the next one's.
 type GoldRates = tuple[tuple[float, float], ...]
 
@@ -60,26 +68,16 @@ OUTER_TURRET_TIER: Final = "outer"
 OTHER_TEAM: Final = {"ORDER": "CHAOS", "CHAOS": "ORDER"}
 # Between a champion's alias and a player's place among their team's players on that champion.
 SAME_CHAMPION_SEPARATOR: Final = "#"
-# The support item's quest: World Atlas, Runic Compass, then Bounty of Worlds and the item it
-# becomes, by their ids of the 2024 season. An item built from Bounty of Worlds is the last stage
-# too, so that a new support item is known by its recipe.
+# The support item, World Atlas, and what it grows into, by their ids of the 2024 season. An item
+# built from Bounty of Worlds is one too, so that a new support item is known by its recipe.
 WORLD_ATLAS_ID: Final = 3865
 BOUNTY_OF_WORLDS_ID: Final = 3867
-SUPPORT_QUEST_STAGE_BY_ITEM_ID: Final[Mapping[int, int]] = {
-    3865: 1,
-    3866: 2,
-    3867: 3,
-    3869: 3,
-    3870: 3,
-    3871: 3,
-    3876: 3,
-    3877: 3,
-}
-SECOND_SUPPORT_QUEST_STAGE: Final = 2
-LAST_SUPPORT_QUEST_STAGE: Final = 3
-# What the catalog calls the pet a jungler buys at the start, and the items made to start a lane.
+SUPPORT_ITEM_IDS: Final = frozenset({3865, 3866, 3867, 3869, 3870, 3871, 3876, 3877})
+# What the catalog calls the pet a jungler buys at the start, the items made to start a lane, and
+# boots.
 JUNGLE_PET_CATEGORY: Final = "Jungle"
 LANE_ITEM_CATEGORY: Final = "Lane"
+BOOTS_CATEGORY: Final = "Boots"
 # A band holds the truth about 4 times in 5: this many standard deviations each side.
 BAND_STANDARD_DEVIATIONS: Final = NormalDist().inv_cdf(0.9)
 # A game time this much earlier than the last one seen is a new game's.
@@ -141,17 +139,49 @@ class GoldRules(BaseModel):
     inhibitor_gold: float = 150.0
     baron_gold: float = 150.0
     elder_dragon_gold: float = 150.0
-    # Unconfirmed: the gold each of the quest's first two stages takes (sources give 400 or 500,
-    # and 800 or 1000), how fast a support earns it, what the finished item pays, and what each
-    # stage is worth when the catalog does not say what World Atlas cost.
-    support_quest_stage_gold: tuple[float, float] = (400.0, 800.0)
-    support_quest_starts_at_seconds: float = 90.0
-    support_quest_gold_per_second: float = 0.75
-    support_item_gold_per_second: float = 0.5
-    support_quest_item_gold: float = 400.0
-    # After a shopping trip, the gold left in hand: about even from 0 to 600.
+    # What World Atlas cost, and so each item it grows into, when the catalog does not say.
+    support_item_gold: float = 400.0
+    # What every price here is multiplied by, by the clock: only Swiftplay raises them.
+    price_multipliers: Curve = ((0.0, 1.0),)
+    # Gold a second for each gold a player is behind the average of the ten: only Swiftplay's.
+    catch_up_gold_per_second: float = 0.0
+    # The scoreboard gives every creep score rounded down to tens, so 0 to 9 creeps are not in it,
+    # 4.5 on average; that many are there to miss by the second time.
+    unshown_creeps: float = 4.5
+    first_creeps_at_seconds: tuple[float, float] = (75.0, 165.0)
+    # How far off the count is then, as a standard deviation.
+    unshown_creeps_spread: float = 2.9
+    # An enemy's creep score counts only what your team saw, and nobody sees a jungler farm: at
+    # 20:00 five enemy junglers' scores were 70 to 110 creeps short. Their level is shown, though,
+    # and a jungler of a level has farmed about this much: at 20:00 to within a standard deviation
+    # of 14 creeps, against 22 by the clock.
+    jungle_creeps_by_level: Curve = (
+        (1, 0.0),
+        (2, 4.0),
+        (4, 22.5),
+        (9, 83.0),
+        (13, 139.0),
+        (18, 222.0),
+    )
+    jungle_creeps_per_second: float = 0.107
+    # What each role earns that neither the scoreboard nor the feed shows, in gold a second, by
+    # the match timelines: the support's item, the plates of turrets that did not fall, and the
+    # roles' quests. The bottom laner's is seen the most: about 450 between 11:00 and 15:00.
+    top_unseen_rates: GoldRates = ((300.0, 0.3), (900.0, 0.2), (1200.0, 0.05))
+    jungle_unseen_rates: GoldRates = ((75.0, 0.07), (300.0, 0.43))
+    middle_unseen_rates: GoldRates = ((300.0, 0.25), (480.0, 0.3), (900.0, 0.0))
+    bottom_unseen_rates: GoldRates = ((300.0, 0.12), (660.0, 1.9), (900.0, 0.75), (1500.0, 1.15))
+    support_unseen_rates: GoldRates = ((75.0, 0.7), (480.0, 1.1), (900.0, 0.95), (1500.0, 1.2))
+    # How far the model is off by a moment, as a standard deviation in gold for each second since
+    # the first: 140 at 10:00, 230 at 15:00, 330 at 20:00 and 420 at 25:00 over the past games. An
+    # enemy jungler's farm is unsure besides.
+    spread_starts_at_seconds: float = 150.0
+    spread_gold_per_second: float = 0.3
+    unseen_farm_spread_gold_per_second: float = 0.26
+    # After a shopping trip, the gold left in hand, over the 152 minutes of the recorded games that
+    # ended within 20 seconds of one: 335 on average and 347 either way, in Swiftplay 613 and 533.
     leftover_mean_gold: float = 300.0
-    leftover_standard_deviation_gold: float = 175.0
+    leftover_standard_deviation_gold: float = 350.0
     # A shopping trip buys at least this much, and ends when nothing more is bought for this long.
     shopping_trip_min_gold: float = 300.0
     shopping_trip_end_seconds: float = 5.0
@@ -161,27 +191,102 @@ class GoldRules(BaseModel):
     sale_loss_share: float = 0.3
     starter_sale_loss_share: float = 0.6
     starter_item_max_price: float = 450.0
-    # How unsure each kind of income is, as a share of it, and the income the model does not see
-    # (turret plates among it), in gold per second from 1:30.
-    creep_gold_uncertainty: float = 0.12
-    champion_gold_uncertainty: float = 0.25
-    objective_gold_uncertainty: float = 0.3
-    quest_gold_uncertainty: float = 0.3
-    unseen_gold_per_second: float = 0.15
-    unseen_gold_starts_at_seconds: float = 90.0
-    # Your own creep gold weighs 1 against the model's 1 for each this much of it, and the tuning
-    # stays within these bounds.
-    tuning_gold_per_weight: float = 1000.0
-    tuning_bounds: tuple[float, float] = (0.75, 1.33)
-    # The band, as wide as the uncertainties above give, is widened by this much: measured on the
-    # owner's three Rift recordings of 2026-10-29 (20-04-25Z, 04-00-16Z, 19-57-44Z), where it held
-    # the truth 63% of 35 player-minutes; 1.7 is the 80th percentile of the error over the band,
-    # so that it holds the truth 4 times in 5. Provisional on so few games: measure again as more
-    # Rift games are recorded.
-    band_width_scale: float = 1.7
+    # An item gone alone this soon after it came was a purchase undone, which gives it all back.
+    undo_seconds: float = 30.0
+    # The bottom laner's quest, done at 11:32 to 14:43 in the recordings, moves their boots out of
+    # the inventory into a place of their own; a basic pair is finished there, out of sight, so
+    # the boots count as a finished pair. 0 where the quest does no such thing.
+    quest_boots_gold: float = 1100.0
+    # The band, as wide as the spreads above make it, is widened by this much: the 80th percentile
+    # of the error over the band on the 1,179 player-minutes of the owner's five full Rift
+    # recordings, three standard and two Swiftplay. Each left out in turn, the others' 1.00 to
+    # 1.09 held the gold earned in it 75, 75, 84, 76 and 86% of the time. One number does for both
+    # modes, and for early and late: the spread that grows with the clock is what tells them apart.
+    band_width_scale: float = 1.06
+
+
+class SwiftplayGoldRules(GoldRules):
+    """The same for Swiftplay, whose economy is another.
+
+    From the player's own exact gold in the owner's two full Swiftplay recordings, and the match
+    timelines of 117 past Swiftplay games of patches 16.20 to 16.22, neither of the two among
+    them.
+
+    `tuning.json`'s "swiftplay_gold".
+    """
+
+    starting_gold: float = 1400.0
+    quest_boots_gold: float = 0.0
+    # A melee creep's 20 gold is 27 at 4:00 and 32 at 28:00; an assist and a turret grow as much.
+    price_multipliers: Curve = ((65.0, 1.05), (240.0, 1.36), (480.0, 1.40), (1680.0, 1.61))
+    catch_up_gold_per_second: float = 0.0033
+    turret_gold: tuple[tuple[str, float, float], ...] = (
+        ("outer", 80.0, 350.0),
+        ("inner", 55.0, 350.0),
+        ("inhibitor", 30.0, 300.0),
+        ("nexus", 50.0, 0.0),
+    )
+    outer_turret_shared_gold_without_plates: float = 400.0
+    inhibitor_gold: float = 0.0
+    baron_gold: float = 100.0
+    elder_dragon_gold: float = 100.0
+    jungle_creeps_by_level: Curve = (
+        (3, 0.0),
+        (4, 4.6),
+        (6, 25.0),
+        (9, 48.0),
+        (11, 65.0),
+        (14, 91.0),
+        (18, 125.0),
+    )
+    # Unlike standard Rift's, these are not yet explained: lumps of up to 530 gold come to the
+    # player's own gold with no kill, creep or turret beside them, most between 5:00 and 11:00.
+    top_unseen_rates: GoldRates = (
+        (75.0, 1.3),
+        (300.0, 4.2),
+        (480.0, 2.8),
+        (660.0, 1.8),
+        (900.0, 1.1),
+        (1200.0, 0.2),
+    )
+    jungle_unseen_rates: GoldRates = (
+        (75.0, 0.15),
+        (300.0, 2.3),
+        (660.0, 1.7),
+        (900.0, 1.3),
+        (1200.0, 0.6),
+    )
+    middle_unseen_rates: GoldRates = (
+        (75.0, 1.25),
+        (300.0, 3.75),
+        (480.0, 2.8),
+        (660.0, 1.6),
+        (900.0, 0.3),
+    )
+    bottom_unseen_rates: GoldRates = (
+        (75.0, 1.2),
+        (300.0, 3.4),
+        (480.0, 2.7),
+        (660.0, 1.8),
+        (900.0, 1.1),
+        (1200.0, 0.2),
+    )
+    support_unseen_rates: GoldRates = (
+        (75.0, 2.05),
+        (300.0, 3.4),
+        (480.0, 2.9),
+        (660.0, 1.6),
+        (900.0, 1.1),
+        (1200.0, 0.1),
+    )
+    spread_starts_at_seconds: float = 75.0
+    spread_gold_per_second: float = 0.7
+    leftover_mean_gold: float = 500.0
+    leftover_standard_deviation_gold: float = 500.0
 
 
 GOLD_RULES: Final = GoldRules()
+SWIFTPLAY_GOLD_RULES: Final = SwiftplayGoldRules()
 
 
 @dataclass(frozen=True)
@@ -212,27 +317,29 @@ class _FeedLedger:
     team_gold: defaultdict[str, float] = field(default_factory=lambda: defaultdict(float))
     is_first_blood_paid: bool = False
 
-    def pay_for_champions(self, key: PlayerKey, gold: float) -> None:
+    def pay_for_champions(self, key: PlayerKey, gold: float, price_multiplier: float) -> None:
         """Take in what a kill paid its killer or an assister.
 
         Args:
             key: The player paid.
-            gold: The gold.
+            gold: The gold, before the mode raises it; bounties and leads are counted in it.
+            price_multiplier: What the mode raises it by.
         """
-        self.champion_gold[key] += gold
+        self.champion_gold[key] += gold * price_multiplier
         self.earned_since_death[key] += gold
         self.team_gold[key[0]] += gold
         self.deaths_in_a_row[key] = 0
         self.is_first_blood_paid = True
 
-    def pay_for_objectives(self, key: PlayerKey, gold: float) -> None:
+    def pay_for_objectives(self, key: PlayerKey, gold: float, price_multiplier: float) -> None:
         """Take in what an objective paid a player.
 
         Args:
             key: The player paid.
-            gold: The gold.
+            gold: The gold, before the mode raises it.
+            price_multiplier: What the mode raises it by.
         """
-        self.objective_gold[key] += gold
+        self.objective_gold[key] += gold * price_multiplier
         self.team_gold[key[0]] += gold
 
     def count_death(self, key: PlayerKey) -> None:
@@ -257,24 +364,13 @@ class _FeedLedger:
 
 
 @dataclass(frozen=True)
-class Income:
-    """What a player has earned, by kind, besides the starting gold; creep gold untuned."""
-
-    passive_gold: float = 0.0
-    creep_gold: float = 0.0
-    champion_gold: float = 0.0
-    objective_gold: float = 0.0
-    quest_gold: float = 0.0
-
-
-@dataclass(frozen=True)
 class _Anchor:
     """The last moment a player's total gold was estimated afresh, and their income then."""
 
     game_time_seconds: float
     mean_gold: float
     variance: float
-    income: Income
+    income_gold: float
 
 
 @dataclass
@@ -285,21 +381,25 @@ class _PlayerGold:
     inventory: Counter[int]
     items_by_id: dict[int, ScoreboardItem]
     inventory_worth: float
-    quest_stage: int
+    level: int
+    level_reached_at_seconds: float
     observed_at_seconds: float = 0.0
-    creep_score: int = 0
+    # The creeps they have killed, those the scoreboard does not show estimated, and their gold.
+    creep_count: float = 0.0
     creep_gold: float = 0.0
+    # What they were paid for being behind, and their total by the last answer to work it out.
+    catch_up_gold: float = 0.0
+    estimated_gold: float = 0.0
     # What was bought and is no longer owned (drunk, placed, grown up, or lost on a sale), less
     # what is owned and was never paid for, as a rune's boots are.
     spent_beyond_inventory_gold: float = 0.0
     # The inventory's worth before the shopping trip under way, if one is.
     shopping_trip_start_worth: float | None = None
     last_purchase_seconds: float = 0.0
-    # The game time and quest gold of the last quest stage seen reached.
-    quest_pin: tuple[float, float] | None = None
-    creep_kind: CreepKind = "lane"
-    # Whether the anchor is the exact gold of the player on this machine.
-    is_exact_gold_known: bool = False
+    # When each item of the inventory last came into it, by its id.
+    arrived_at_seconds: dict[int, float] = field(default_factory=dict)
+    # What the player on this machine has earned, by their own gold; None for the others.
+    exact_total_gold: float | None = None
 
 
 def passive_gold(game_time_seconds: float, rules: GoldRules = GOLD_RULES) -> float:
@@ -315,10 +415,30 @@ def passive_gold(game_time_seconds: float, rules: GoldRules = GOLD_RULES) -> flo
     return _gold_until(rules.passive_gold_rates, game_time_seconds)
 
 
+def unseen_role_gold(role: str, game_time_seconds: float, rules: GoldRules = GOLD_RULES) -> float:
+    """Return what a role has usually earned that neither the scoreboard nor the feed shows.
+
+    Args:
+        role: The role, given or worked out; empty when unknown, taken as the middle lane.
+        game_time_seconds: The moment.
+        rules: The gold numbers.
+
+    Returns:
+        The gold.
+    """
+    rates_by_role = {
+        "TOP": rules.top_unseen_rates,
+        "JUNGLE": rules.jungle_unseen_rates,
+        "BOTTOM": rules.bottom_unseen_rates,
+        "UTILITY": rules.support_unseen_rates,
+    }
+    return _gold_until(rates_by_role.get(role, rules.middle_unseen_rates), game_time_seconds)
+
+
 def gold_per_creep(
     creep_kind: CreepKind, game_time_seconds: float, rules: GoldRules = GOLD_RULES
 ) -> float:
-    """Return what one point of creep score pays at a moment of the game, untuned.
+    """Return what one point of creep score pays at a moment of the game.
 
     Args:
         creep_kind: "lane" for lane creeps, "jungle" for the jungle's camps.
@@ -329,7 +449,8 @@ def gold_per_creep(
         The gold.
     """
     rates = rules.jungle_gold_per_creep if creep_kind == "jungle" else rules.lane_gold_per_creep
-    return next((rate for start, rate in reversed(rates) if game_time_seconds >= start), 0.0)
+    rate = next((rate for start, rate in reversed(rates) if game_time_seconds >= start), 0.0)
+    return rate * _value_on(rules.price_multipliers, game_time_seconds)
 
 
 def base_bounty_gold(level: int, rules: GoldRules = GOLD_RULES) -> float:
@@ -403,6 +524,7 @@ def feed_gold(
     """
     ledger = _FeedLedger()
     for event in snapshot.event_list.events:
+        price_multiplier = _value_on(rules.price_multipliers, event.event_time_seconds)
         if event.event_name == CHAMPION_KILL_EVENT:
             victim = snapshot.player_named(event.victim_name)
             if victim is None:
@@ -412,11 +534,11 @@ def feed_gold(
                 event, snapshot, victim, victim_level=victim_level, ledger=ledger, rules=rules
             )
             for key, gold in payments:
-                ledger.pay_for_champions(key, gold)
+                ledger.pay_for_champions(key, gold, price_multiplier)
             ledger.count_death(player_key(victim))
         else:
             for key, gold in _objective_payments(event, snapshot, rules):
-                ledger.pay_for_objectives(key, gold)
+                ledger.pay_for_objectives(key, gold, price_multiplier)
     return {
         key: FeedGold(
             champion_gold=ledger.champion_gold[key], objective_gold=ledger.objective_gold[key]
@@ -439,19 +561,6 @@ def inventory_worth(
         The gold.
     """
     return sum(_item_price(item, item_catalog, rules) * item.count for item in items)
-
-
-def support_quest_stage(items: Iterable[ScoreboardItem], item_catalog: ItemCatalog | None) -> int:
-    """Return how far the support item in an inventory is in its quest.
-
-    Args:
-        items: The inventory.
-        item_catalog: The patch's items; None while unknown.
-
-    Returns:
-        1 for World Atlas, 2 for Runic Compass, 3 once the quest is done; 0 without the item.
-    """
-    return max((_support_quest_stage_of(item.item_id, item_catalog) for item in items), default=0)
 
 
 def chance_of_affording(estimate: GoldEstimate, cost_gold: float) -> float:
@@ -531,15 +640,18 @@ class GoldTracker:
     A game time well before the last one seen starts a new game, and the tracker over.
     """
 
-    def __init__(self, rules: GoldRules = GOLD_RULES) -> None:
+    def __init__(
+        self, rules: GoldRules = GOLD_RULES, swiftplay_rules: GoldRules = SWIFTPLAY_GOLD_RULES
+    ) -> None:
         """Start with no game.
 
         Args:
             rules: The gold numbers.
+            swiftplay_rules: The same for a Swiftplay.
         """
         self.rules: Final = rules
+        self.swiftplay_rules: Final = swiftplay_rules
         self._players: Final[dict[PlayerKey, _PlayerGold]] = {}
-        self._creep_tuning: Final[dict[CreepKind, float]] = {"lane": 1.0, "jungle": 1.0}
         self._last_game_time_seconds = 0.0
         # Each kill's victim's level when the kill was first seen, by its id in the feed.
         self._victim_levels: Final[dict[int, int]] = {}
@@ -562,47 +674,58 @@ class GoldTracker:
         if game_time_seconds < self._last_game_time_seconds - NEW_GAME_SLACK_SECONDS:
             self._players.clear()
             self._victim_levels.clear()
-            self._creep_tuning.update({"lane": 1.0, "jungle": 1.0})
         self._last_game_time_seconds = game_time_seconds
+        rules = self.swiftplay_rules if snapshot.game_data.is_swiftplay else self.rules
         # A rise in an inventory's worth is a purchase only between two answers priced by the
         # same catalog: without one the scoreboard's prices are the combine costs, and the
         # catalog's arrival raises every inventory's worth at once, which is no shopping trip.
         are_prices_comparable = item_catalog is not None and item_catalog is self._last_item_catalog
         self._last_item_catalog = item_catalog
         self._note_victim_levels(snapshot)
-        gold_from_feed = feed_gold(snapshot, self.rules, self._victim_levels)
-        incomes: dict[PlayerKey, Income] = {}
-        for player in snapshot.players:
+        self._pay_who_is_behind(game_time_seconds, rules)
+        gold_from_feed = feed_gold(snapshot, rules, self._victim_levels)
+        ally_team = snapshot.ally_team()
+        estimates: dict[PlayerKey, GoldEstimate] = {}
+        for player, role_guess in zip(snapshot.players, assign_roles(snapshot), strict=True):
             key = player_key(player)
-            incomes[key] = self._observe(
+            state = self._players.get(key) or _first_sight(
+                player, game_time_seconds, item_catalog, rules
+            )
+            self._players[key] = state
+            is_farm_unseen = creep_kind_of(player) == "jungle" and player.team != ally_team
+            _count_creeps(state, player, game_time_seconds, rules, is_farm_unseen=is_farm_unseen)
+            _follow_the_inventory(
+                state,
                 player,
-                game_time_seconds,
-                gold_from_feed.get(key, NO_FEED_GOLD),
-                item_catalog,
+                role=role_guess.role,
+                game_time_seconds=game_time_seconds,
+                item_catalog=item_catalog,
                 are_prices_comparable=are_prices_comparable,
+                rules=rules,
             )
-        own_key = next(
-            (
-                player_key(player)
-                for player in snapshot.players
-                if snapshot.is_active_player(player)
-            ),
-            None,
-        )
-        if own_key is not None and snapshot.active_player is not None:
-            self._take_exact_gold(
-                own_key,
-                incomes[own_key],
-                snapshot.active_player.current_gold,
-                game_time_seconds,
-                are_prices_comparable=are_prices_comparable,
+            state.observed_at_seconds = game_time_seconds
+            paid_gold = gold_from_feed.get(key, NO_FEED_GOLD)
+            income_gold = (
+                passive_gold(game_time_seconds, rules)
+                + state.creep_gold
+                + paid_gold.champion_gold
+                + paid_gold.objective_gold
+                + unseen_role_gold(role_guess.role, game_time_seconds, rules)
+                + state.catch_up_gold
             )
-        return {
-            key: self._estimate(
-                self._players[key], income, game_time_seconds, is_exact=key == own_key
+            estimates[key] = (
+                _exact(
+                    state,
+                    snapshot.active_player.current_gold,
+                    are_prices_comparable=are_prices_comparable,
+                )
+                if snapshot.active_player is not None and snapshot.is_active_player(player)
+                else _estimate(
+                    state, income_gold, game_time_seconds, rules, is_farm_unseen=is_farm_unseen
+                )
             )
-            for key, income in incomes.items()
-        }
+            state.estimated_gold = estimates[key].total_gold
+        return estimates
 
     def _note_victim_levels(self, snapshot: GameSnapshot) -> None:
         """Remember the level of each new kill's victim, which the scoreboard shows only now.
@@ -617,373 +740,369 @@ class GoldTracker:
             if victim is not None:
                 self._victim_levels[event.event_id] = victim.level
 
-    def _observe(
-        self,
-        player: ScoreboardPlayer,
-        game_time_seconds: float,
-        gold_from_feed: FeedGold,
-        item_catalog: ItemCatalog | None,
-        *,
-        are_prices_comparable: bool,
-    ) -> Income:
-        """Take in what the scoreboard shows of one player, and return their income.
+    def _pay_who_is_behind(self, game_time_seconds: float, rules: GoldRules) -> None:
+        """Add what Swiftplay paid those behind the ten players' average since the last answer.
 
         Args:
-            player: The player.
             game_time_seconds: The game's clock.
-            gold_from_feed: What they earned from the feed.
-            item_catalog: The patch's items; None while unknown.
-            are_prices_comparable: Whether this answer and the last were priced by the same
-                catalog, so that a rise in the inventory's worth is a purchase.
-
-        Returns:
-            Their income so far.
+            rules: The gold numbers.
         """
-        inventory = _inventory_counts(player.items)
-        worth = inventory_worth(player.items, item_catalog, self.rules)
-        stage = support_quest_stage(player.items, item_catalog)
-        state = self._players.setdefault(
-            player_key(player),
-            _PlayerGold(
-                anchor=_Anchor(0.0, self.rules.starting_gold, 0.0, Income()),
-                inventory=inventory,
-                items_by_id={item.item_id: item for item in player.items},
-                inventory_worth=worth,
-                quest_stage=stage,
-            ),
-        )
-        state.creep_kind = creep_kind_of(player)
-        self._count_creeps(state, player.scores.creep_score, game_time_seconds)
-        self._follow_the_inventory(
-            state,
-            player,
-            inventory=inventory,
-            worth=worth,
-            game_time_seconds=game_time_seconds,
-            item_catalog=item_catalog,
-            are_prices_comparable=are_prices_comparable,
-        )
-        if state.quest_stage >= 1 and stage > state.quest_stage:
-            state.quest_pin = (game_time_seconds, self._quest_gold_to_reach(stage))
-        state.quest_stage = stage
-        state.observed_at_seconds = game_time_seconds
-        return Income(
-            passive_gold=passive_gold(game_time_seconds, self.rules),
-            creep_gold=state.creep_gold,
-            champion_gold=gold_from_feed.champion_gold,
-            objective_gold=gold_from_feed.objective_gold,
-            quest_gold=self._quest_gold(state, game_time_seconds),
-        )
-
-    def _count_creeps(self, state: _PlayerGold, creep_score: int, game_time_seconds: float) -> None:
-        """Add the creeps killed since the last answer, at the rate halfway between the two.
-
-        Args:
-            state: The player's state.
-            creep_score: Their creep score now.
-            game_time_seconds: The game's clock.
-        """
-        new_creep_count = creep_score - state.creep_score
-        if new_creep_count <= 0:
+        if rules.catch_up_gold_per_second <= 0 or not self._players:
             return
-        halfway_seconds = (state.observed_at_seconds + game_time_seconds) / 2
-        state.creep_gold += new_creep_count * gold_per_creep(
-            state.creep_kind, halfway_seconds, self.rules
+        states = self._players.values()
+        average_gold = sum(state.estimated_gold for state in states) / len(states)
+        for state in states:
+            seconds = max(0.0, game_time_seconds - state.observed_at_seconds)
+            gold_behind = max(0.0, average_gold - state.estimated_gold)
+            state.catch_up_gold += rules.catch_up_gold_per_second * gold_behind * seconds
+
+
+def _first_sight(
+    player: ScoreboardPlayer,
+    game_time_seconds: float,
+    item_catalog: ItemCatalog | None,
+    rules: GoldRules,
+) -> _PlayerGold:
+    """Return what is known of a player before anything they earned is counted.
+
+    Args:
+        player: The player.
+        game_time_seconds: The game's clock.
+        item_catalog: The patch's items; None while unknown.
+        rules: The gold numbers.
+
+    Returns:
+        Their state, from the game's start.
+    """
+    return _PlayerGold(
+        anchor=_Anchor(0.0, rules.starting_gold, 0.0, 0.0),
+        inventory=_inventory_counts(player.items),
+        items_by_id={item.item_id: item for item in player.items},
+        inventory_worth=inventory_worth(player.items, item_catalog, rules),
+        level=player.level,
+        level_reached_at_seconds=game_time_seconds,
+        estimated_gold=rules.starting_gold,
+    )
+
+
+def _count_creeps(
+    state: _PlayerGold,
+    player: ScoreboardPlayer,
+    game_time_seconds: float,
+    rules: GoldRules,
+    *,
+    is_farm_unseen: bool,
+) -> None:
+    """Add the creeps killed since the last answer, at the rate halfway between the two.
+
+    Args:
+        state: The player's state.
+        player: The player now.
+        game_time_seconds: The game's clock.
+        rules: The gold numbers.
+        is_farm_unseen: Whether they are an enemy jungler, whose farm the scoreboard leaves out.
+    """
+    if player.level != state.level:
+        state.level = player.level
+        state.level_reached_at_seconds = game_time_seconds
+    first_creep_seconds, all_missing_seconds = rules.first_creeps_at_seconds
+    missing_share = (game_time_seconds - first_creep_seconds) / (
+        all_missing_seconds - first_creep_seconds
+    )
+    counted_creeps = player.scores.creep_score + rules.unshown_creeps * min(
+        max(missing_share, 0.0), 1.0
+    )
+    creep_count = (
+        max(counted_creeps, _usual_jungle_creeps(state, game_time_seconds, rules))
+        if is_farm_unseen
+        else counted_creeps
+    )
+    if creep_count <= state.creep_count:
+        return
+    halfway_seconds = (state.observed_at_seconds + game_time_seconds) / 2
+    state.creep_gold += (creep_count - state.creep_count) * gold_per_creep(
+        creep_kind_of(player), halfway_seconds, rules
+    )
+    state.creep_count = creep_count
+
+
+def _usual_jungle_creeps(state: _PlayerGold, game_time_seconds: float, rules: GoldRules) -> float:
+    """Return how many creeps a jungler of a level has usually farmed, some time into it.
+
+    Args:
+        state: The jungler's state.
+        game_time_seconds: The game's clock.
+        rules: The gold numbers.
+
+    Returns:
+        The creeps: what the level takes and the usual pace since, short of the next level's.
+    """
+    level_creeps = _value_on(rules.jungle_creeps_by_level, state.level)
+    next_level_creeps = _value_on(rules.jungle_creeps_by_level, state.level + 1)
+    farming_since_seconds = max(state.level_reached_at_seconds, rules.first_creeps_at_seconds[0])
+    creeps_since = rules.jungle_creeps_per_second * max(
+        0.0, game_time_seconds - farming_since_seconds
+    )
+    is_last_level = state.level >= rules.jungle_creeps_by_level[-1][0]
+    return level_creeps + (
+        creeps_since if is_last_level else min(creeps_since, next_level_creeps - level_creeps)
+    )
+
+
+def _follow_the_inventory(
+    state: _PlayerGold,
+    player: ScoreboardPlayer,
+    *,
+    role: str,
+    game_time_seconds: float,
+    item_catalog: ItemCatalog | None,
+    are_prices_comparable: bool,
+    rules: GoldRules,
+) -> None:
+    """Count what left the inventory since the last answer, and follow a shopping trip.
+
+    Without the patch's catalog, and on the answer it arrives with, no shopping trip is
+    followed, and one under way is dropped: its start was priced otherwise.
+
+    Args:
+        state: The player's state.
+        player: The player.
+        role: Their role.
+        game_time_seconds: The game's clock.
+        item_catalog: The patch's items; None while unknown.
+        are_prices_comparable: Whether this answer and the last were priced by the same
+            catalog, so that a rise in the inventory's worth is a purchase.
+        rules: The gold numbers.
+    """
+    inventory = _inventory_counts(player.items)
+    worth = inventory_worth(player.items, item_catalog, rules)
+    vanished = state.inventory - inventory
+    arrived = inventory - state.inventory
+    items_by_id = {item.item_id: item for item in player.items}
+    state.spent_beyond_inventory_gold += sum(
+        _cost_of_losing(
+            state.items_by_id[item_id],
+            item_catalog,
+            rules,
+            role=role,
+            is_anything_new=bool(arrived),
+            held_seconds=game_time_seconds - state.arrived_at_seconds.get(item_id, 0.0),
         )
-        state.creep_score = creep_score
-
-    def _follow_the_inventory(
-        self,
-        state: _PlayerGold,
-        player: ScoreboardPlayer,
-        *,
-        inventory: Counter[int],
-        worth: float,
-        game_time_seconds: float,
-        item_catalog: ItemCatalog | None,
-        are_prices_comparable: bool,
-    ) -> None:
-        """Count what left the inventory since the last answer, and follow a shopping trip.
-
-        Without the patch's catalog, and on the answer it arrives with, no shopping trip is
-        followed, and one under way is dropped: its start was priced otherwise.
-
-        Args:
-            state: The player's state.
-            player: The player.
-            inventory: Their inventory's counts by item id now.
-            worth: What their inventory cost.
-            game_time_seconds: The game's clock.
-            item_catalog: The patch's items; None while unknown.
-            are_prices_comparable: Whether this answer and the last were priced by the same
-                catalog.
-        """
-        vanished = state.inventory - inventory
-        arrived = inventory - state.inventory
-        items_by_id = {item.item_id: item for item in player.items}
-        state.spent_beyond_inventory_gold += sum(
-            self._cost_of_losing(state.items_by_id[item_id], item_catalog, bool(arrived)) * count
-            for item_id, count in vanished.items()
-            if item_id in state.items_by_id
+        * count
+        for item_id, count in vanished.items()
+        if item_id in state.items_by_id
+    )
+    if not vanished:
+        state.spent_beyond_inventory_gold -= sum(
+            _item_price(items_by_id[item_id], item_catalog, rules) * count
+            for item_id, count in arrived.items()
+            if _is_given(items_by_id[item_id], item_catalog)
         )
-        if not vanished:
-            state.spent_beyond_inventory_gold -= sum(
-                _item_price(items_by_id[item_id], item_catalog, self.rules) * count
-                for item_id, count in arrived.items()
-                if _is_given(items_by_id[item_id], item_catalog)
-            )
-        if not are_prices_comparable:
-            state.shopping_trip_start_worth = None
-        elif worth > state.inventory_worth:
-            if state.shopping_trip_start_worth is None:
-                state.shopping_trip_start_worth = state.inventory_worth
-            state.last_purchase_seconds = game_time_seconds
-        state.inventory = inventory
-        state.items_by_id = items_by_id
-        state.inventory_worth = worth
-
-    def _cost_of_losing(
-        self, item: ScoreboardItem, item_catalog: ItemCatalog | None, is_anything_new: bool
-    ) -> float:
-        """Return what an item that left the inventory cost beyond its worth there.
-
-        Args:
-            item: The item.
-            item_catalog: The patch's items; None while unknown.
-            is_anything_new: Whether another item came at the same time, which it went into.
-
-        Returns:
-            Its whole price when used up, as a grown jungle pet is; nothing when it went into a
-            new item; the share a sale does not give back otherwise.
-        """
-        price = _item_price(item, item_catalog, self.rules)
-        if _is_consumable(item, item_catalog):
-            return price
-        if is_anything_new:
-            return 0.0
-        categories = _categories(item, item_catalog)
-        if JUNGLE_PET_CATEGORY in categories or _is_given(item, item_catalog):
-            return price
-        is_starter_item = (
-            LANE_ITEM_CATEGORY in categories and price <= self.rules.starter_item_max_price
-        )
-        loss_share = (
-            self.rules.starter_sale_loss_share if is_starter_item else self.rules.sale_loss_share
-        )
-        return loss_share * price
-
-    def _quest_gold_to_reach(self, stage: int) -> float:
-        """Return the quest gold a support item has earned when it reaches a stage.
-
-        Args:
-            stage: The stage, 2 or more.
-
-        Returns:
-            The gold.
-        """
-        first_stage_gold, second_stage_gold = self.rules.support_quest_stage_gold
-        if stage == SECOND_SUPPORT_QUEST_STAGE:
-            return first_stage_gold
-        return first_stage_gold + second_stage_gold
-
-    def _quest_gold(self, state: _PlayerGold, game_time_seconds: float) -> float:
-        """Return what a player's support item has earned, within its stage's thresholds.
-
-        Args:
-            state: The player's state.
-            game_time_seconds: The game's clock.
-
-        Returns:
-            The gold; 0 without the item.
-        """
-        rules = self.rules
-        first_stage_gold, second_stage_gold = rules.support_quest_stage_gold
-        whole_quest_gold = first_stage_gold + second_stage_gold
-        pin = state.quest_pin
-        if state.quest_stage == 0:
-            return 0.0
-        if state.quest_stage >= LAST_SUPPORT_QUEST_STAGE:
-            done_at_seconds = (
-                pin[0]
-                if pin is not None and pin[1] >= whole_quest_gold
-                else rules.support_quest_starts_at_seconds
-                + whole_quest_gold / rules.support_quest_gold_per_second
-            )
-            return whole_quest_gold + rules.support_item_gold_per_second * max(
-                0.0, game_time_seconds - done_at_seconds
-            )
-        quest_seconds = max(0.0, game_time_seconds - rules.support_quest_starts_at_seconds)
-        pinned_seconds = pin[0] - rules.support_quest_starts_at_seconds if pin is not None else 0.0
-        rate = (
-            pin[1] / pinned_seconds
-            if pin is not None and pinned_seconds > 0
-            else rules.support_quest_gold_per_second
-        )
-        stage_floor, stage_ceiling = (
-            (0.0, first_stage_gold)
-            if state.quest_stage == 1
-            else (first_stage_gold, whole_quest_gold)
-        )
-        return min(max(rate * quest_seconds, stage_floor), stage_ceiling)
-
-    def _take_exact_gold(
-        self,
-        key: PlayerKey,
-        income: Income,
-        current_gold: float,
-        game_time_seconds: float,
-        *,
-        are_prices_comparable: bool,
-    ) -> None:
-        """Pin the player on this machine to their exact gold, and tune creep gold by it.
-
-        Nobody loses gold they earned, so when their gold in hand and what they own come to less
-        than the answer before, the rest went on what the inventory never showed: an elixir drunk
-        in the shop.
-
-        Args:
-            key: Their key.
-            income: Their modelled income.
-            current_gold: Their gold in hand, as the game gives it.
-            game_time_seconds: The game's clock.
-            are_prices_comparable: Whether this answer and the last were priced by the same
-                catalog, so that a fall is gold spent.
-        """
-        state = self._players[key]
-        shown_gold = current_gold + state.inventory_worth + state.spent_beyond_inventory_gold
-        if are_prices_comparable and state.is_exact_gold_known:
-            state.spent_beyond_inventory_gold += max(0.0, state.anchor.mean_gold - shown_gold)
-        state.is_exact_gold_known = True
-        total_gold = current_gold + state.inventory_worth + state.spent_beyond_inventory_gold
-        state.anchor = _Anchor(game_time_seconds, total_gold, 0.0, income)
-        if income.creep_gold <= 0:
-            return
-        other_gold = (
-            self.rules.starting_gold
-            + income.passive_gold
-            + income.champion_gold
-            + income.objective_gold
-            + income.quest_gold
-        )
-        observed_ratio = (total_gold - other_gold) / income.creep_gold
-        weight = income.creep_gold / self.rules.tuning_gold_per_weight
-        lowest_tuning, highest_tuning = self.rules.tuning_bounds
-        tuning = (1.0 + weight * observed_ratio) / (1.0 + weight)
-        self._creep_tuning[state.creep_kind] = min(max(tuning, lowest_tuning), highest_tuning)
-
-    def _estimate(
-        self, state: _PlayerGold, income: Income, game_time_seconds: float, *, is_exact: bool
-    ) -> GoldEstimate:
-        """Return a player's gold, after the measurements this answer brings.
-
-        Args:
-            state: The player's state.
-            income: Their income so far.
-            game_time_seconds: The game's clock.
-            is_exact: Whether the player is the one on this machine, pinned to their exact gold.
-
-        Returns:
-            Their gold.
-        """
-        owned_gold = state.inventory_worth + state.spent_beyond_inventory_gold
-        if is_exact:
-            return GoldEstimate(
-                source="exact",
-                total_gold=round(state.anchor.mean_gold),
-                unspent_gold=round(state.anchor.mean_gold - owned_gold),
-                band_gold=0,
-            )
-        modelled_mean, modelled_variance = self._carried_forward(state, income, game_time_seconds)
-        measured_mean, measured_variance = self._after_a_shopping_trip(
-            state, modelled_mean, modelled_variance, game_time_seconds
-        )
-        floored_mean = max(measured_mean, owned_gold)
-        if (floored_mean, measured_variance) != (modelled_mean, modelled_variance):
-            state.anchor = _Anchor(game_time_seconds, floored_mean, measured_variance, income)
-        return GoldEstimate(
-            source="estimate",
-            total_gold=round(floored_mean),
-            unspent_gold=round(floored_mean - owned_gold),
-            band_gold=round(
-                self.rules.band_width_scale
-                * BAND_STANDARD_DEVIATIONS
-                * math.sqrt(measured_variance)
-            ),
-        )
-
-    def _carried_forward(
-        self, state: _PlayerGold, income: Income, game_time_seconds: float
-    ) -> tuple[float, float]:
-        """Return the anchor's estimate carried forward by the income since, and its variance.
-
-        Args:
-            state: The player's state.
-            income: Their income so far.
-            game_time_seconds: The game's clock.
-
-        Returns:
-            The mean and variance of their total gold.
-        """
-        rules = self.rules
-        anchor = state.anchor
-        tuning = self._creep_tuning[state.creep_kind]
-        creep_gold = tuning * (income.creep_gold - anchor.income.creep_gold)
-        champion_gold = income.champion_gold - anchor.income.champion_gold
-        objective_gold = income.objective_gold - anchor.income.objective_gold
-        quest_gold = income.quest_gold - anchor.income.quest_gold
-        passive_gold_since = income.passive_gold - anchor.income.passive_gold
-        unseen_seconds = max(0.0, game_time_seconds - rules.unseen_gold_starts_at_seconds) - max(
-            0.0, anchor.game_time_seconds - rules.unseen_gold_starts_at_seconds
-        )
-        mean_gold = (
-            anchor.mean_gold
-            + passive_gold_since
-            + creep_gold
-            + champion_gold
-            + objective_gold
-            + quest_gold
-        )
-        variance = (
-            anchor.variance
-            + (rules.creep_gold_uncertainty * creep_gold) ** 2
-            + (rules.champion_gold_uncertainty * champion_gold) ** 2
-            + (rules.objective_gold_uncertainty * objective_gold) ** 2
-            + (rules.quest_gold_uncertainty * quest_gold) ** 2
-            + (rules.unseen_gold_per_second * unseen_seconds) ** 2
-        )
-        return mean_gold, variance
-
-    def _after_a_shopping_trip(
-        self, state: _PlayerGold, mean_gold: float, variance: float, game_time_seconds: float
-    ) -> tuple[float, float]:
-        """Weigh the end of a shopping trip, if one just ended, against the model's estimate.
-
-        Args:
-            state: The player's state.
-            mean_gold: The model's estimate of their total gold.
-            variance: Its variance.
-            game_time_seconds: The game's clock.
-
-        Returns:
-            The estimate and its variance after the measurement; unchanged without one.
-        """
-        rules = self.rules
-        trip_start_worth = state.shopping_trip_start_worth
-        is_trip_over = (
-            trip_start_worth is not None
-            and game_time_seconds - state.last_purchase_seconds >= rules.shopping_trip_end_seconds
-        )
-        if trip_start_worth is None or not is_trip_over:
-            return mean_gold, variance
+    if not are_prices_comparable:
         state.shopping_trip_start_worth = None
-        if state.inventory_worth - trip_start_worth < rules.shopping_trip_min_gold:
-            return mean_gold, variance
-        measured_gold = (
-            state.inventory_worth + state.spent_beyond_inventory_gold + rules.leftover_mean_gold
-        )
-        measurement_variance = rules.leftover_standard_deviation_gold**2
-        gain = variance / (variance + measurement_variance)
-        return mean_gold + gain * (measured_gold - mean_gold), (1.0 - gain) * variance
+    elif worth > state.inventory_worth:
+        if state.shopping_trip_start_worth is None:
+            state.shopping_trip_start_worth = state.inventory_worth
+        state.last_purchase_seconds = game_time_seconds
+    state.arrived_at_seconds.update(dict.fromkeys(arrived, game_time_seconds))
+    state.inventory = inventory
+    state.items_by_id = items_by_id
+    state.inventory_worth = worth
+
+
+def _cost_of_losing(
+    item: ScoreboardItem,
+    item_catalog: ItemCatalog | None,
+    rules: GoldRules,
+    *,
+    role: str,
+    is_anything_new: bool,
+    held_seconds: float,
+) -> float:
+    """Return what an item that left the inventory cost beyond its worth there.
+
+    Args:
+        item: The item.
+        item_catalog: The patch's items; None while unknown.
+        rules: The gold numbers.
+        role: The role of the player who had it.
+        is_anything_new: Whether another item came at the same time, which it went into.
+        held_seconds: How long they had it.
+
+    Returns:
+        Its whole price when used up, as a grown jungle pet is; nothing when it went into a new
+        item or its purchase was undone; a finished pair's price for boots the bottom laner's
+        quest moved out of the inventory; the share a sale does not give back otherwise.
+    """
+    price = _item_price(item, item_catalog, rules)
+    if _is_consumable(item, item_catalog):
+        return price
+    if is_anything_new:
+        return 0.0
+    categories = _categories(item, item_catalog)
+    if role == "BOTTOM" and BOOTS_CATEGORY in categories and rules.quest_boots_gold > 0:
+        return max(price, rules.quest_boots_gold)
+    if JUNGLE_PET_CATEGORY in categories or _is_given(item, item_catalog):
+        return price
+    if held_seconds <= rules.undo_seconds:
+        return 0.0
+    is_starter_item = LANE_ITEM_CATEGORY in categories and price <= rules.starter_item_max_price
+    return (rules.starter_sale_loss_share if is_starter_item else rules.sale_loss_share) * price
+
+
+def _exact(state: _PlayerGold, current_gold: float, *, are_prices_comparable: bool) -> GoldEstimate:
+    """Return the exact gold of the player on this machine.
+
+    Nobody loses gold they earned, so when their gold in hand and what they own come to less
+    than the answer before, the rest went on what the inventory never showed: an elixir drunk
+    in the shop.
+
+    Args:
+        state: Their state.
+        current_gold: Their gold in hand, as the game gives it.
+        are_prices_comparable: Whether this answer and the last were priced by the same
+            catalog, so that a fall is gold spent.
+
+    Returns:
+        Their gold.
+    """
+    shown_gold = current_gold + state.inventory_worth + state.spent_beyond_inventory_gold
+    if are_prices_comparable and state.exact_total_gold is not None:
+        state.spent_beyond_inventory_gold += max(0.0, state.exact_total_gold - shown_gold)
+    total_gold = current_gold + state.inventory_worth + state.spent_beyond_inventory_gold
+    state.exact_total_gold = total_gold
+    return GoldEstimate(
+        source="exact",
+        total_gold=round(total_gold),
+        unspent_gold=round(current_gold),
+        band_gold=0,
+    )
+
+
+def _estimate(
+    state: _PlayerGold,
+    income_gold: float,
+    game_time_seconds: float,
+    rules: GoldRules,
+    *,
+    is_farm_unseen: bool,
+) -> GoldEstimate:
+    """Return a player's gold, after the measurements this answer brings.
+
+    Args:
+        state: The player's state.
+        income_gold: Their modelled income so far, the starting gold aside.
+        game_time_seconds: The game's clock.
+        rules: The gold numbers.
+        is_farm_unseen: Whether they are an enemy jungler, whose farm is estimated.
+
+    Returns:
+        Their gold.
+    """
+    anchor = state.anchor
+    modelled_gold = anchor.mean_gold + income_gold - anchor.income_gold
+    # The model's error wanders, by larger steps the later the game: what it adds between two
+    # moments does not follow from what it added before.
+    modelled_variance = anchor.variance + max(
+        0.0,
+        _model_variance(game_time_seconds, rules, is_farm_unseen=is_farm_unseen)
+        - _model_variance(anchor.game_time_seconds, rules, is_farm_unseen=is_farm_unseen),
+    )
+    measured_gold, measured_variance = _after_a_shopping_trip(
+        state, modelled_gold, modelled_variance, game_time_seconds, rules
+    )
+    owned_gold = state.inventory_worth + state.spent_beyond_inventory_gold
+    floored_gold = max(measured_gold, owned_gold)
+    if (floored_gold, measured_variance) != (modelled_gold, modelled_variance):
+        state.anchor = _Anchor(game_time_seconds, floored_gold, measured_variance, income_gold)
+    unshown_creep_gold = (
+        rules.unshown_creeps_spread * gold_per_creep("lane", game_time_seconds, rules)
+        if state.creep_count > 0
+        else 0.0
+    )
+    return GoldEstimate(
+        source="estimate",
+        total_gold=round(floored_gold),
+        unspent_gold=round(floored_gold - owned_gold),
+        band_gold=round(
+            rules.band_width_scale
+            * BAND_STANDARD_DEVIATIONS
+            * math.sqrt(measured_variance + unshown_creep_gold**2)
+        ),
+    )
+
+
+def _model_variance(game_time_seconds: float, rules: GoldRules, *, is_farm_unseen: bool) -> float:
+    """Return how far the income model alone is off by a moment, as a variance.
+
+    Args:
+        game_time_seconds: The moment.
+        rules: The gold numbers.
+        is_farm_unseen: Whether the player is an enemy jungler, whose farm is estimated.
+
+    Returns:
+        The variance of a player's total gold.
+    """
+    seconds = max(0.0, game_time_seconds - rules.spread_starts_at_seconds)
+    farm_rate = rules.unseen_farm_spread_gold_per_second if is_farm_unseen else 0.0
+    return (rules.spread_gold_per_second**2 + farm_rate**2) * seconds**2
+
+
+def _after_a_shopping_trip(
+    state: _PlayerGold,
+    mean_gold: float,
+    variance: float,
+    game_time_seconds: float,
+    rules: GoldRules,
+) -> tuple[float, float]:
+    """Weigh the end of a shopping trip, if one just ended, against the model's estimate.
+
+    Args:
+        state: The player's state.
+        mean_gold: The model's estimate of their total gold.
+        variance: Its variance.
+        game_time_seconds: The game's clock.
+        rules: The gold numbers.
+
+    Returns:
+        The estimate and its variance after the measurement; unchanged without one.
+    """
+    trip_start_worth = state.shopping_trip_start_worth
+    is_trip_over = (
+        trip_start_worth is not None
+        and game_time_seconds - state.last_purchase_seconds >= rules.shopping_trip_end_seconds
+    )
+    if trip_start_worth is None or not is_trip_over:
+        return mean_gold, variance
+    state.shopping_trip_start_worth = None
+    if state.inventory_worth - trip_start_worth < rules.shopping_trip_min_gold:
+        return mean_gold, variance
+    measured_gold = (
+        state.inventory_worth + state.spent_beyond_inventory_gold + rules.leftover_mean_gold
+    )
+    measurement_variance = rules.leftover_standard_deviation_gold**2
+    gain = variance / (variance + measurement_variance)
+    return mean_gold + gain * (measured_gold - mean_gold), (1.0 - gain) * variance
+
+
+def _value_on(curve: Curve, place: float) -> float:
+    """Return a curve's value at a place, its first or last value beyond its ends.
+
+    Args:
+        curve: The curve.
+        place: The moment or level.
+
+    Returns:
+        The value, on the straight line between the two points beside the place.
+    """
+    first_place, first_value = curve[0]
+    if place <= first_place:
+        return first_value
+    for (start_place, start_value), (end_place, end_value) in pairwise(curve):
+        if place <= end_place:
+            share = (place - start_place) / (end_place - start_place)
+            return start_value + share * (end_value - start_value)
+    return curve[-1][1]
 
 
 def _gold_until(rates: GoldRates, game_time_seconds: float) -> float:
@@ -1183,20 +1302,20 @@ def _inventory_counts(items: Iterable[ScoreboardItem]) -> Counter[int]:
     return counts
 
 
-def _support_quest_stage_of(item_id: int, item_catalog: ItemCatalog | None) -> int:
-    """Return the quest stage an item is, or 0 for any other item.
+def _is_support_item(item_id: int, item_catalog: ItemCatalog | None) -> bool:
+    """Return whether an item is the support's, at any stage of its quest.
 
     Args:
         item_id: The item.
         item_catalog: The patch's items; None while unknown.
 
     Returns:
-        The stage.
+        Whether it is World Atlas or an item it grows into.
     """
     catalog_item = item_catalog.items_by_id.get(item_id) if item_catalog is not None else None
-    if catalog_item is not None and BOUNTY_OF_WORLDS_ID in catalog_item.builds_from:
-        return LAST_SUPPORT_QUEST_STAGE
-    return SUPPORT_QUEST_STAGE_BY_ITEM_ID.get(item_id, 0)
+    return item_id in SUPPORT_ITEM_IDS or (
+        catalog_item is not None and BOUNTY_OF_WORLDS_ID in catalog_item.builds_from
+    )
 
 
 def _item_price(item: ScoreboardItem, item_catalog: ItemCatalog | None, rules: GoldRules) -> float:
@@ -1210,9 +1329,9 @@ def _item_price(item: ScoreboardItem, item_catalog: ItemCatalog | None, rules: G
     Returns:
         The gold.
     """
-    if _support_quest_stage_of(item.item_id, item_catalog) > 0:
+    if _is_support_item(item.item_id, item_catalog):
         atlas_price = item_catalog.total_price(WORLD_ATLAS_ID) if item_catalog else None
-        return float(atlas_price) if atlas_price is not None else rules.support_quest_item_gold
+        return float(atlas_price) if atlas_price is not None else rules.support_item_gold
     catalog_price = item_catalog.total_price(item.item_id) if item_catalog is not None else None
     return float(catalog_price) if catalog_price is not None else float(item.price)
 
@@ -1246,7 +1365,7 @@ def _is_given(item: ScoreboardItem, item_catalog: ItemCatalog | None) -> bool:
     return (
         catalog_item is not None
         and not catalog_item.is_in_store
-        and _support_quest_stage_of(item.item_id, item_catalog) == 0
+        and not _is_support_item(item.item_id, item_catalog)
     )
 
 

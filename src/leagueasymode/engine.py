@@ -365,7 +365,7 @@ class GameTrackers:
         """
         return cls(
             player_forms=PlayerFormTracker(),
-            gold=GoldTracker(rules=tuning.gold),
+            gold=GoldTracker(rules=tuning.gold, swiftplay_rules=tuning.swiftplay_gold),
             experience=ExperienceTracker(
                 rules=tuning.experience, swiftplay_rules=tuning.swiftplay_experience
             ),

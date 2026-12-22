@@ -20,7 +20,7 @@ from leagueasymode.game_summary import (
     win_swings,
 )
 from leagueasymode.scoring import read_recorded_game, score_game
-from recorded_games import game_timeline, write_scored_recording
+from recorded_games import game_timeline, usual_gold, write_scored_recording
 
 SCHEMA_PATH: Final = Path(__file__).parents[1] / "overlay" / "web" / "game_summary.schema.json"
 
@@ -79,8 +79,10 @@ def test_the_win_chance_and_the_gold_lead_come_minute_by_minute(tmp_path: Path) 
     summary = summary_of(tmp_path)
     assert [point.minute for point in summary.win_chance] == list(range(16))
     assert all(0.0 < point.value < 1.0 for point in summary.win_chance)
-    # The timeline gives every player the same gold: no lead, minute by minute.
-    assert [point.value for point in summary.gold_lead_true] == [0.0] * 16
+    # The first five players are yours, and the timeline's gold says how far they lead.
+    assert [point.value for point in summary.gold_lead_true] == [
+        sum(usual_gold(minute)[:5]) - sum(usual_gold(minute)[5:]) for minute in range(16)
+    ]
     assert len(summary.gold_lead_estimated) == 16
     assert len(summary.swings) == 3
 
