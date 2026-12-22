@@ -1,5 +1,7 @@
 from typing import Final
 
+import pytest
+
 from leagueasymode.inference.callouts import CalloutTracker
 from leagueasymode.overlay_state import (
     BuffTimer,
@@ -167,10 +169,44 @@ def test_a_baron_buff_says_whether_to_push_or_defend() -> None:
     ]
 
 
+@pytest.mark.parametrize("silent_seconds", [15.0, 22.0, 300.0])
+def test_a_buff_just_taken_is_called_out_however_long_the_game_was_silent(
+    silent_seconds: float,
+) -> None:
+    tracker = CalloutTracker()
+    tracker.update(state_at(1400.0))
+    back_at_seconds = 1400.0 + silent_seconds
+    buff = BuffTimer(
+        buff="baron", holder="enemy", ends_at_game_time_seconds=back_at_seconds + 178.0
+    )
+    assert suggestion_texts(tracker, state_at(back_at_seconds, buffs=[buff])) == [
+        "They have Baron for 2:58: group and defend"
+    ]
+
+
+def test_a_buff_taken_a_while_ago_in_a_silence_is_old_news() -> None:
+    tracker = CalloutTracker()
+    tracker.update(state_at(1400.0))
+    old_buffs = [
+        BuffTimer(buff="baron", holder="ally", ends_at_game_time_seconds=1500.0 + 119.0),
+        BuffTimer(buff="elder", holder="enemy", ends_at_game_time_seconds=1500.0 + 80.0),
+    ]
+    assert suggestion_texts(tracker, state_at(1500.0, buffs=old_buffs)) == []
+    # Nor is one called out before the silence made again after it.
+    called_tracker = CalloutTracker()
+    called_tracker.update(state_at(1399.0))
+    buff = BuffTimer(buff="baron", holder="ally", ends_at_game_time_seconds=1580.0)
+    assert len(suggestion_texts(called_tracker, state_at(1400.0, buffs=[buff]))) == 1
+    assert suggestion_texts(called_tracker, state_at(1425.0, buffs=[buff])) == []
+
+
 def test_nothing_is_suggested_on_the_first_state_seen() -> None:
     tracker = CalloutTracker()
     first = state_at(1400.0, objectives=[BARON_UP], numbers_window=TWO_DOWN_UNTIL_1440)
     assert suggestion_texts(tracker, first) == []
+    # Nor from the first of the next game.
+    enemy_buff = BuffTimer(buff="baron", holder="enemy", ends_at_game_time_seconds=1370.0)
+    assert suggestion_texts(tracker, state_at(1200.0, buffs=[enemy_buff])) == []
 
 
 def test_an_elder_buff_says_whether_to_force_or_avoid_a_fight() -> None:

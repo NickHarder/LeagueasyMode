@@ -56,6 +56,9 @@ class SuggestionRules(BaseModel):
     shortest_usable_seconds: float = 20.0
     # With their jungler down, an objective spawning within this is worth taking.
     jungler_objective_seconds: float = 60.0
+    # When the game answers again after a silence, a Baron or Elder buff with at least this long
+    # left is as good as just taken.
+    fresh_buff_seconds: float = 120.0
 
 
 SUGGESTION_RULES: Final = SuggestionRules()
@@ -66,22 +69,33 @@ def suggestions(
     state: OverlayState,
     game_time_seconds: float,
     rules: SuggestionRules = SUGGESTION_RULES,
+    *,
+    is_after_a_silence: bool = False,
 ) -> list[Callout]:
     """Return the suggestions whose facts line up in a state.
 
-    Nothing is suggested from the first state seen, whose facts may be long under way.
+    Nothing is suggested from the first state seen, whose facts may be long under way; from the
+    first after a silence, only what a Baron or Elder buff with most of its time left calls for.
 
     Args:
-        previous_state: The last state, or None when this is the first of the game.
+        previous_state: The last state, or None when this is the first of the game, or the first
+            after a silence.
         state: The new state.
         game_time_seconds: Its game time.
         rules: The hand-set thresholds.
+        is_after_a_silence: Whether there is no last state because the game had not answered for
+            a while.
 
     Returns:
         The suggestions; the caller makes each one only once.
     """
     if previous_state is None:
-        return []
+        return [
+            _buff_suggestion(buff, game_time_seconds)
+            for buff in state.buffs
+            if is_after_a_silence
+            and buff.ends_at_game_time_seconds - game_time_seconds >= rules.fresh_buff_seconds
+        ]
     return [
         *_objective_windows(state, game_time_seconds, rules),
         *_jungler_down(state, game_time_seconds, rules),
@@ -200,16 +214,29 @@ def _buffs_taken(
     """
     previous_buffs = {_buff_key(buff) for buff in previous_state.buffs}
     return [
-        _suggestion(
-            f"suggest:buff:{buff.buff}:{buff.holder}:{buff.ends_at_game_time_seconds:.0f}",
-            f"{'You have' if buff.holder == 'ally' else 'They have'} {BUFF_NAMES[buff.buff]} for "
-            f"{countdown_text(buff.ends_at_game_time_seconds - game_time_seconds)}: "
-            f"{BUFF_ADVICE[buff.buff, buff.holder]}",
-            game_time_seconds,
-        )
+        _buff_suggestion(buff, game_time_seconds)
         for buff in state.buffs
         if _buff_key(buff) not in previous_buffs
     ]
+
+
+def _buff_suggestion(buff: BuffTimer, game_time_seconds: float) -> Callout:
+    """Return what a Baron or Elder buff calls for, by who holds it.
+
+    Args:
+        buff: The buff.
+        game_time_seconds: Now.
+
+    Returns:
+        The suggestion.
+    """
+    return _suggestion(
+        f"suggest:buff:{buff.buff}:{buff.holder}:{buff.ends_at_game_time_seconds:.0f}",
+        f"{'You have' if buff.holder == 'ally' else 'They have'} {BUFF_NAMES[buff.buff]} for "
+        f"{countdown_text(buff.ends_at_game_time_seconds - game_time_seconds)}: "
+        f"{BUFF_ADVICE[buff.buff, buff.holder]}",
+        game_time_seconds,
+    )
 
 
 def _objectives_within(

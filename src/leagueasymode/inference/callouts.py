@@ -5,7 +5,8 @@ enemies down for 0:24"), or an estimate sure enough to act on ("Zed hits 6 in ~0
 for a few seconds; a suggestion (`suggestions.py`) names an
 action when facts line up, as the owner's policy allows. Each callout is made once per game; a state
 whose clock runs backwards starts a new game, and a game that stops answering for a while and
-comes back is the same game: what changed in between is old news, and is not called out.
+comes back is the same game: what changed in between is old news, and is not called out, but for a
+Baron or Elder buff with most of its time left.
 """
 
 from typing import Final
@@ -136,14 +137,18 @@ class CalloutTracker:
         last_game_time_seconds = (
             self._previous_state.game_time_seconds if self._previous_state is not None else None
         )
-        if last_game_time_seconds is not None:
-            passed_seconds = game_time_seconds - last_game_time_seconds
-            if passed_seconds < -NEW_GAME_CLOCK_DROP_SECONDS:
-                self.forget_the_game()
-            elif passed_seconds > SILENCE_SECONDS:
-                # What changed meanwhile may be minutes old, so none of it is called out as if it
-                # had just happened: this state is compared with no other, like the first seen.
-                self._previous_state = None
+        passed_seconds = (
+            game_time_seconds - last_game_time_seconds
+            if last_game_time_seconds is not None
+            else 0.0
+        )
+        is_after_a_silence = passed_seconds > SILENCE_SECONDS
+        if passed_seconds < -NEW_GAME_CLOCK_DROP_SECONDS:
+            self.forget_the_game()
+        elif is_after_a_silence:
+            # What changed meanwhile may be minutes old, so none of it is called out as if it had
+            # just happened: this state is compared with no other, like the first seen.
+            self._previous_state = None
         is_fighting = self._note_deaths(self._previous_state, state, game_time_seconds)
         candidate_callouts = [
             *self._level_spikes(state, game_time_seconds),
@@ -159,7 +164,13 @@ class CalloutTracker:
             *self._item_spikes(state, game_time_seconds),
             *self._cooldowns_ready(state, game_time_seconds),
             *self._inhibitors_opened(state, game_time_seconds),
-            *suggestions(self._previous_state, state, game_time_seconds, self.suggestion_rules),
+            *suggestions(
+                self._previous_state,
+                state,
+                game_time_seconds,
+                self.suggestion_rules,
+                is_after_a_silence=is_after_a_silence,
+            ),
         ]
         ready_callouts = self._hold_in_fights(candidate_callouts, game_time_seconds, is_fighting)
         # Each is shown for as long as the rules say from now.
