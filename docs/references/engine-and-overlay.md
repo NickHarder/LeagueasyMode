@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T08:53:37Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T14:30:48Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -444,6 +444,8 @@ sentence saying why:[^engine-status]
   game's version and the number of items, the patch loaded, how many players were looked up.
 - **Recording, match timeline, after the game:** the file being written, the timeline saved or
   not come in time, the game scored.
+- **Missed games:** how far the fetching of the games played without the app is (`recordings.md`,
+  "Games played without the app").
 - **League's settings and the models:** `game.cfg` read or not, hand-set or refit weights.
 - **Sending games:** what was sent to the games' repository, or why not (`recordings.md`).
 - **Errors:** how many errors the engine met, and the last one's kind and place in the code. An

@@ -12,9 +12,11 @@ API: no screen capture, no game memory, no input automation.
   hour, and downloads one to install it (by itself between games unless "Install updates
   automatically" is off).
 - **GitHub, a private repository of the owner's** (`LEAGUEASYMODE_SEND_GAMES_TO`, empty to send
-  nothing), only once a GitHub token is in the Keychain: each finished game's recording, with every
-  player name the anonymizer knows replaced (a name it misses is sent as is), crash reports, and the
-  problem reports "Report a problem" makes. Without a token nothing is sent and games stay on the Mac.
+  nothing), only once a GitHub token is in the Keychain: each finished game's recording, and each
+  game you played while the app was not running, fetched from the League client's match history, both
+  with every player name the anonymizer knows replaced (a name it misses is sent as is); crash
+  reports; and the problem reports "Report a problem" makes. Without a token nothing is sent and
+  games stay on the Mac.
 - **Claude, through the `claude` command on your Mac**, only with "Claude's take" turned on (off by
   default): the wording of a post-game line, with its numbers and champion names taken out.
 
@@ -41,6 +43,14 @@ name replaced, which is the only kind that goes into this repository.
 damaged; `uv run leagueasymode resend` lists the games whose sent copies would be made again from the
 recordings on this Mac, and does it with `--confirm`
 ([docs/references/recordings.md](docs/references/recordings.md)).
+
+The app, and `uv run leagueasymode run`, record the same way. They also catch up on what you played
+while they were not running: once the League client is open and no game runs, each game its match
+history lists since your first recording, and no recording holds, is fetched into `missed-games/` in
+the recordings' folder. Such a game has its result, its players' end-of-game stats and its timeline,
+not what the overlay would have seen during it. "Missed games" in "Status…" says how far it is.
+`record` alone does not do this, and `LEAGUEASYMODE_RECORD_WHILE_RUNNING=False` turns it off with
+the recording.
 
 ## Develop
 
