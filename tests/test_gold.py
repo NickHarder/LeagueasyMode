@@ -37,6 +37,10 @@ BF_SWORD: Final = (1038, "B. F. Sword", 1300)
 INFINITY_EDGE: Final = (3031, "Infinity Edge", 3400)
 DORANS_BLADE: Final = (1055, "Doran's Blade", 450)
 HEALTH_POTION: Final = (2003, "Health Potion", 50)
+JUNGLE_PET: Final = (1101, "Scorchclaw Pup", 450)
+GIVEN_BOOTS: Final = (2422, "Slightly Magical Footwear", 300)
+BERSERKERS_GREAVES: Final = (3006, "Berserker's Greaves", 1100)
+GIVEN_BISCUIT: Final = (2010, "Total Biscuit of Everlasting Will", 50)
 WORLD_ATLAS: Final = (3865, "World Atlas", 400)
 RUNIC_COMPASS: Final = (3866, "Runic Compass", 0)
 CATALOG: Final = ItemCatalog(
@@ -48,7 +52,33 @@ CATALOG: Final = ItemCatalog(
                 {"id": 1038, "name": "B. F. Sword", "priceTotal": 1300, "to": [3031]},
                 {"id": 1018, "name": "Cloak of Agility", "priceTotal": 600, "to": [3031]},
                 {"id": 3031, "name": "Infinity Edge", "priceTotal": 3400, "from": [1038, 1018]},
-                {"id": 1055, "name": "Doran's Blade", "priceTotal": 450},
+                {
+                    "id": 1055,
+                    "name": "Doran's Blade",
+                    "priceTotal": 450,
+                    "categories": ["Damage", "Lane"],
+                },
+                {
+                    "id": 1101,
+                    "name": "Scorchclaw Pup",
+                    "priceTotal": 450,
+                    "categories": ["Jungle"],
+                },
+                {
+                    "id": 2422,
+                    "name": "Slightly Magical Footwear",
+                    "priceTotal": 300,
+                    "to": [3006],
+                    "categories": ["Boots"],
+                    "inStore": False,
+                },
+                {"id": 3006, "name": "Berserker's Greaves", "priceTotal": 1100, "from": [2422]},
+                {
+                    "id": 2010,
+                    "name": "Total Biscuit of Everlasting Will",
+                    "priceTotal": 50,
+                    "inStore": False,
+                },
                 {
                     "id": 2003,
                     "name": "Health Potion",
@@ -57,7 +87,13 @@ CATALOG: Final = ItemCatalog(
                 },
                 {"id": 3865, "name": "World Atlas", "priceTotal": 400, "to": [3866]},
                 # The later stages are worth what World Atlas cost, whatever the catalog says.
-                {"id": 3866, "name": "Runic Compass", "priceTotal": 0, "from": [3865]},
+                {
+                    "id": 3866,
+                    "name": "Runic Compass",
+                    "priceTotal": 0,
+                    "from": [3865],
+                    "inStore": False,
+                },
             ]
         )
     ]
@@ -362,6 +398,57 @@ def test_a_sale_gives_back_seventy_percent() -> None:
     tracker.update(snapshot_at(180.0, players=with_edge), CATALOG)
     darius = tracker.update(snapshot_at(181.0), CATALOG)[DARIUS]
     assert darius.unspent_gold == pytest.approx(0.7 * 3400, abs=5)
+
+
+def test_a_starter_item_sold_gives_back_forty_percent() -> None:
+    # A recorded Doran's Shield sold for 180 of its 450, where a finished item gave 70%.
+    tracker = GoldTracker()
+    with_blade = players_with(Darius={"items": (DORANS_BLADE,)})
+    before = tracker.update(snapshot_at(60.0, players=with_blade), CATALOG)[DARIUS]
+    after = tracker.update(snapshot_at(61.0), CATALOG)[DARIUS]
+    assert after.unspent_gold - before.unspent_gold == pytest.approx(0.4 * 450, abs=5)
+
+
+def test_a_grown_jungle_pet_is_used_up_not_sold() -> None:
+    # The pet leaves the inventory when it is fully grown, and gives nothing back.
+    tracker = GoldTracker()
+    with_pet = players_with(Vi={"items": (JUNGLE_PET, LONG_SWORD)})
+    without_pet = players_with(Vi={"items": (LONG_SWORD,)})
+    before = tracker.update(snapshot_at(60.0, players=with_pet), CATALOG)[VI_JUNGLER]
+    after = tracker.update(snapshot_at(61.0, players=without_pet), CATALOG)[VI_JUNGLER]
+    assert after.unspent_gold == pytest.approx(before.unspent_gold, abs=5)
+
+
+def test_what_a_rune_gives_was_not_paid_for() -> None:
+    # Magical Footwear gives its boots: 300 on the scoreboard, and not in any shop.
+    tracker = GoldTracker()
+    given = players_with(Ahri={"items": (GIVEN_BOOTS,)})
+    upgraded = players_with(Ahri={"items": (BERSERKERS_GREAVES,)})
+    tracker.update(snapshot_at(700.0, current_gold=1000.0), CATALOG)
+    with_boots = tracker.update(snapshot_at(701.0, players=given, current_gold=1002.0), CATALOG)
+    with_greaves = tracker.update(snapshot_at(702.0, players=upgraded, current_gold=204.0), CATALOG)
+    assert with_boots[AHRI].total_gold == 1002
+    # The boots go into the next pair for the 800 they still cost.
+    assert with_greaves[AHRI].total_gold == 1004
+
+
+def test_a_given_biscuit_eaten_leaves_the_gold_as_it_was() -> None:
+    tracker = GoldTracker()
+    with_biscuit = players_with(Ahri={"items": (GIVEN_BISCUIT,)})
+    tracker.update(snapshot_at(200.0, current_gold=300.0), CATALOG)
+    tracker.update(snapshot_at(201.0, players=with_biscuit, current_gold=300.0), CATALOG)
+    ahri = tracker.update(snapshot_at(202.0, current_gold=300.0), CATALOG)[AHRI]
+    assert ahri.total_gold == 300
+
+
+def test_your_own_gold_spent_on_what_never_shows_stays_earned() -> None:
+    # An elixir drunk in the shop never reaches the inventory: 500 gold less, and no item more.
+    tracker = GoldTracker()
+    tracker.update(snapshot_at(1500.0, current_gold=2000.0), CATALOG)
+    ahri = tracker.update(snapshot_at(1500.5, current_gold=1501.0), CATALOG)[AHRI]
+    assert (ahri.total_gold, ahri.unspent_gold) == (2000, 1501)
+    later = tracker.update(snapshot_at(1520.0, current_gold=1561.0), CATALOG)[AHRI]
+    assert (later.total_gold, later.unspent_gold) == (2060, 1561)
 
 
 def test_the_support_items_quest_pins_its_gold_at_each_stage() -> None:

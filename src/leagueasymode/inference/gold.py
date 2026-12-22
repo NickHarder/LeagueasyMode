@@ -71,6 +71,9 @@ SUPPORT_QUEST_STAGE_BY_ITEM_ID: Final[Mapping[int, int]] = {
 }
 SECOND_SUPPORT_QUEST_STAGE: Final = 2
 LAST_SUPPORT_QUEST_STAGE: Final = 3
+# What the catalog calls the pet a jungler buys at the start, and the items made to start a lane.
+JUNGLE_PET_CATEGORY: Final = "Jungle"
+LANE_ITEM_CATEGORY: Final = "Lane"
 # A band holds the truth about 4 times in 5: this many standard deviations each side.
 BAND_STANDARD_DEVIATIONS: Final = NormalDist().inv_cdf(0.9)
 # A game time this much earlier than the last one seen is a new game's.
@@ -133,8 +136,12 @@ class GoldRules(BaseModel):
     # A shopping trip buys at least this much, and ends when nothing more is bought for this long.
     shopping_trip_min_gold: float = 300.0
     shopping_trip_end_seconds: float = 5.0
-    # A sale gives back 70% of the price.
+    # A sale gives back 70% of the price; a starter item's 40%: one of the lane's items that cost
+    # no more than this (a Doran's Shield and a Refillable Potion in the recordings, where a 950
+    # gold lane item gave 70%).
     sale_loss_share: float = 0.3
+    starter_sale_loss_share: float = 0.6
+    starter_item_max_price: float = 450.0
     # How unsure each kind of income is, as a share of it, and the income the model does not see
     # (turret plates among it), in gold per second from 1:30.
     creep_gold_uncertainty: float = 0.12
@@ -202,7 +209,8 @@ class _PlayerGold:
     observed_at_seconds: float = 0.0
     creep_score: int = 0
     creep_gold: float = 0.0
-    # What was bought and is no longer owned: drunk, placed, or lost on a sale.
+    # What was bought and is no longer owned (drunk, placed, grown up, or lost on a sale), less
+    # what is owned and was never paid for, as a rune's boots are.
     spent_beyond_inventory_gold: float = 0.0
     # The inventory's worth before the shopping trip under way, if one is.
     shopping_trip_start_worth: float | None = None
@@ -210,6 +218,8 @@ class _PlayerGold:
     # The game time and quest gold of the last quest stage seen reached.
     quest_pin: tuple[float, float] | None = None
     creep_kind: CreepKind = "lane"
+    # Whether the anchor is the exact gold of the player on this machine.
+    is_exact_gold_known: bool = False
 
 
 def passive_gold(game_time_seconds: float, rules: GoldRules = GOLD_RULES) -> float:
@@ -488,7 +498,11 @@ class GoldTracker:
         )
         if own_key is not None and snapshot.active_player is not None:
             self._take_exact_gold(
-                own_key, incomes[own_key], snapshot.active_player.current_gold, game_time_seconds
+                own_key,
+                incomes[own_key],
+                snapshot.active_player.current_gold,
+                game_time_seconds,
+                are_prices_comparable=are_prices_comparable,
             )
         return {
             key: self._estimate(
@@ -599,12 +613,19 @@ class GoldTracker:
                 catalog.
         """
         vanished = state.inventory - inventory
-        is_anything_new = bool(inventory - state.inventory)
+        arrived = inventory - state.inventory
+        items_by_id = {item.item_id: item for item in player.items}
         state.spent_beyond_inventory_gold += sum(
-            self._cost_of_losing(state.items_by_id[item_id], item_catalog, is_anything_new) * count
+            self._cost_of_losing(state.items_by_id[item_id], item_catalog, bool(arrived)) * count
             for item_id, count in vanished.items()
             if item_id in state.items_by_id
         )
+        if not vanished:
+            state.spent_beyond_inventory_gold -= sum(
+                _item_price(items_by_id[item_id], item_catalog, self.rules) * count
+                for item_id, count in arrived.items()
+                if _is_given(items_by_id[item_id], item_catalog)
+            )
         if not are_prices_comparable:
             state.shopping_trip_start_worth = None
         elif worth > state.inventory_worth:
@@ -612,7 +633,7 @@ class GoldTracker:
                 state.shopping_trip_start_worth = state.inventory_worth
             state.last_purchase_seconds = game_time_seconds
         state.inventory = inventory
-        state.items_by_id = {item.item_id: item for item in player.items}
+        state.items_by_id = items_by_id
         state.inventory_worth = worth
 
     def _cost_of_losing(
@@ -626,15 +647,24 @@ class GoldTracker:
             is_anything_new: Whether another item came at the same time, which it went into.
 
         Returns:
-            Its whole price when used up; nothing when it went into a new item; the share a sale
-            does not give back otherwise.
+            Its whole price when used up, as a grown jungle pet is; nothing when it went into a
+            new item; the share a sale does not give back otherwise.
         """
         price = _item_price(item, item_catalog, self.rules)
         if _is_consumable(item, item_catalog):
             return price
         if is_anything_new:
             return 0.0
-        return self.rules.sale_loss_share * price
+        categories = _categories(item, item_catalog)
+        if JUNGLE_PET_CATEGORY in categories or _is_given(item, item_catalog):
+            return price
+        is_starter_item = (
+            LANE_ITEM_CATEGORY in categories and price <= self.rules.starter_item_max_price
+        )
+        loss_share = (
+            self.rules.starter_sale_loss_share if is_starter_item else self.rules.sale_loss_share
+        )
+        return loss_share * price
 
     def _quest_gold_to_reach(self, stage: int) -> float:
         """Return the quest gold a support item has earned when it reaches a stage.
@@ -691,17 +721,33 @@ class GoldTracker:
         return min(max(rate * quest_seconds, stage_floor), stage_ceiling)
 
     def _take_exact_gold(
-        self, key: PlayerKey, income: Income, current_gold: float, game_time_seconds: float
+        self,
+        key: PlayerKey,
+        income: Income,
+        current_gold: float,
+        game_time_seconds: float,
+        *,
+        are_prices_comparable: bool,
     ) -> None:
         """Pin the player on this machine to their exact gold, and tune creep gold by it.
+
+        Nobody loses gold they earned, so when their gold in hand and what they own come to less
+        than the answer before, the rest went on what the inventory never showed: an elixir drunk
+        in the shop.
 
         Args:
             key: Their key.
             income: Their modelled income.
             current_gold: Their gold in hand, as the game gives it.
             game_time_seconds: The game's clock.
+            are_prices_comparable: Whether this answer and the last were priced by the same
+                catalog, so that a fall is gold spent.
         """
         state = self._players[key]
+        shown_gold = current_gold + state.inventory_worth + state.spent_beyond_inventory_gold
+        if are_prices_comparable and state.is_exact_gold_known:
+            state.spent_beyond_inventory_gold += max(0.0, state.anchor.mean_gold - shown_gold)
+        state.is_exact_gold_known = True
         total_gold = current_gold + state.inventory_worth + state.spent_beyond_inventory_gold
         state.anchor = _Anchor(game_time_seconds, total_gold, 0.0, income)
         if income.creep_gold <= 0:
@@ -1038,6 +1084,39 @@ def _item_price(item: ScoreboardItem, item_catalog: ItemCatalog | None, rules: G
         return float(atlas_price) if atlas_price is not None else rules.support_quest_item_gold
     catalog_price = item_catalog.total_price(item.item_id) if item_catalog is not None else None
     return float(catalog_price) if catalog_price is not None else float(item.price)
+
+
+def _categories(item: ScoreboardItem, item_catalog: ItemCatalog | None) -> list[str]:
+    """Return what the patch's catalog says an item is.
+
+    Args:
+        item: The item.
+        item_catalog: The patch's items; None while unknown.
+
+    Returns:
+        Its categories; none when the catalog does not know it.
+    """
+    catalog_item = item_catalog.items_by_id.get(item.item_id) if item_catalog is not None else None
+    return catalog_item.categories if catalog_item is not None else []
+
+
+def _is_given(item: ScoreboardItem, item_catalog: ItemCatalog | None) -> bool:
+    """Return whether an item is one the game gives, such as a rune's boots, biscuits or elixirs.
+
+    Args:
+        item: The item.
+        item_catalog: The patch's items; None while unknown.
+
+    Returns:
+        Whether no shop sells it, the support item's later stages aside, which World Atlas grows
+        into.
+    """
+    catalog_item = item_catalog.items_by_id.get(item.item_id) if item_catalog is not None else None
+    return (
+        catalog_item is not None
+        and not catalog_item.is_in_store
+        and _support_quest_stage_of(item.item_id, item_catalog) == 0
+    )
 
 
 def _is_consumable(item: ScoreboardItem, item_catalog: ItemCatalog | None) -> bool:
