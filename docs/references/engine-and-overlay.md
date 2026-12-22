@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T07:10:42Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T07:15:03Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -218,9 +218,10 @@ key is involved; at the usual pause of a quarter of a second, even a developer k
 second, 100 in two minutes) would hold. Each player is asked about once, one request at a time,
 and kept for the engine's lifetime; a player the client does not answer for is asked again at the next
 game. The answers are matched to the scoreboard by team and champion, through the champion
-summary's aliases. The last game's players are forgotten as soon as a new game starts. The shapes
-read are the client's as other tools describe them, and the recorder keeps each answer so that the
-first recorded game confirms them.[^player-intel]
+summary's aliases. The last game's players are forgotten as soon as a new game starts, and lookups
+still running for them are stopped, so that the new game's start at once. The shapes read are the
+client's as other tools describe them, and the recorder keeps each answer so that the first recorded
+game confirms them.[^player-intel]
 
 # The local server
 

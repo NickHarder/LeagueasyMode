@@ -1,9 +1,11 @@
+import asyncio
 import base64
 from pathlib import Path
 from typing import Final
 
 import aiohttp
 from aiohttp import web
+from pydantic import JsonValue
 
 from leagueasymode.league_client import (
     ClientCredentials,
@@ -189,3 +191,26 @@ async def test_a_shared_answer_is_forgotten_once_every_sharer_has_had_it() -> No
             await client.get_json("/lol-ranked/v1/ranked-stats/puuid-1")
     # Asked once for the two, then again: the answer is not kept once both have it.
     assert requested_paths.count("/lol-ranked/v1/ranked-stats/puuid-1") == 2
+
+
+async def test_one_who_stops_waiting_for_a_shared_answer_leaves_it_to_the_other() -> None:
+    # The engine drops its lookups when a new game starts; the recorder goes on with its own.
+    shared_answers = SharedAnswers(("/lol-ranked/",))
+    asked_paths: list[str] = []
+    can_answer = asyncio.Event()
+
+    async def ask() -> JsonValue | None:
+        asked_paths.append("asked")
+        await can_answer.wait()
+        return {"queues": []}
+
+    path = "/lol-ranked/v1/ranked-stats/puuid-1"
+    engine_task = asyncio.create_task(shared_answers.answer(path, ask))
+    recorder_task = asyncio.create_task(shared_answers.answer(path, ask))
+    await asyncio.sleep(0)
+    engine_task.cancel()
+    await asyncio.wait([engine_task])
+    assert engine_task.cancelled()
+    can_answer.set()
+    assert await recorder_task == {"queues": []}
+    assert len(asked_paths) == 1

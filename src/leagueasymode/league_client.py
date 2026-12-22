@@ -179,7 +179,8 @@ class SharedAnswers:
     ) -> JsonValue | None:
         """Return the shared answer to a question, asking only when nobody has yet.
 
-        Two who ask at once wait for the same request.
+        Two who ask at once wait for the same request, and one who stops waiting, as the engine
+        does when a new game starts, leaves it running for the other.
 
         Args:
             path: The resource's path.
@@ -193,7 +194,7 @@ class SharedAnswers:
             for oldest_path in list(self._answers)[: -self.kept_answer_count]:
                 del self._answers[oldest_path]
                 self._handed_out.pop(oldest_path, None)
-        answer = await self._answers[path]
+        answer = await asyncio.shield(self._answers[path])
         handed_out = self._handed_out.get(path, 0) + 1
         if answer is None or handed_out >= self.sharer_count:
             self._answers.pop(path, None)
