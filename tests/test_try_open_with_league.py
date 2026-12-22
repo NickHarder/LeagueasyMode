@@ -50,16 +50,18 @@ while :; do sleep 0.1; done
 LAUNCHCTL_STAND_IN: Final = """#!/bin/sh
 loaded="$STAND_INS/loaded"
 look() {
+  echo look >> "$STAND_INS/looks"
   { read -r program; read -r app; read -r note; read -r agent; } < "$loaded" || return 0
   "$program" "$app" "$note" "$agent"
 }
 case $1 in
   bootstrap)
     cp "$3" "$loaded"
+    : > "$STAND_INS/looks"
     [ "$LAUNCHD_LOOKS" = yes ] || exit 0
     ( while sleep 1 && [ -f "$loaded" ]; do look; done ) > /dev/null 2>&1 &
     ;;
-  print) [ -f "$loaded" ] ;;
+  print) [ -f "$loaded" ] && printf '\\truns = %s\\n' "$(cat "$STAND_INS/looks" | wc -l)" ;;
   kickstart) look ;;
   bootout) rm -f "$loaded" ;;
 esac

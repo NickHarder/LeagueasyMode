@@ -24,7 +24,8 @@ set -eu
 
 # How long launchd has for its first look, a minute after it took the agent, and the app to start.
 LOOK_SECONDS=${TRY_OPEN_WITH_LEAGUE_LOOK_SECONDS:-90}
-# How long the app has to start its engine, to quit, and to be opened by a look asked for at once.
+# How long the app has to start its engine, to quit and to be opened by a look, and launchd to look
+# when it is asked to.
 APP_SECONDS=${TRY_OPEN_WITH_LEAGUE_APP_SECONDS:-15}
 # How long the app is watched for not being opened.
 CLOSED_SECONDS=${TRY_OPEN_WITH_LEAGUE_CLOSED_SECONDS:-5}
@@ -60,6 +61,19 @@ wait_until() {
     seconds_left=$((seconds_left - 1))
     sleep 1
   done
+}
+# How often launchd has run the agent.
+look_count() {
+  launchctl print "$target" | sed -n 's/^[[:space:]]*runs = \([0-9][0-9]*\).*/\1/p'
+}
+has_looked_again() {
+  [ "$(look_count)" -gt "$looks_before" ]
+}
+# Has launchd run the agent now, and waits until it has: it starts no job twice within ten seconds.
+look_now() {
+  looks_before=$(look_count)
+  launchctl kickstart "$target" || true
+  wait_until "$APP_SECONDS" has_looked_again
 }
 fail() {
   echo "try_open_with_league: FAILED: $1" >&2
@@ -133,14 +147,14 @@ case $(lsappinfo info -only name "$(lsappinfo front)" 2>/dev/null || true) in
 esac
 
 quit_app || fail "the app did not quit when asked"
-launchctl kickstart "$target" || fail "launchd does not run the agent when asked"
+look_now || fail "launchd does not run the agent when asked"
 sleep "$CLOSED_SECONDS"
 app_is_closed || fail "the app was opened again after it was quit"
 echo "try_open_with_league: the app stayed closed once it was quit"
 
 stop_client
 start_client LeagueClient
-launchctl kickstart "$target" || fail "launchd does not run the agent when asked"
+look_now || fail "launchd does not run the agent when asked"
 wait_until "$APP_SECONDS" app_runs || fail "the app was not opened with a client started anew"
 echo "try_open_with_league: the app was opened with a client started anew"
 
