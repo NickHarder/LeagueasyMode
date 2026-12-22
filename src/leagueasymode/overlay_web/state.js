@@ -443,34 +443,69 @@ export function isOverlayLayout(value) {
     return (Object.entries(value["offsets"]).every(([widget, offset]) => movable.has(widget) && isWidgetOffset(offset)) &&
         Object.entries(value["scales"]).every(([widget, scale]) => movable.has(widget) && isWidgetScale(scale)));
 }
+/** Return a check of one of a state's fields that holds a list: every item passes `isItem`. */
+function listOf(isItem) {
+    return (value) => {
+        if (!Array.isArray(value)) {
+            return "not a list";
+        }
+        const firstUnreadIndex = value.findIndex((item) => !isItem(item));
+        return firstUnreadIndex === -1 ? null : `item ${String(firstUnreadIndex)}`;
+    };
+}
+/** Return a check of one of a state's fields that holds one thing, which passes `isValue`. */
+function oneOf(isValue) {
+    return (value) => (isValue(value) ? null : "not as expected");
+}
+/** Return a check of one of a state's fields that holds one thing or null. */
+function oneOrNull(isValue) {
+    return oneOf((value) => value === null || isValue(value));
+}
+// Each field of a state, and what is wrong with a value there, or null when the page can read it.
+const STATE_FIELD_CHECKS = [
+    ["is_game_running", oneOf((value) => typeof value === "boolean")],
+    ["is_summoners_rift", oneOf((value) => typeof value === "boolean")],
+    ["game_time_seconds", oneOf(isNumberOrNull)],
+    ["dragon", oneOrNull(isDragonTimer)],
+    ["objectives", listOf(isObjectiveTimer)],
+    ["buffs", listOf(isBuffTimer)],
+    ["inhibitors", listOf(isInhibitorTimer)],
+    ["structures", listOf(isLaneStructures)],
+    ["players", listOf(isPlayerCard)],
+    ["numbers_window", oneOrNull(isNumbersWindow)],
+    ["team_item_gold", oneOrNull(isTeamItemGold)],
+    ["team_gold", oneOrNull(isTeamGold)],
+    ["cooldowns", listOf(isCooldownTimer)],
+    ["jungle_paths", listOf(isJunglePath)],
+    ["camp_timers", listOf(isCampTimer)],
+    ["control_wards", listOf(isWardEstimate)],
+    ["minimap", oneOrNull(isMinimapLayout)],
+    ["win_chance", oneOrNull(isWinChance)],
+    ["fight", oneOrNull(isFightEstimate)],
+    ["contests", listOf(isObjectiveContest)],
+    ["you", oneOrNull(isYouPanel)],
+    ["preferences", oneOf(isOverlayPreferences)],
+    ["layout", oneOf(isOverlayLayout)],
+    ["callouts", listOf(isCallout)],
+];
+/**
+ * Return why a value is not an overlay state as this page reads one, naming the first field it
+ * cannot read ("callouts: item 3"), or null when it is one. A state the page cannot read comes
+ * from an engine of another build than the page's script.
+ */
+export function overlayStateProblem(value) {
+    if (!isRecord(value)) {
+        return "not an object";
+    }
+    for (const [fieldName, problemOf] of STATE_FIELD_CHECKS) {
+        const problem = problemOf(value[fieldName]);
+        if (problem !== null) {
+            return `${fieldName}: ${problem}`;
+        }
+    }
+    return null;
+}
 /** Return whether a value is an overlay state as the engine sends it. */
 export function isOverlayState(value) {
-    if (!isRecord(value)) {
-        return false;
-    }
-    const dragon = value["dragon"];
-    return (typeof value["is_game_running"] === "boolean" &&
-        typeof value["is_summoners_rift"] === "boolean" &&
-        isNumberOrNull(value["game_time_seconds"]) &&
-        (dragon === null || isDragonTimer(dragon)) &&
-        isArrayOf(value["objectives"], isObjectiveTimer) &&
-        isArrayOf(value["buffs"], isBuffTimer) &&
-        isArrayOf(value["inhibitors"], isInhibitorTimer) &&
-        isArrayOf(value["structures"], isLaneStructures) &&
-        isArrayOf(value["players"], isPlayerCard) &&
-        (value["numbers_window"] === null || isNumbersWindow(value["numbers_window"])) &&
-        (value["team_item_gold"] === null || isTeamItemGold(value["team_item_gold"])) &&
-        (value["team_gold"] === null || isTeamGold(value["team_gold"])) &&
-        isArrayOf(value["cooldowns"], isCooldownTimer) &&
-        isArrayOf(value["jungle_paths"], isJunglePath) &&
-        isArrayOf(value["camp_timers"], isCampTimer) &&
-        isArrayOf(value["control_wards"], isWardEstimate) &&
-        (value["minimap"] === null || isMinimapLayout(value["minimap"])) &&
-        (value["win_chance"] === null || isWinChance(value["win_chance"])) &&
-        (value["fight"] === null || isFightEstimate(value["fight"])) &&
-        isArrayOf(value["contests"], isObjectiveContest) &&
-        (value["you"] === null || isYouPanel(value["you"])) &&
-        isOverlayPreferences(value["preferences"]) &&
-        isOverlayLayout(value["layout"]) &&
-        isArrayOf(value["callouts"], isCallout));
+    return overlayStateProblem(value) === null;
 }

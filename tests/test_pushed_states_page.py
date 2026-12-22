@@ -5,6 +5,7 @@ Run with `uv run pytest -m browser`. Chromium comes from Playwright's own instal
 """
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Final
 
@@ -220,3 +221,39 @@ async def test_a_mark_the_engine_takes_shows_as_pressed_for_as_long_as_intended(
             assert await pressed.count() == 1
         await expect(pressed).to_have_count(0, timeout=2000)
         assert await page.locator('.mark-button[data-refused="true"]').count() == 0
+
+
+async def test_a_state_the_page_cannot_read_is_logged_with_the_reason(tmp_path: Path) -> None:
+    # The review of 2026-12-22, W13: an engine a build ahead of the page (a new kind of callout,
+    # say) had every state dropped without a word, and the overlay stayed blank.
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        errors: list[str] = []
+        page.on(
+            "console",
+            lambda message: errors.append(message.text) if message.type == "error" else None,
+        )
+        page.on("pageerror", lambda error: errors.append(f"uncaught: {error}"))
+        readable = quiet_state(600.0)
+        unreadable = readable.model_dump(mode="json")
+        unreadable["callouts"] = [
+            {
+                "callout_id": "new",
+                "kind": "a_kind_from_a_newer_engine",
+                "text": "x",
+                "shown_until_game_time_seconds": 660.0,
+            }
+        ]
+        for _ in range(3):
+            await page.evaluate(
+                "text => window.pushEvent('message', text)", json.dumps(unreadable)
+            )
+        await page.evaluate("window.pushEvent('message', '{not json')")
+        await page.wait_for_timeout(100)
+        # Said once for each reason, however many states come with it; twice a second otherwise.
+        assert len(errors) == 2
+        assert "callouts" in errors[0] and "item 0" in errors[0]
+        assert "not JSON" in errors[1]
+        assert not any(error.startswith("uncaught") for error in errors)
+        # The next state it can read shows as ever.
+        await push_state(page, readable)
+        await expect(page.locator("#dragon-widget")).to_be_visible()

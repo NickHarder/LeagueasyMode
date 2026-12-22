@@ -9,7 +9,7 @@
  * word from it, during a game, and the page dims its widgets: their timers stand still then, and
  * must not pass for running ones.
  */
-import { isOverlayState, } from "./state.js";
+import { isOverlayState, overlayStateProblem, } from "./state.js";
 import { applyLayout, isEditingLayout, keepWidgetsInWindow, startLayoutEditing } from "./layout.js";
 import { listenForMarks, markButtonsElement, reportClickRegions } from "./marking.js";
 import { updateRoastCard } from "./roast_card.js";
@@ -1286,18 +1286,46 @@ function render() {
     updateRoastCard(latestReceivedState?.state.is_game_running ?? false);
     reportClickRegions();
 }
+/** Return a message's text read as JSON, or why it could not be. */
+function parsedOrProblem(messageText) {
+    try {
+        const value = JSON.parse(messageText);
+        return { value, problem: null };
+    }
+    catch {
+        return { value: null, problem: "not JSON" };
+    }
+}
+// Why the last state left out could not be read, so that a reason is said once and not with
+// every state, twice a second.
+let lastLeftOutProblem = null;
+/**
+ * Say in the console that a state was left out, and why. Such a state comes from an engine of
+ * another build than this page's script; the widgets keep the last state they could read, and dim
+ * after five seconds as with a stopped engine.
+ */
+function sayStateLeftOut(problem) {
+    if (problem === lastLeftOutProblem) {
+        return;
+    }
+    lastLeftOutProblem = problem;
+    console.error(`LeagueasyMode: a state from the engine was left out, for the page cannot read it (${problem}). ` +
+        "The engine and the page's script are of different builds.");
+}
 /** Listen to the engine; the browser reconnects by itself when the stream drops. */
 function listenToEngine() {
     const stateStream = new EventSource(EVENTS_PATH);
     stateStream.addEventListener("message", (message) => {
-        const parsedState = JSON.parse(message.data);
-        if (!isOverlayState(parsedState)) {
+        const parsedState = parsedOrProblem(message.data);
+        if (!isOverlayState(parsedState.value)) {
+            sayStateLeftOut(parsedState.problem ?? overlayStateProblem(parsedState.value) ?? "unknown");
             return;
         }
+        lastLeftOutProblem = null;
         const receivedAtMilliseconds = performance.now();
-        latestReceivedState = { state: parsedState, receivedAtMilliseconds };
+        latestReceivedState = { state: parsedState.value, receivedAtMilliseconds };
         engineHeardAtMilliseconds = receivedAtMilliseconds;
-        applyLayout(parsedState.layout);
+        applyLayout(parsedState.value.layout);
         render();
     });
     stateStream.addEventListener(SIGN_OF_LIFE_EVENT, () => {
