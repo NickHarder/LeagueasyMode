@@ -68,19 +68,12 @@ NUMBER_ID_FIELDS: Final = frozenset(
     {"summonerId", "accountId", "currentAccountId", "gameId", "matchId", "reportGameId"}
 )
 # The gameflow session's game server address and the key to spectate the game: no one's name, but
-# per-game values the copy has no use for (audit DQ-08). With them, the end-of-game block's chat
-# token and chat password, which are that token. Their values become "" or 0.
+# per-game values the copy has no use for (audit DQ-08). Their values become "" or 0.
 SESSION_SECRET_FIELDS: Final = frozenset(
-    {
-        "serverIp",
-        "serverPort",
-        "observerServerIp",
-        "observerServerPort",
-        "spectatorKey",
-        "jwt",
-        "multiUserChatPassword",
-    }
+    {"serverIp", "serverPort", "observerServerIp", "observerServerPort", "spectatorKey"}
 )
+# The end-of-game block's chat token and chat password, which is that token. Blanked as well.
+CHAT_TOKEN_FIELDS: Final = frozenset({"jwt", "multiUserChatPassword"})
 # A JSON Web Token: three base64url parts, the first a JSON object's (`{"` is `eyJ`). Its payload
 # is not readable text, so no search for a name finds what it holds: the real game's id, the
 # region and the account. A string that is one is blanked; one inside other text is a leak.
@@ -438,7 +431,9 @@ def anonymize_value(
         }
     if isinstance(value, list):
         return [anonymize_value(item, field_name, identity_map) for item in value]
-    is_session_secret = field_name in SESSION_SECRET_FIELDS and isinstance(value, str | int)
+    is_session_secret = (
+        field_name in SESSION_SECRET_FIELDS or field_name in CHAT_TOKEN_FIELDS
+    ) and isinstance(value, str | int)
     is_token = isinstance(value, str) and JWT_PATTERN.fullmatch(value.strip()) is not None
     if is_session_secret or is_token:
         return "" if isinstance(value, str) else 0
