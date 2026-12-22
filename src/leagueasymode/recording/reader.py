@@ -34,12 +34,12 @@ def iter_recording_lines(recording_path: Path) -> Iterator[RecordingLine]:
         The records, the header first.
 
     Raises:
-        RecordingFormatError: The file is not a recording, is in a newer format, or has a damaged
-            line before its last.
+        RecordingFormatError: The file is not a recording, is in a newer format, has a damaged
+            line before its last, or is a compressed file cut short or damaged.
     """
     with _open_lines(recording_path) as recording_file:
         is_first_line = True
-        for line_number, raw_line in enumerate(recording_file, start=1):
+        for line_number, raw_line in enumerate(_whole_lines(recording_file, recording_path), 1):
             is_complete_line = raw_line.endswith(b"\n")
             try:
                 record = RECORDING_LINE_ADAPTER.validate_json(raw_line)
@@ -85,6 +85,32 @@ def iter_game_frames(recording_path: Path) -> Iterator[GameFrame]:
         else:
             continue
         yield GameFrame(received_at_seconds=record.received_at_seconds, payload=current_payload)
+
+
+def _whole_lines(recording_file: IO[bytes], recording_path: Path) -> Iterator[bytes]:
+    """Yield each line of an open recording, naming the recording when it cannot be decompressed.
+
+    Args:
+        recording_file: The open recording.
+        recording_path: The recording, for the error message.
+
+    Yields:
+        The lines, each with its line break but perhaps the last.
+
+    Raises:
+        RecordingFormatError: The compressed file is cut short, or is not xz data.
+    """
+    lines = iter(recording_file)
+    while True:
+        try:
+            raw_line = next(lines)
+        except StopIteration:
+            return
+        except (EOFError, lzma.LZMAError) as error:
+            raise RecordingFormatError(
+                f"{recording_path} cannot be decompressed: it is cut short or damaged"
+            ) from error
+        yield raw_line
 
 
 def _open_lines(recording_path: Path) -> IO[bytes]:

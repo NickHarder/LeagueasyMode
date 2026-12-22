@@ -219,3 +219,27 @@ def test_a_character_damaged_before_the_last_line_is_an_error(tmp_path: Path) ->
         )
     with pytest.raises(RecordingFormatError, match=r"game\.jsonl:4"):
         list(iter_recording_lines(plain_path))
+
+
+def test_a_compressed_recording_cut_short_is_refused_as_no_recording(tmp_path: Path) -> None:
+    whole_path = write_game(
+        tmp_path / "game.jsonl", snapshot_count=30, keyframe_interval_seconds=5.0
+    )
+    cut_path = tmp_path / "cut.jsonl.xz"
+    cut_path.write_bytes(whole_path.read_bytes()[:-40])
+    with pytest.raises(RecordingFormatError, match="cut short or damaged"):
+        list(iter_recording_lines(cut_path))
+
+
+def test_a_compressed_file_of_anything_else_is_refused_as_no_recording(tmp_path: Path) -> None:
+    garbage_path = tmp_path / "garbage.jsonl.xz"
+    garbage_path.write_bytes(b"not xz data at all, only its name says so\n" * 4)
+    with pytest.raises(RecordingFormatError, match="cut short or damaged"):
+        list(iter_recording_lines(garbage_path))
+
+
+@pytest.mark.parametrize("file_name", ["empty.jsonl", "empty.jsonl.xz"])
+def test_an_empty_file_is_refused_as_no_recording(tmp_path: Path, file_name: str) -> None:
+    (tmp_path / file_name).write_bytes(b"")
+    with pytest.raises(RecordingFormatError):
+        list(iter_recording_lines(tmp_path / file_name))

@@ -106,3 +106,23 @@ async def test_record_records_a_game_until_stopped(tmp_path: Path) -> None:
         recording_paths = await recording_task
     assert len(recording_paths) == 1
     assert len(list(iter_game_frames(recording_paths[0]))) == 2
+
+
+def a_compressed_recording_cut_short(tmp_path: Path) -> Path:
+    whole_path = write_recording(tmp_path, player_name="nobody in particular")
+    cut_path = tmp_path / "cut.jsonl.xz"
+    cut_path.write_bytes(whole_path.read_bytes()[:-40])
+    return cut_path
+
+
+@pytest.mark.parametrize("command", ["score", "anonymize", "replay"])
+def test_a_file_that_is_no_recording_gets_one_line_and_a_failing_exit_not_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    junk_path = tmp_path / "junk.jsonl"
+    junk_path.write_text("junk\n")
+    for unreadable_path in (junk_path, a_compressed_recording_cut_short(tmp_path)):
+        assert main([command, str(unreadable_path)]) == 1
+        error_lines = capsys.readouterr().err.splitlines()
+        assert len(error_lines) == 1
+        assert error_lines[0].startswith(f"leagueasymode: {unreadable_path}")

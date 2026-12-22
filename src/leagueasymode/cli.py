@@ -76,7 +76,11 @@ from leagueasymode.preferences import load_layout, load_preferences
 from leagueasymode.problem_report import make_problem_report
 from leagueasymode.recorder import RecorderTimings, record_games
 from leagueasymode.recording.anonymize import IdentityLeakError, anonymize_recording
-from leagueasymode.recording.file_format import COMPRESSED_SUFFIX, PLAIN_SUFFIX
+from leagueasymode.recording.file_format import (
+    COMPRESSED_SUFFIX,
+    PLAIN_SUFFIX,
+    RecordingFormatError,
+)
 from leagueasymode.recording.sender import (
     GameSender,
     finish_interrupted_recordings,
@@ -158,12 +162,28 @@ def main(arguments: Sequence[str] | None = None) -> int:
     }
     if parsed.command in commands:
         return commands[parsed.command]()
-    replay = RecordingReplay(Path(parsed.recording), speed=parsed.speed)
+    try:
+        replay = RecordingReplay(Path(parsed.recording), speed=parsed.speed)
+    except RecordingFormatError as error:
+        return _refuse_unreadable_recording(error)
     return asyncio.run(
         _until_interrupted(
             lambda stop_requested: _serve_replay(replay, parsed.port, stop_requested)
         )
     )
+
+
+def _refuse_unreadable_recording(error: RecordingFormatError) -> int:
+    """Say in one line that a file is not a recording this version can read.
+
+    Args:
+        error: What the reader found, which names the file.
+
+    Returns:
+        The exit code of a failure.
+    """
+    sys.stderr.write(f"leagueasymode: {error}\n")
+    return EXIT_FAILURE
 
 
 async def run_overlay(
@@ -554,9 +574,12 @@ def _score(recording_path: Path, settings: Settings, *, should_keep: bool) -> in
         should_keep: Whether to add the scores to the accuracy history.
 
     Returns:
-        The exit code.
+        The exit code: 1, after one line saying why, when the file is not a readable recording.
     """
-    game = read_recorded_game(recording_path, _tuning_of(settings))
+    try:
+        game = read_recorded_game(recording_path, _tuning_of(settings))
+    except RecordingFormatError as error:
+        return _refuse_unreadable_recording(error)
     game_version = game_version_of(game.client_resources.get(GAME_VERSION_PATH))
     patch_stats = asyncio.run(_load_patch_stats_once(settings, game_version))
     scores = score_game(game, patch_stats)
@@ -1044,6 +1067,8 @@ def _anonymize(recording_path: Path, output_path: Path | None) -> int:
     except IdentityLeakError as error:
         logger.error("%s", error)
         return EXIT_FAILURE
+    except RecordingFormatError as error:
+        return _refuse_unreadable_recording(error)
     logger.info("wrote %s", written_path)
     return EXIT_SUCCESS
 

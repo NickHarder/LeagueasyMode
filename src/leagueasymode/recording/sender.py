@@ -209,8 +209,13 @@ def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
                 if not is_claimed:
                     continue
                 closed.append(close_unfinished_recording(plain_path, REASON_CLOSED_LATER))
-        except (OSError, RecordingFormatError):
-            logger.warning("could not close the recording %s left open", plain_path.name)
+        except (OSError, RecordingFormatError) as error:
+            # One file that cannot be read must not stop the round: it is named, and passed over.
+            logger.warning(
+                "the recording %s left open could not be closed (%s): passed over",
+                plain_path.name,
+                type(error).__name__,
+            )
             continue
         logger.info("closed %s, which an engine had left open", plain_path.name)
     return closed

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Final
 
 import aiohttp
+import pytest
 from aiohttp import web
 
 from leagueasymode.engine import OverlayEngine
@@ -327,3 +328,37 @@ async def test_a_game_left_open_by_a_stopped_engine_is_closed_and_sent(tmp_path:
     assert set(github.puts) == {"games/game-old-anonymized.jsonl.xz"}
     assert (recordings / "game-old.jsonl.xz").exists()
     assert recent.exists()
+
+
+async def test_files_that_cannot_be_read_are_skipped_and_the_rest_of_the_round_is_sent(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    recordings = tmp_path / "recordings"
+    whole_game = write_games(recordings, ["game-whole"])[0]
+    # Left open long ago and poisoned, each in its way: cut inside a character, empty, not a
+    # recording; and a compressed one cut short.
+    cut_inside_a_character = write_unfinished_game(recordings, "game-cut", minutes_ago=30)
+    cut_inside_a_character.write_bytes(
+        cut_inside_a_character.read_bytes()
+        + '{"kind": "client_resource", "path": "/caf\u00e9'.encode()[:-1]
+    )
+    long_ago_seconds = time.time() - 30 * 60
+    os.utime(cut_inside_a_character, (long_ago_seconds, long_ago_seconds))
+    for name, file_bytes in (("game-empty.jsonl", b""), ("game-junk.jsonl", b"\xff\xfe junk\n")):
+        (recordings / name).write_bytes(file_bytes)
+        os.utime(recordings / name, (long_ago_seconds, long_ago_seconds))
+    (recordings / "game-short.jsonl.xz").write_bytes(whole_game.read_bytes()[:-40])
+    github = FakeGitHub()
+    board = StatusBoard(home_directory=tmp_path)
+    with caplog.at_level("WARNING"):
+        for _ in range(2):
+            await send_with(github, recordings, TOKEN, board)
+    assert set(github.puts) == {
+        "games/game-whole-anonymized.jsonl.xz",
+        "games/game-cut-anonymized.jsonl.xz",
+    }
+    assert sending_part(board)[1].startswith("Nothing new to send; 2 sent")
+    assert "game-empty.jsonl left open could not be closed (RecordingFormatError" in caplog.text
+    assert "game-junk.jsonl left open could not be closed (RecordingFormatError" in caplog.text
+    assert "withheld game-short.jsonl.xz" in caplog.text
+    assert json.loads((recordings / SENT_LOG_NAME).read_text())["withheld"] == ["game-short"]
