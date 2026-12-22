@@ -57,10 +57,9 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    the first game after the app started. Asking again departs from two approved plans (phase 3,
    decision 3; phase 9, decision 2), left as they are; `3be4884` undoes it. About 70 requests a game,
    as settled below; 40 from a client that refuses, about 90 from one that answers the second time.
-4. **Find what stopped the games.** The owner played after 2026-11-15 and no game came, so recording
-   or sending stopped. Likeliest: the GitHub token ended (the first game went on 2026-10-28, and the
-   instructions named no expiry). "Sending games" on the status page says so; a problem report cannot,
-   since it needs the same token. Games recorded meanwhile are kept, and go once it is renewed.
+4. **Look whether the GitHub token still holds** at the app's next start: "Sending games" on the
+   status page. It was made about 2026-10-28, the instructions named no expiry, and the app has not
+   run since about 2026-11-15, which is why no game came.
 5. **Who may build an update** (M1, S7, M2 in the review): sign it with a key held off GitHub, or
    leave it; and whether a build that does not start should be rolled back.
 6. **Say which mode is the main one.** ARAM: Mayhem is taken as such (38 of 47 games). The Rift's

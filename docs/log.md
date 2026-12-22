@@ -6,6 +6,9 @@ skill has the format.
 
 ## 2026-12-22
 
+- Why no game came after 2026-11-15 (I13): the owner had played without the app running, so nothing
+  was recorded and nothing was lost on the way. The entry below guessed at an expired token; that
+  was wrong as the cause, and stays worth a look at the next start.
 - The owner approved the night's look and wording as built, and said they had played after 2026-11-15,
   when the last game arrived. So recording or sending stopped, five weeks unseen. Not known yet
   which; the likeliest cause is a GitHub token that ended, for the setup steps never spoke of its
