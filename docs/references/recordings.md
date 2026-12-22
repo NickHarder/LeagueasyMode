@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T21:11:17Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T21:11:24Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -300,7 +300,9 @@ too. The history lists every mode, so Practice Tool games, custom games and rema
 well: their `gameType`, `gameMode` and length say so. And the player is whoever is signed in to the
 client: with another account signed in, a second one of the owner's or a guest's, that account's
 games since the first recording here are fetched and sent too, wherever they were played, and
-nothing in a copy sent or on the status page says that they are of another account.
+nothing in a copy sent or on the status page says that they are of another account. Of a guest who
+was in games recorded here, those are not only the 21 or so that the client lists: the recordings
+hold that player's lists as well, each naming up to 21 games more.
 
 **How gently.** One question at a time, at least a second apart: one for each 20 games of the list,
 two for each missed game, those the client lists before the older ones, and of each the latest
