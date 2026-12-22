@@ -9,6 +9,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from importlib import resources
 from pathlib import Path
@@ -44,7 +45,9 @@ from leagueasymode.roast.suggestions import roast_suggestions
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_HOST_NAMES: Final = frozenset({"127.0.0.1", "localhost"})
+# This machine by name, and a port after it: matched whole, so that nothing else can stand in the
+# Host beside the name ("127.0.0.1:x@evil.example").
+LOCAL_HOST_PATTERN: Final = re.compile(r"(?:127\.0\.0\.1|localhost)(?::[0-9]+)?")
 # The header the macOS app sends with a mark.
 MARK_REQUEST_HEADER: Final = "X-LeagueasyMode-Request"
 MARK_REQUEST_VALUE: Final = "mark"
@@ -601,8 +604,7 @@ async def _refuse_other_hosts(request: web.Request, handler: Handler) -> web.Str
     Returns:
         The handler's response, or 403.
     """
-    host_name = (request.host or "").rpartition(":")[0] or request.host
-    if host_name not in ALLOWED_HOST_NAMES:
+    if LOCAL_HOST_PATTERN.fullmatch(request.host) is None:
         return web.json_response({"message": "this server answers only 127.0.0.1"}, status=403)
     return await handler(request)
 
