@@ -416,22 +416,31 @@ function boxInWindow(widget) {
     const [right, down] = neededShift(widget, keptBox);
     return new DOMRect(keptBox.left + right, keptBox.top + down, keptBox.width, keptBox.height);
 }
+/** Return whether two boxes reach into the same rows of the window, one beside the other. */
+function shareRows(firstBox, secondBox) {
+    return firstBox.top < secondBox.bottom && firstBox.bottom > secondBox.top;
+}
 /**
- * Keep the callouts clear of the overview beside them: while it shows, they are no wider than the
- * room it leaves around their middle, and a longer one wraps. The room is measured, for how wide
- * both are depends on the font the computer has. It is measured from the callouts' kept place, for
- * where they are shown at the window's edge depends on their width: a width worked out from there
- * changes with each drawing. Called as the widgets are drawn.
+ * Keep the callouts clear of the overview beside them: while they reach into its rows, they are no
+ * wider than the room it leaves around their middle, and a longer one wraps. Callouts wholly above
+ * or below it stay as wide as their text. The room is measured, for how wide both are depends on
+ * the font the computer has. It is measured from the callouts' kept place and at their full width,
+ * for where they are shown and how high they are depend on their width: a width worked out from
+ * those changes with each drawing. Called as the widgets are drawn.
  */
 export function keepCalloutsBesideOverview() {
     const callouts = document.getElementById(WIDGET_ELEMENT_IDS.callouts);
     if (callouts === null) {
         return;
     }
+    callouts.style.removeProperty("--callout-max-width");
     const keptCalloutsBox = unshiftedBox("callouts");
+    const calloutsBox = boxInWindow("callouts");
     const overviewBox = boxInWindow("overview");
-    if (keptCalloutsBox === null || overviewBox === null) {
-        callouts.style.removeProperty("--callout-max-width");
+    if (keptCalloutsBox === null ||
+        calloutsBox === null ||
+        overviewBox === null ||
+        !shareRows(calloutsBox, overviewBox)) {
         return;
     }
     const middle = keptCalloutsBox.left + keptCalloutsBox.width / 2;
@@ -439,7 +448,6 @@ export function keepCalloutsBesideOverview() {
     // Near the window's right edge they are moved left to stay inside, and may take all there is.
     const room = Math.min(2 * (middle - clearOfOverview), window.innerWidth - clearOfOverview);
     if (room < NARROWEST_CALLOUT_PIXELS) {
-        callouts.style.removeProperty("--callout-max-width");
         return;
     }
     // In the callouts' own points, which their size on the overlay then scales.

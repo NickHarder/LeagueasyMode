@@ -353,8 +353,8 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
   gap: 4px;
 }
 
-/* A callout is as wide as its text, but beside the overview it wraps before it would reach it
-   (layout.ts sets the width). */
+/* A callout is as wide as its text, but callouts beside the overview wrap before they would reach
+   it (layout.ts sets the width while they do). */
 .callout {
   box-sizing: border-box;
   max-width: var(--callout-max-width, none);

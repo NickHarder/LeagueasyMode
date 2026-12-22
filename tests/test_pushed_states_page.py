@@ -572,10 +572,14 @@ async def test_the_callouts_take_the_windows_width_again_once_the_overview_is_go
     busiest = worst_case_state()
     first_callout, *_other_callouts = busiest.callouts
     long_callout = first_callout.model_copy(update={"text": LONGEST_CALLOUT_TEXT})
+    # Moved down beside the overview: in its usual place one callout is above it, and stays as wide.
+    lower = OverlayLayout(offsets={"callouts": WidgetOffset(x_share=0, y_share=0.2)})
     async with open_pushed_page(tmp_path, 1024, 768) as (page, _engine):
         # Without the callout's entrance, which moves it down by 4 points as it comes.
         await page.emulate_media(reduced_motion="reduce")
-        await push_state(page, busiest.model_copy(update={"callouts": [long_callout]}))
+        await push_state(
+            page, busiest.model_copy(update={"callouts": [long_callout], "layout": lower})
+        )
         callout = page.locator("#callouts .callout")
         one_line = await callout.bounding_box()
         await hold_details(page, is_held=True)
@@ -584,6 +588,37 @@ async def test_the_callouts_take_the_windows_width_again_once_the_overview_is_go
         assert one_line is not None and beside_the_overview is not None
         assert beside_the_overview["height"] > one_line["height"]
         assert await callout.bounding_box() == one_line
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "overview_scale", "callout_count"),
+    [(1280, 692, 1.4, 1), (1024, 768, 1.0, 2), (1512, 982, 1.6, 4)],
+)
+async def test_the_callouts_keep_their_width_while_the_overview_is_wholly_below_them(
+    tmp_path: Path, width: int, height: int, overview_scale: float, callout_count: int
+) -> None:
+    # They were as narrow as the room beside it whatever its height: at 1280 x 692 with the
+    # overview at 140%, one callout took four lines, with nothing beside it.
+    busiest = worst_case_state()
+    state = busiest.model_copy(
+        update={
+            "callouts": busiest.callouts[:callout_count],
+            "layout": OverlayLayout(scales={"overview": overview_scale}),
+        }
+    )
+    async with open_pushed_page(tmp_path, width, height) as (page, _engine):
+        await page.emulate_media(reduced_motion="reduce")
+        # With the key held and the overview turned off, the same callouts and nothing beside them.
+        await hold_details(page, is_held=True)
+        without_overview = OverlayLayout(hidden=["overview"])
+        await push_state(page, state.model_copy(update={"layout": without_overview}))
+        alone = (await widget_boxes(page))["callouts"]
+        await push_state(page, state)
+        boxes = await widget_boxes(page)
+        assert boxes["callouts"] == alone
+        # Beside it, they would run into it.
+        assert boxes["callouts"][0] < boxes["overview"][2]
+        assert boxes["callouts"][3] <= boxes["overview"][1]
 
 
 async def test_the_callouts_keep_their_width_at_the_right_edge_beside_the_overview(
