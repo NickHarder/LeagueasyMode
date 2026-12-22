@@ -475,7 +475,7 @@ async def _wait_for_game(
         is_game_answer = isinstance(payload, dict) and isinstance(payload.get("gameData"), dict)
         if is_game_answer and not _has_game_ended(payload):
             return payload
-        await _sleep_unless_stopped(timings.idle_poll_interval_seconds, stop_requested)
+        await sleep_unless_stopped(timings.idle_poll_interval_seconds, stop_requested)
     return None
 
 
@@ -503,7 +503,7 @@ async def _record_snapshots(
         last_answer_at_seconds if _has_game_ended(first_payload) else None
     )
     while True:
-        await _sleep_unless_stopped(timings.poll_interval_seconds, stop_requested)
+        await sleep_unless_stopped(timings.poll_interval_seconds, stop_requested)
         if stop_requested.is_set():
             return REASON_RECORDING_STOPPED
         payload = await game_api.fetch_all_game_data()
@@ -575,12 +575,12 @@ async def _record_client_data_at_start(
         await ask(CHAMPION_DETAILS_PATH_TEMPLATE.format(champion_id=champion_id))
     for puuid in puuids_in_game(session):
         await ask(RANKED_STATS_PATH_TEMPLATE.format(puuid=puuid))
-        await _sleep_unless_stopped(timings.lookup_pause_seconds, stop_requested)
+        await sleep_unless_stopped(timings.lookup_pause_seconds, stop_requested)
         history = await ask(MATCH_HISTORY_PATH_TEMPLATE.format(puuid=puuid))
-        await _sleep_unless_stopped(timings.lookup_pause_seconds, stop_requested)
+        await sleep_unless_stopped(timings.lookup_pause_seconds, stop_requested)
         for timeline_path in timeline_paths(recent_games_of(history, puuid), timings.lookup_rules):
             await ask(timeline_path)
-            await _sleep_unless_stopped(timings.lookup_pause_seconds, stop_requested)
+            await sleep_unless_stopped(timings.lookup_pause_seconds, stop_requested)
     return game_id_of(session)
 
 
@@ -683,7 +683,7 @@ async def _wait_for_timeline(
             )
             logger.info("saved the match timeline of game %d", game_id)
             return True
-        await _sleep_unless_stopped(timings.timeline_retry_seconds, stop_requested)
+        await sleep_unless_stopped(timings.timeline_retry_seconds, stop_requested)
     logger.warning("the match timeline of game %d did not come; recording without it", game_id)
     return False
 
@@ -826,7 +826,7 @@ def _new_recording_path(recordings_directory: Path, started_at: datetime.datetim
     raise FileExistsError(f"no free recording name for {stem} in {recordings_directory}")
 
 
-async def _sleep_unless_stopped(seconds: float, stop_requested: asyncio.Event) -> None:
+async def sleep_unless_stopped(seconds: float, stop_requested: asyncio.Event) -> None:
     """Wait for some seconds, or less if a stop is requested meanwhile.
 
     Args:

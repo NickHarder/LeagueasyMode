@@ -38,6 +38,8 @@ class NoAnswer:
 
     text: str
     is_problem: bool
+    # Whether nothing listens on the game's port: no game runs, not even one still loading.
+    is_nothing_there: bool = False
 
 
 def no_answer_of(error: BaseException) -> NoAnswer:
@@ -63,7 +65,11 @@ def no_answer_of(error: BaseException) -> NoAnswer:
             f"The secure connection to the game failed ({type(error).__name__})", is_problem=True
         )
     if isinstance(error, aiohttp.ClientConnectorError):
-        return NoAnswer("Nothing answers on the game's port: no game is running", is_problem=False)
+        return NoAnswer(
+            "Nothing answers on the game's port: no game is running",
+            is_problem=False,
+            is_nothing_there=True,
+        )
     if isinstance(error, TimeoutError):
         return NoAnswer("The game did not answer in time: it may be loading", is_problem=False)
     return NoAnswer(f"The request to the game failed ({type(error).__name__})", is_problem=True)
