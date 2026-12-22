@@ -84,6 +84,7 @@ from leagueasymode.inference.rift_map import RIFT_MAP, RiftMap
 from leagueasymode.inference.roles import assign_roles
 from leagueasymode.inference.wards import WardTracker
 from leagueasymode.inference.win_chance import WinFeatures, win_chance, win_features
+from leagueasymode.inference.you import physical_share_of_the_enemy
 from leagueasymode.jungle_starts import four_minute_side, start_side
 from leagueasymode.kept_feed import FeedTracker
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH, game_id_of
@@ -167,6 +168,7 @@ ESTIMATOR_NAMES: Final = frozenset(
     {
         "roles",
         "combat stats (yours)",
+        "damage mix (theirs)",
         "gold earned",
         "gold unspent",
         "gold band",
@@ -195,6 +197,7 @@ MEASURE_DIRECTION: Final[Mapping[str, Literal["higher", "lower"]]] = {
     "share_matched": "higher",
     "mean_chance": "higher",
     "mean_absolute_percent_error": "lower",
+    "mean_absolute_error_points": "lower",
     "mean_absolute_error_gold": "lower",
     "mean_absolute_error_experience": "lower",
     "mean_distance_units": "lower",
@@ -211,6 +214,9 @@ SCORE_DESCRIPTIONS: Final = {
     "share_matched": "{estimator}: {hit_count}/{sample_count} matched ({percent:.0f}%)",
     "mean_absolute_percent_error": (
         "{estimator}: {sample_count} moments, {value:.1f}% off on average"
+    ),
+    "mean_absolute_error_points": (
+        "{estimator}: {sample_count} minutes, {value:.0f} points off on average"
     ),
     "mean_absolute_error_gold": (
         "{estimator}: {sample_count} player-minutes, {value:.0f} gold off on average"
@@ -243,11 +249,13 @@ class EstimatorScore:
     estimator: str
     sample_count: int
     # A share from 0 to 1 for "share_correct" and "share_within_band"; a percentage for
-    # "mean_absolute_percent_error"; gold or experience for the mean absolute errors.
+    # "mean_absolute_percent_error"; percentage points for "mean_absolute_error_points"; gold or
+    # experience for the other mean absolute errors.
     value: float
     measure: Literal[
         "share_correct",
         "mean_absolute_percent_error",
+        "mean_absolute_error_points",
         "mean_absolute_error_gold",
         "mean_absolute_error_experience",
         "share_within_band",
@@ -315,10 +323,12 @@ class DetailsTimeline(RiotPayloadModel):
 
 
 class DetailsStats(RiotPayloadModel):
-    """A participant's stats in the game's details: here, only whether the game was remade."""
+    """A participant's stats in the game's details, those a score is worked out from."""
 
     # True for every participant of a remake (both recorded ones, ended at 1:15, say so).
     ended_in_early_surrender: bool = Field(default=False, alias="gameEndedInEarlySurrender")
+    physical_damage_to_champions: int = Field(default=0, alias="physicalDamageDealtToChampions")
+    magic_damage_to_champions: int = Field(default=0, alias="magicDamageDealtToChampions")
 
 
 class DetailsParticipant(RiotPayloadModel):
@@ -571,6 +581,45 @@ def score_combat_stats(game: RecordedGame, patch_stats: PatchStats | None) -> Es
         sample_count=scored_moment_count,
         value=sum(percent_errors) / len(percent_errors),
         measure="mean_absolute_percent_error",
+    )
+
+
+def score_damage_mix(game: RecordedGame, patch_stats: PatchStats | None) -> EstimatorScore | None:
+    """Score the enemy's damage mix, which says whether to buy armor or magic resist.
+
+    Args:
+        game: The recorded game.
+        patch_stats: The patch's stats; None when they cannot be had.
+
+    Returns:
+        How many percentage points the physical share shown each minute was from the one of the
+        damage they dealt to champions over the whole game, on average; None when the details hold
+        no damage of theirs or no share was shown. True damage is in neither share.
+    """
+    details = _game_details(game)
+    if details is None or not game.minute_snapshots:
+        return None
+    ally_team = game.minute_snapshots[-1].ally_team()
+    enemy_stats = [
+        participant.stats
+        for participant in details.participants
+        if TEAM_BY_ID.get(participant.team_id) not in (None, ally_team)
+    ]
+    physical_damage = sum(stats.physical_damage_to_champions for stats in enemy_stats)
+    damage = physical_damage + sum(stats.magic_damage_to_champions for stats in enemy_stats)
+    shown_shares = [
+        share
+        for snapshot in game.minute_snapshots
+        if (share := physical_share_of_the_enemy(snapshot, patch_stats)) is not None
+    ]
+    if damage == 0 or not shown_shares:
+        return None
+    dealt_share = physical_damage / damage
+    return EstimatorScore(
+        estimator="damage mix (theirs)",
+        sample_count=len(shown_shares),
+        value=sum(abs(share - dealt_share) for share in shown_shares) / len(shown_shares) * PERCENT,
+        measure="mean_absolute_error_points",
     )
 
 
@@ -1276,10 +1325,10 @@ def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[Estim
     """Score every estimator a recorded game can score.
 
     Off the Rift only the estimators the overlay uses there are scored: the combat stats, the
-    next items and the fights. The rest were built for the Rift's roles, income, lanes and
-    objectives, and the engine does not work them out elsewhere (`engine.py`); scored on the
-    owner's ARAMs they read roles 0/10 and a win chance worse than a coin flip, which would set
-    the thresholds and the fits.
+    enemy's damage mix, the next items and the fights. The rest were built for the Rift's roles,
+    income, lanes and objectives, and the engine does not work them out elsewhere (`engine.py`);
+    scored on the owner's ARAMs they read roles 0/10 and a win chance worse than a coin flip,
+    which would set the thresholds and the fits.
 
     Args:
         game: The recorded game.
@@ -1293,6 +1342,7 @@ def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[Estim
             score
             for score in [
                 score_combat_stats(game, patch_stats),
+                score_damage_mix(game, patch_stats),
                 score_next_items(game, patch_stats),
                 score_fights(game, patch_stats),
             ]
@@ -1301,7 +1351,11 @@ def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[Estim
     return [
         *(
             score
-            for score in (score_roles(game), score_combat_stats(game, patch_stats))
+            for score in (
+                score_roles(game),
+                score_combat_stats(game, patch_stats),
+                score_damage_mix(game, patch_stats),
+            )
             if score is not None
         ),
         *score_gold(game),

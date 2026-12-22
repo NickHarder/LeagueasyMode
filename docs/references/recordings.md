@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T15:18:47Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T16:38:18Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -54,7 +54,9 @@ the match timeline, which is the ground truth.
 `uv run leagueasymode score <recording>` prints how far each estimator is from the truth on one
 recorded game: the role estimator against the positions the game gave or its details recorded
 (with the positions hidden from it), the combat stats estimate against the exact stats the game
-gives for the player on this machine, once a minute, and the gold estimates of every other player
+gives for the player on this machine, once a minute, the enemy's damage mix shown each minute
+against the physical share of the damage they dealt to champions over the whole game, in percentage
+points, and the gold estimates of every other player
 against the match timeline's earned and unspent gold at the start of each minute, and every
 player's experience against the timeline's, each with how often its band holds the truth (it
 should, about 4 times in 5), each player's predicted next item at the end of each minute against
