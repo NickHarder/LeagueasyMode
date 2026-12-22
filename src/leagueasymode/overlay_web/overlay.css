@@ -20,6 +20,13 @@ body {
   cursor: default;
 }
 
+/* No word from the engine for five seconds during a game (overlay.ts): what the widgets show is as
+   old as that, and their timers stand still, so they dim and lose their colors until it is back. */
+body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overview, .minimap) {
+  opacity: 0.4;
+  filter: grayscale(1);
+}
+
 /* Centered across the whole width: a strip centered from its left edge would be held to half the
    screen and wrap its pills. */
 .strip {

@@ -171,6 +171,24 @@ async def test_the_server_stops_promptly_while_a_page_still_listens() -> None:
     assert stop_seconds < 2.0
 
 
+async def test_with_no_new_state_the_stream_sends_a_sign_of_life_the_page_can_hear() -> None:
+    # A comment keeps the connection open, but a page cannot hear it. The page takes five seconds
+    # of silence for a stopped engine, so a game whose clock stands still must not be silent.
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None), poll_interval_seconds=1
+        )
+        async with (
+            serve(create_overlay_application(engine)) as overlay_url,
+            session.get(overlay_url + "/events") as events_response,
+        ):
+            await events_response.content.readuntil(b"\n\n")
+            sign_of_life = await asyncio.wait_for(
+                events_response.content.readuntil(b"\n\n"), timeout=3
+            )
+    assert sign_of_life == b"event: alive\ndata: 1\n\n"
+
+
 def test_the_state_carries_the_players_and_the_numbers_window() -> None:
     state = compute_overlay_state(game_with_a_dragon_taken_at(400.0, 450.0))
     assert len(state.players) == 10

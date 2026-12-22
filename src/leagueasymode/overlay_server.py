@@ -70,7 +70,11 @@ class MarkRequest(BaseModel):
 # Set when the server shuts down, so that open streams end at once instead of at their next
 # keep-alive, which would hold the shutdown up for as long as that.
 SHUTTING_DOWN_KEY: Final = web.AppKey("shutting_down", asyncio.Event)
-KEEPALIVE_INTERVAL_SECONDS: Final = 15.0
+# With no new state for this long, the stream sends a sign of life. The page takes five seconds
+# without a word for a stopped engine, and a game whose clock stands still brings no new state.
+KEEPALIVE_INTERVAL_SECONDS: Final = 2.0
+# An event of its own, not a comment: a page hears events only.
+SIGN_OF_LIFE_EVENT: Final = b"event: alive\ndata: 1\n\n"
 WEB_ASSET_PACKAGE: Final = "leagueasymode.overlay_web"
 WEB_ASSETS: Final = {
     "/": ("index.html", "text/html"),
@@ -477,6 +481,9 @@ async def _stream_states(
 ) -> web.StreamResponse:
     """Send the current state, then each new one, as server-sent events until the reader leaves.
 
+    While no new state comes, a sign of life goes out every two seconds, so that the page can tell
+    a quiet engine from a stopped one.
+
     Args:
         request: The request.
         engine: The engine.
@@ -497,7 +504,7 @@ async def _stream_states(
             if new_state is not None:
                 await response.write(_event_bytes(new_state))
             elif not shutting_down.is_set():
-                await response.write(b": keepalive\n\n")
+                await response.write(SIGN_OF_LIFE_EVENT)
         return response
     except ConnectionResetError:
         return response

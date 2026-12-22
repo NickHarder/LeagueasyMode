@@ -4,6 +4,10 @@
  * The engine sends a state about twice a second. Between two, the countdown is moved on from the
  * time the last one arrived, so it ticks smoothly; it is never moved on by more than a couple of
  * seconds, so a paused or stalled game does not run its timers down.
+ *
+ * With no new state the engine sends a sign of life every two seconds. Five seconds without a
+ * word from it, during a game, and the page dims its widgets: their timers stand still then, and
+ * must not pass for running ones.
  */
 
 import {
@@ -42,6 +46,10 @@ import { updateRoastCard } from "./roast_card.js";
 import { speak } from "./speech.js";
 
 const EVENTS_PATH = "/events";
+// The stream's event that says the engine is there while it has no new state to send.
+const SIGN_OF_LIFE_EVENT = "alive";
+// With no word from the engine for this long during a game, the widgets dim.
+const ENGINE_AWAY_AFTER_MILLISECONDS = 5000;
 const RENDER_INTERVAL_MILLISECONDS = 250;
 const LONGEST_EXTRAPOLATION_SECONDS = 2;
 const MILLISECONDS_PER_SECOND = 1000;
@@ -133,6 +141,8 @@ interface ReceivedState {
 }
 
 let latestReceivedState: ReceivedState | null = null;
+// When the engine was last heard, a state or a sign of life, on this page's clock.
+let engineHeardAtMilliseconds: number | null = null;
 // Whether Tab or Option is held, as the macOS app tells the page; the details show while it is.
 let isDetailsKeyHeld = false;
 // The callouts already read aloud, so that one held back at a glance is not spoken when it shows.
@@ -1324,8 +1334,26 @@ function renderOverview(): void {
   panel.replaceChildren(teamElement("ally", allyCards), lanes, teamElement("enemy", enemyCards));
 }
 
+/**
+ * Say on the page whether the engine has gone quiet during a game, which dims the widgets
+ * (overlay.css): what they show is then as old as the engine's last word.
+ */
+function markEngineAway(nowMilliseconds: number): void {
+  const isAway =
+    latestReceivedState !== null &&
+    latestReceivedState.state.is_game_running &&
+    engineHeardAtMilliseconds !== null &&
+    nowMilliseconds - engineHeardAtMilliseconds > ENGINE_AWAY_AFTER_MILLISECONDS;
+  if (isAway) {
+    document.body.dataset["engine"] = "away";
+  } else {
+    delete document.body.dataset["engine"];
+  }
+}
+
 function render(): void {
   const nowMilliseconds = performance.now();
+  markEngineAway(nowMilliseconds);
   renderDragonWidget(nowMilliseconds);
   renderObjectivePills(nowMilliseconds);
   renderEnemyStrip(nowMilliseconds);
@@ -1345,9 +1373,14 @@ function listenToEngine(): void {
     if (!isOverlayState(parsedState)) {
       return;
     }
-    latestReceivedState = { state: parsedState, receivedAtMilliseconds: performance.now() };
+    const receivedAtMilliseconds = performance.now();
+    latestReceivedState = { state: parsedState, receivedAtMilliseconds };
+    engineHeardAtMilliseconds = receivedAtMilliseconds;
     applyLayout(parsedState.layout);
     render();
+  });
+  stateStream.addEventListener(SIGN_OF_LIFE_EVENT, () => {
+    engineHeardAtMilliseconds = performance.now();
   });
 }
 
