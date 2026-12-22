@@ -85,6 +85,7 @@ from leagueasymode.inference.roles import assign_roles
 from leagueasymode.inference.wards import WardTracker
 from leagueasymode.inference.win_chance import WinFeatures, win_chance, win_features
 from leagueasymode.jungle_starts import four_minute_side, start_side
+from leagueasymode.kept_feed import FeedTracker
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH, game_id_of
 from leagueasymode.match_timeline import (
     GameTimeline,
@@ -458,10 +459,11 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
 
 
 def _snapshots_of(recording_path: Path) -> Iterator[GameSnapshot]:
-    """Yield a recording's answers, every player on the champion they play.
+    """Yield a recording's answers, every player on the champion they play, the feed whole.
 
-    A champion in another form is given back their own, as the engine does before its estimators
-    read an answer and as the match timeline names them.
+    A champion in another form is given back their own, and a feed that a reconnect started over
+    is given what it held before, as the engine does before its estimators read an answer and as
+    the match timeline has them.
 
     Args:
         recording_path: The recording.
@@ -470,12 +472,13 @@ def _snapshots_of(recording_path: Path) -> Iterator[GameSnapshot]:
         Each answer that can be read, in order.
     """
     player_forms = PlayerFormTracker()
+    feed = FeedTracker()
     for frame in iter_game_frames(recording_path):
         try:
             answer = GameSnapshot.model_validate(frame.payload)
         except ValidationError:
             continue
-        yield player_forms.in_own_forms(answer)
+        yield feed.with_whole_feed(player_forms.in_own_forms(answer))
 
 
 def score_roles(game: RecordedGame) -> EstimatorScore | None:

@@ -52,6 +52,7 @@ from leagueasymode.inference.win_chance import (
     win_features,
 )
 from leagueasymode.inference.you import YouTracker, you_panel
+from leagueasymode.kept_feed import FeedTracker
 from leagueasymode.league_client import ClientConnector, LeagueClient
 from leagueasymode.overlay_state import (
     CooldownTimer,
@@ -119,7 +120,8 @@ def compute_overlay_state(
 
     Args:
         payload: The answer, as it came or read already, or None when no game answered. The engine
-            gives it read, with every player as themselves (`player_forms.py`).
+            gives it read, with every player as themselves (`player_forms.py`) and the game's
+            whole feed (`kept_feed.py`).
         item_catalog: The patch's items, for the item facts; None while unknown.
         patch_stats: The patch's champion and item stats, for the combat stats; None while
             unknown.
@@ -344,6 +346,7 @@ class GameTrackers:
     """What follows one game from answer to answer: made anew when a new game starts."""
 
     player_forms: PlayerFormTracker
+    feed: FeedTracker
     gold: GoldTracker
     experience: ExperienceTracker
     backs: BackTracker
@@ -365,6 +368,7 @@ class GameTrackers:
         """
         return cls(
             player_forms=PlayerFormTracker(),
+            feed=FeedTracker(),
             gold=GoldTracker(rules=tuning.gold),
             experience=ExperienceTracker(rules=tuning.experience),
             backs=BackTracker(rules=tuning.backs),
@@ -698,8 +702,13 @@ class OverlayEngine:
         )
         if is_new_game:
             self._forget_the_last_game()
-        # Every player as themselves, before anything is worked out or remembered about them.
-        snapshot = self._trackers.player_forms.in_own_forms(answer) if answer is not None else None
+        # Every player as themselves and the game's whole feed, before anything is worked out or
+        # remembered about either.
+        snapshot = (
+            self._trackers.feed.with_whole_feed(self._trackers.player_forms.in_own_forms(answer))
+            if answer is not None
+            else None
+        )
         computed_state = compute_overlay_state(
             snapshot if snapshot is not None else payload,
             self._item_catalog,
