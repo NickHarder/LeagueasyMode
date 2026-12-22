@@ -28,6 +28,7 @@ from synthetic_recordings import (
     integer_zero_pointers,
     leaves_of,
     recording_payloads,
+    synthetic_jwt,
     values_under,
     write_raw_recording,
 )
@@ -327,3 +328,34 @@ def test_a_tag_line_is_replaced_only_where_a_tag_line_is_written(tmp_path: Path)
         "tagLine": "ANON",
         "puuid": "anonymous-puuid-5",
     }
+
+
+def test_a_chat_token_is_left_out_of_the_copy(tmp_path: Path) -> None:
+    # Review A3: the end-of-game block's chat token is a JWT whose payload, in base64, names the
+    # real game, the region and the owner's account. The strict copy passed it unchanged.
+    token = synthetic_jwt({"sub": puuid_of(DEFAULT_PLAYERS[2]), "gameId": str(GAME_ID)})
+    end_of_game: JsonValue = {
+        "mucJwtDto": {"jwt": token, "targetRegion": "na1"},
+        "multiUserChatPassword": token,
+        "somewhereNew": [f"  {token}\n"],
+        "description": token,
+    }
+    source_path = write_source_recording(tmp_path, extra_payload=end_of_game)
+    copy_path = anonymize_recording(source_path, tmp_path / "anonymized.jsonl")
+    assert "eyJ" not in recording_text(copy_path)
+    assert values_under(copy_path, "jwt") == [""]
+    assert values_under(copy_path, "multiUserChatPassword") == [""]
+    assert values_under(copy_path, "somewhereNew") == [""]
+
+
+def test_a_token_inside_other_text_stops_the_strict_copy(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    token = synthetic_jwt({"sub": "someone"})
+    source_path = write_source_recording(tmp_path, extra_payload={"note": f"Bearer {token}"})
+    with pytest.raises(IdentityLeakError, match="/note: a JWT"):
+        anonymize_recording(source_path, tmp_path / "anonymized.jsonl")
+    assert not (tmp_path / "anonymized.jsonl.xz").exists()
+    anonymize_recording(source_path, tmp_path / "anonymized.jsonl", is_strict=False)
+    assert "/note" in caplog.text
+    assert token not in caplog.text

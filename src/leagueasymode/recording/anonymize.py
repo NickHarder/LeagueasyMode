@@ -16,6 +16,9 @@ player's, so it is neither collected nor replaced; and a name is replaced whole 
 player's name is written (`NAME_FIELDS`, `EVENT_NAME_FIELDS`), never under any other key, so a
 champion's alias, a skin's name or an item's required champion stays what it was.
 
+A token (a JWT) names the game and the account in base64, where no search finds them: a string that
+is one is blanked wherever it stands, and one left inside other text counts as an identity.
+
 The copy fails closed: after replacing, every string is searched again for every identity, and one
 found anywhere stops the copy before anything is written. A field this module does not know yet
 then has to be added here, rather than slipping through.
@@ -65,10 +68,24 @@ NUMBER_ID_FIELDS: Final = frozenset(
     {"summonerId", "accountId", "currentAccountId", "gameId", "matchId"}
 )
 # The gameflow session's game server address and the key to spectate the game: no one's name, but
-# per-game values the copy has no use for (audit DQ-08). Their values become "" or 0.
+# per-game values the copy has no use for (audit DQ-08). With them, the end-of-game block's chat
+# token and chat password, which are that token. Their values become "" or 0.
 SESSION_SECRET_FIELDS: Final = frozenset(
-    {"serverIp", "serverPort", "observerServerIp", "observerServerPort", "spectatorKey"}
+    {
+        "serverIp",
+        "serverPort",
+        "observerServerIp",
+        "observerServerPort",
+        "spectatorKey",
+        "jwt",
+        "multiUserChatPassword",
+    }
 )
+# A JSON Web Token: three base64url parts, the first a JSON object's (`{"` is `eyJ`). Its payload
+# is not readable text, so no search for a name finds what it holds: the real game's id, the
+# region and the account. A string that is one is blanked; one inside other text is a leak.
+JWT_PATTERN: Final = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
+JWT_LEAK: Final = "a JWT"
 # Text that Riot writes about the game itself. It is neither changed nor searched: a champion
 # called like a player is still that champion.
 GAME_CONTENT_FIELDS: Final = frozenset(
@@ -350,7 +367,9 @@ def anonymize_value(
         }
     if isinstance(value, list):
         return [anonymize_value(item, field_name, identity_map) for item in value]
-    if field_name in SESSION_SECRET_FIELDS and isinstance(value, str | int):
+    is_session_secret = field_name in SESSION_SECRET_FIELDS and isinstance(value, str | int)
+    is_token = isinstance(value, str) and JWT_PATTERN.fullmatch(value.strip()) is not None
+    if is_session_secret or is_token:
         return "" if isinstance(value, str) else 0
     if isinstance(value, str) and field_name not in GAME_CONTENT_FIELDS:
         return identity_map.replace_text(value, field_name)
@@ -378,8 +397,9 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
             for key, item in value.items()
             for leak in (
                 [f"{path}/{key} (as a key): {found}" for found in identity_map.leaks_in(key)]
+                + [f"{path}/{key} (as a key): {JWT_LEAK}" for _ in JWT_PATTERN.finditer(key)]
                 + (
-                    []
+                    _jwt_leaks(item, f"{path}/{key}")
                     if key in GAME_CONTENT_FIELDS
                     else find_identity_leaks(item, f"{path}/{key}", identity_map)
                 )
@@ -392,7 +412,10 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
             for leak in find_identity_leaks(item, f"{path}/{index}", identity_map)
         ]
     if isinstance(value, str):
-        return [f"{path}: {found}" for found in identity_map.leaks_in(value)]
+        return [
+            *(f"{path}: {found}" for found in identity_map.leaks_in(value)),
+            *_jwt_leaks(value, path),
+        ]
     # Under an identity's field every number was replaced; anywhere else only a number long
     # enough to be searched for in text is an identity, and a short one is a statistic.
     if (
@@ -401,6 +424,21 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
         and identity_map.is_searched_number(value)
     ):
         return [f"{path}: {value}"]
+    return []
+
+
+def _jwt_leaks(value: JsonValue, path: str) -> list[str]:
+    """Return a leak for a string that holds a JWT, the one search made in game content too.
+
+    Args:
+        value: The value; anything but a string holds none.
+        path: The value's own pointer.
+
+    Returns:
+        One entry, `<pointer>: a JWT`, or none.
+    """
+    if isinstance(value, str) and JWT_PATTERN.search(value):
+        return [f"{path}: {JWT_LEAK}"]
     return []
 
 
