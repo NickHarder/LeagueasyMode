@@ -44,7 +44,9 @@ python_version=$(cat "$engine_directory/python-version")
 
 plutil -lint "$contents/Info.plist"
 codesign --verify --strict --deep "$app"
-[ -s "$contents/Resources/AppIcon.icns" ] || { echo "smoke_test_app: no AppIcon.icns in the app" >&2; exit 1; }
+for resource in AppIcon.icns open_with_league.sh; do
+  [ -s "$contents/Resources/$resource" ] || { echo "smoke_test_app: no $resource in the app" >&2; exit 1; }
+done
 
 # The player's real logs' folder, where the app's engine log goes if the app does not follow the
 # home folder it is given below. The player's own app may be running and writing a log there; the

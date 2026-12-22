@@ -9,6 +9,7 @@
 #     Contents/MacOS/LeagueasyOverlay                  the app, built for release
 #     Contents/Helpers/uv                              a copy of uv: UV_BINARY, or the uv on PATH
 #     Contents/Resources/AppIcon.icns                  the icon, from Resources/AppIcon.png
+#     Contents/Resources/open_with_league.sh           what launchd runs for "Open with League"
 #     Contents/Resources/engine/leagueasymode-*.whl    the engine, with its overlay pages
 #     Contents/Resources/engine/constraints.txt        the versions uv.lock pins
 #     Contents/Resources/engine/python-version         the Python version .python-version names
@@ -100,6 +101,9 @@ done
 mkdir -p "$contents/Resources"
 iconutil -c icns "$iconset" -o "$contents/Resources/AppIcon.icns"
 rm -rf "$(dirname "$iconset")"
+
+# The app puts a copy of it beside its data when "Open with League" is turned on.
+cp "$macos_directory/Resources/open_with_league.sh" "$contents/Resources/open_with_league.sh"
 
 # Ad hoc: the inner program first, then the app, whose seal covers it and the resources.
 codesign --force --sign - "$contents/Helpers/uv"
