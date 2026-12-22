@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-11-04T13:57:59Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T05:56:29Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -78,6 +78,8 @@ sources:
     resource: ../../src/leagueasymode/cli.py
   - id: widgets
     resource: ../../overlay/web/src/overlay.ts
+  - id: layout
+    resource: ../../overlay/web/src/layout.ts
   - id: engine-status
     resource: ../../src/leagueasymode/engine_status.py
   - id: tuning
@@ -447,6 +449,19 @@ the overlay never needs Node; the compiled files are committed and CI checks the
 Between two states the countdown moves on from the time the last one arrived, by at most two
 seconds, so it ticks smoothly without running down during a pause.[^widgets]
 
+**Inside the window.** A widget's place is kept as shares of the window and its size is in points,
+so what it holds now, or a smaller window, can put part of it outside. It is then shown just
+inside, and its kept place stays as it is. The enemy strip also stays above the minimap layer while
+that is on, whether the layer has something to draw or not. Held, its details make it taller, so it
+moves up to make room for them, as far as the end of League's kill feed, and back down at a
+glance.[^layout]
+
+**Lines left out of the enemy strip.** Only when it is still taller than that room are lines left
+out, one kind at a time, in the order of `ENEMY_STRIP_DROP_ORDER`. Each enemy's own line, their
+marked spells and the buttons to mark them always stay.[^widgets] While the strip is dragged it has
+the lines that fit in its usual place, so it is dropped at a height with a place clear of League's
+HUD.[^layout]
+
 # Working without a game
 
 ```bash
@@ -466,6 +481,7 @@ Chromium against a replay (Chromium from `uv run playwright install chromium`, o
 [^objectives]: `src/leagueasymode/inference/objectives.py`
 [^overlay-server]: `src/leagueasymode/overlay_server.py`
 [^widgets]: `overlay/web/src/overlay.ts`
+[^layout]: `overlay/web/src/layout.ts`
 [^replay]: `src/leagueasymode/replay.py`
 [^patch-data]: `src/leagueasymode/patch_data.py`
 [^data-dragon]: `src/leagueasymode/data_dragon.py`

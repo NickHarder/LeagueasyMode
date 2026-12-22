@@ -219,6 +219,57 @@ def quiet_state(
     )
 
 
+def everyday_state(
+    game_time_seconds: float = 900.0,
+    preferences: OverlayPreferences | None = None,
+    layout: OverlayLayout | None = None,
+) -> OverlayState:
+    """An ordinary moment of a Rift game: every enemy seen of late, one back from base, camps down.
+
+    With the default settings, held, the enemy strip shows the fight, both gold leads, the camps,
+    five "last seen" lines and a "went back" line, as it did in the owner's recorded Rift games.
+    """
+    quiet = quiet_state(game_time_seconds, preferences, layout)
+    busiest = worst_case_state(game_time_seconds)
+    clue_places = (
+        "in the top lane",
+        "in the jungle",
+        "in the mid lane",
+        "in the bot lane",
+        "in the bot lane",
+    )
+    enemy_cards = [
+        card.model_copy(
+            update={
+                "last_clue": PositionClue(
+                    kind="jungle" if slot == 1 else "lane",
+                    game_time_seconds=game_time_seconds - 21 - slot,
+                    place=clue_places[slot],
+                    point_name=None,
+                    region="chaos_jungle" if slot == 1 else "mid_lane",
+                ),
+                "last_back": BackEstimate(
+                    shopped_at_game_time_seconds=game_time_seconds - 60,
+                    returns_at_game_time_seconds=game_time_seconds - 20,
+                )
+                if slot == 1
+                else None,
+            }
+        )
+        for slot, card in enumerate(card for card in quiet.players if card.side == "enemy")
+    ]
+    return quiet.model_copy(
+        update={
+            "players": [card for card in quiet.players if card.side == "ally"] + enemy_cards,
+            "team_item_gold": busiest.team_item_gold,
+            "team_gold": busiest.team_gold,
+            "fight": busiest.fight,
+            "camp_timers": busiest.camp_timers,
+            "minimap": busiest.minimap,
+        }
+    )
+
+
 def grandmaster_intel(league_points: int) -> PlayerIntel:
     return PlayerIntel(
         ranked=RankedStanding(

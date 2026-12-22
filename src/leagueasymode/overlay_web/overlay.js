@@ -12,7 +12,7 @@
  * must not pass for running ones.
  */
 import { isOverlayState, overlayStateProblem, } from "./state.js";
-import { applyLayout, isEditingLayout, keepWidgetsInWindow, startLayoutEditing } from "./layout.js";
+import { applyLayout, enemyStripRoomPixels, isEditingLayout, keepWidgetsInWindow, startLayoutEditing, } from "./layout.js";
 import { listenForMarks, markButtonsElement, reportClickRegions } from "./marking.js";
 import { updateRoastCard } from "./roast_card.js";
 import { speak } from "./speech.js";
@@ -912,9 +912,9 @@ function renderYouPanel() {
 function withoutEstimates(card) {
     return { ...card, gold: null, level_estimate: null, last_back: null, next_item: null, last_clue: null, location: null };
 }
-// When the enemy strip would reach the minimap layer or the window's bottom edge, these lines are
-// left out of every row, the first here first, until it fits. Last to go are what the strip
-// opens with; each enemy's own line, their marked spells and the buttons to mark them always stay.
+// When the enemy strip is taller than the room it has, these lines are left out of every row, the
+// first here first, until it fits. Last to go are what the strip opens with; each enemy's own
+// line, their marked spells and the buttons to mark them always stay.
 const ENEMY_STRIP_DROP_ORDER = [
     ".enemy-unspent",
     ".enemy-stats",
@@ -932,27 +932,16 @@ const ENEMY_STRIP_DROP_ORDER = [
     ".fight-chance",
     ".win-chance",
 ];
-// The strip keeps this far above the minimap layer, or the window's bottom edge, in pixels.
-const ENEMY_STRIP_BOTTOM_GAP_PIXELS = 8;
 /**
- * Return the lowest the enemy strip may reach, in pixels from the window's top: just above the
- * minimap layer when the strip stands over it, the window's bottom edge otherwise.
- */
-function enemyStripLowestBottomPixels(strip) {
-    const stripBox = strip.getBoundingClientRect();
-    const minimapBox = requireElement("minimap").getBoundingClientRect();
-    const isOverMinimap = minimapBox.width > 0 && stripBox.left < minimapBox.right && stripBox.right > minimapBox.left;
-    return (isOverMinimap ? minimapBox.top : window.innerHeight) - ENEMY_STRIP_BOTTOM_GAP_PIXELS;
-}
-/**
- * Leave lines out of the enemy strip until it ends above the minimap layer and inside the window.
- * With every setting that shows more turned on, five enemies' rows are taller than a 1440-point
- * window has room for under League's kill feed, and the last enemies were drawn under the minimap
- * layer or past the window's bottom edge.
+ * Leave lines out of the enemy strip until it is no taller than the room it has once moved up
+ * (`enemyStripRoomPixels`). With every setting that shows more turned on, five enemies' rows are
+ * taller than a 1440-point window has room for between League's kill feed and its minimap, and
+ * the last enemies were drawn under the minimap layer or past the window's bottom edge.
  */
 function dropLinesUntilTheEnemyStripFits(strip) {
+    const roomPixels = enemyStripRoomPixels();
     for (const lineSelector of ENEMY_STRIP_DROP_ORDER) {
-        if (strip.getBoundingClientRect().bottom <= enemyStripLowestBottomPixels(strip)) {
+        if (strip.getBoundingClientRect().height <= roomPixels) {
             return;
         }
         for (const line of strip.querySelectorAll(lineSelector)) {
@@ -1117,6 +1106,7 @@ function renderMinimap(nowMilliseconds) {
     const received = latestReceivedState;
     const gameTimeSeconds = received === null ? null : currentGameTimeSeconds(received, nowMilliseconds);
     if (received === null || !received.state.is_game_running || gameTimeSeconds === null) {
+        minimap.dataset["layer"] = "off";
         minimap.hidden = true;
         minimap.replaceChildren();
         return;
@@ -1124,10 +1114,13 @@ function renderMinimap(nowMilliseconds) {
     const state = received.state;
     // League's minimap off the Rift is another map, which the layer's places do not fit.
     if (!state.preferences.show_minimap || !state.is_summoners_rift) {
+        minimap.dataset["layer"] = "off";
         minimap.hidden = true;
         minimap.replaceChildren();
         return;
     }
+    // On for this game, also while it has nothing to draw: the enemy strip stays above it.
+    minimap.dataset["layer"] = "on";
     const layout = state.minimap ?? { scale: 1, is_flipped: false };
     minimap.style.setProperty("--minimap-scale", String(layout.scale));
     minimap.dataset["side"] = layout.is_flipped ? "left" : "right";
@@ -1302,7 +1295,7 @@ function render() {
     markEngineAway(nowMilliseconds);
     renderDragonWidget(nowMilliseconds);
     renderObjectivePills(nowMilliseconds);
-    // Before the enemy strip, which ends above the minimap layer when that shows.
+    // Before the enemy strip, which ends above the minimap layer when that is on.
     renderMinimap(nowMilliseconds);
     renderEnemyStrip(nowMilliseconds);
     renderCallouts(nowMilliseconds);
