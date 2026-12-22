@@ -24,8 +24,27 @@ RAW_SUMMONER_SPELL_PATTERN: Final = re.compile(
 SMITE_SPELL_ID: Final = "SummonerSmite"
 TELEPORT_SPELL_ID: Final = "SummonerTeleport"
 RENAMED_BASE_SPELL_IDS: Final = (SMITE_SPELL_ID, TELEPORT_SPELL_ID)
-# The game's raw name of a champion is this prefix and the champion's alias.
+# The game's raw name of a champion is this prefix and the champion's alias, or, for some
+# champions (Seraphine and Aatrox, in 10 of the 47 recorded games), "Character_<alias>_Name".
 RAW_CHAMPION_NAME_PREFIX: Final = "game_character_displayname_"
+OTHER_RAW_CHAMPION_NAME_PATTERN: Final = re.compile(r"^Character_(?P<alias>\w+)_Name$")
+
+
+def champion_alias_of(raw_champion_name: str) -> str:
+    """Return the champion's alias from the game's raw name for it, in either form.
+
+    Args:
+        raw_champion_name: The scoreboard's `rawChampionName`: "game_character_displayname_Zed"
+            or "Character_Seraphine_Name".
+
+    Returns:
+        The alias ("Zed", "Seraphine"); empty for an empty raw name, and a raw name of neither
+        form as it came.
+    """
+    other_form_match = OTHER_RAW_CHAMPION_NAME_PATTERN.match(raw_champion_name)
+    if other_form_match is not None:
+        return other_form_match.group("alias")
+    return raw_champion_name.removeprefix(RAW_CHAMPION_NAME_PREFIX)
 
 
 class RiotPayloadModel(BaseModel):
@@ -131,7 +150,8 @@ class ScoreboardPlayer(RiotPayloadModel):
     """One of the ten players, as the scoreboard shows them."""
 
     champion_name: str = Field(alias="championName")
-    # "game_character_displayname_MonkeyKing": the same in every language, unlike the name.
+    # "game_character_displayname_MonkeyKing" or "Character_Seraphine_Name": the same in every
+    # language, unlike the name.
     raw_champion_name: str = Field(default="", alias="rawChampionName")
     team: str
     position: str = ""
@@ -152,8 +172,7 @@ class ScoreboardPlayer(RiotPayloadModel):
             The alias from `rawChampionName` ("MonkeyKing" for Wukong), or the shown name when the
             raw one is missing.
         """
-        alias = self.raw_champion_name.removeprefix(RAW_CHAMPION_NAME_PREFIX)
-        return alias or self.champion_name
+        return champion_alias_of(self.raw_champion_name) or self.champion_name
 
     def is_named(self, name: str) -> bool:
         """Return whether the feed's name for someone is this player.

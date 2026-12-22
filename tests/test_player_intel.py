@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Final
 
 import aiohttp
+import pytest
 from aiohttp import web
 from pydantic import JsonValue
 
@@ -25,6 +26,7 @@ from leagueasymode.cli import run_overlay
 from leagueasymode.config import Settings
 from leagueasymode.engine import OverlayEngine, compute_overlay_state
 from leagueasymode.game_api import GameApiClient
+from leagueasymode.game_state import ScoreboardPlayer
 from leagueasymode.inference.intel import player_intel
 from leagueasymode.inference.rift_map import RIFT_MAP
 from leagueasymode.jungle_starts import FourMinuteSides, JungleStarts
@@ -640,6 +642,43 @@ async def test_cards_carry_each_players_intel_once_the_records_are_known() -> No
     assert zed_card.intel.is_off_role is True
     assert all(card.intel is not None for card in state.players)
     assert compute_overlay_state(all_game_data(600.0)).players[0].intel is None
+
+
+@pytest.mark.parametrize(
+    ("raw_champion_name", "alias"),
+    [
+        ("game_character_displayname_MonkeyKing", "MonkeyKing"),
+        # The form 10 of the 47 recorded games send, for Seraphine (9) and Aatrox (1).
+        ("Character_Seraphine_Name", "Seraphine"),
+        ("Character_Aatrox_Name", "Aatrox"),
+        ("", "Shown Name"),
+    ],
+)
+def test_a_champions_alias_is_read_from_either_form_of_the_raw_name(
+    raw_champion_name: str, alias: str
+) -> None:
+    player = ScoreboardPlayer.model_validate(
+        {"championName": "Shown Name", "rawChampionName": raw_champion_name, "team": "ORDER"}
+    )
+    assert player.champion_alias() == alias
+
+
+async def test_a_champion_named_in_the_other_raw_form_gets_their_record() -> None:
+    async with (
+        serve(fake_league_client([], set())) as client_url,
+        aiohttp.ClientSession() as session,
+    ):
+        client = LeagueClient(session, client_url, password="", tls_context=None)
+        records = await load_player_records(client, {}, pause_seconds=0.0)
+    payload = all_game_data(600.0)
+    assert isinstance(payload, dict) and isinstance(payload["allPlayers"], list)
+    zed_payload = payload["allPlayers"][DEFAULT_PLAYERS.index(ZED)]
+    assert isinstance(zed_payload, dict)
+    zed_payload["rawChampionName"] = "Character_Zed_Name"
+    state = compute_overlay_state(payload, player_records=records)
+    zed_card = next(card for card in state.players if card.champion_name == "Zed")
+    assert zed_card.intel is not None
+    assert zed_card.intel.champion_game_count == 3
 
 
 async def test_the_engine_looks_the_players_up_when_a_game_starts() -> None:
