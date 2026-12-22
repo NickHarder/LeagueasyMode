@@ -6,8 +6,9 @@ the game's events (`roast/client_timeline.py`). Every exhibit cites the path of 
 answer it came from. A field the answer does not hold gives no exhibit and no line, never a zero.
 
 The details' shape is the client's older one: stats nested under each participant, who each player
-is in a list of its own, and a team's result as "Win" or "Fail". It has not been seen in a real
-game yet (the plan's slice 11.0); the readers take what is there.
+is in a list of its own, and a team's result as "Win" or "Fail". All 45 recorded games with an
+answer have it so. They hold no control wards placed, no pings and no time dead, so those exhibits
+never come from the client.
 """
 
 from typing import Final

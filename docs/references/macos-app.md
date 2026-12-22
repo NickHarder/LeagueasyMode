@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check and open at login, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T16:43:47Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T16:46:51Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -359,10 +359,10 @@ The question it answers: does macOS let the overlay draw over League cleanly?
    `~/Library/Application Support/LeagueasyMode/recordings/`; run
    `uv run leagueasymode anonymize <recording>` on it.
 
-The first recordings also settle what this project has assumed and not yet seen: the lockfile's
-place, that Riot's root certificate verifies both the game and the client, the event names and
-whether `KillerName` holds a game name or a Riot ID, and whether the client serves
-`/lol-match-history/v1/game-timelines/<game id>`.
+The recorded games settled what this project had assumed: the lockfile's place, that Riot's root
+certificate verifies both the game and the client, the event names, that the client serves
+`/lol-match-history/v1/game-timelines/<game id>`, and that `KillerName` holds the scoreboard's
+`summonerName`, which is their champion's name.
 
 [^panel]: `overlay/macos/Sources/LeagueasyOverlay/OverlayPanel.swift`
 [^hotkey]: `overlay/macos/Sources/LeagueasyOverlay/GlobalHotKey.swift`

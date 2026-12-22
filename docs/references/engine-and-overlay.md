@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T16:43:47Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T16:46:51Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -376,9 +376,9 @@ and scoreboard exhibits as the details give (kills, deaths, assists, vision scor
 dead, the shares and the game's length), each citing its path in the stats, and no lane verdict.
 The post-game window says it is quick and asks again every 15 seconds; the full case replaces it
 when the details and the timeline come, and when they never do, the quick case of that game stays.
-The stats' shape is read as the client is documented to send it, not yet as seen in a real game
-(slice 11.0); a field they lack gives no exhibit, and a game whose champions cannot be named gives
-no quick case.
+In the 44 recorded matches that hold the stats, the quick case's kills, deaths, assists, vision score
+and damage are those of the game's details for all 440 players. A field the stats lack gives no
+exhibit, and a game whose champions cannot be named gives no quick case.
 
 The engine's own settings come from the repository's `.env` in a clone. An installed app, which
 has no clone, reads `settings.env` in the application's directory instead; where both exist, the

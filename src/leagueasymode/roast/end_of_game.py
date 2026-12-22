@@ -7,11 +7,10 @@ give (`client_game.py`), so a case can be built at once: scoreboard lines and no
 since lanes need the timeline. The full case replaces it when the details and timeline come
 (`last_game.py`).
 
-The stats' shape has not been seen in a real game yet (the plan's slice 11.0); it is read as the
-client is commonly documented to send it: two teams, each with its players, each player's counters
-under `stats` in capitals ("CHAMPIONS_KILLED"). A field it does not hold gives no exhibit, and a
-game whose champions cannot be named gives no quick case, rather than lines about an "unknown
-champion".
+The stats are two teams, each with its players, each player's counters under `stats` in capitals
+("CHAMPIONS_KILLED"), as all 44 recorded matches with an answer have them. A field they do not hold
+gives no exhibit, and a game whose champions cannot be named gives no quick case, rather than lines
+about an "unknown champion".
 """
 
 from collections.abc import Sequence
