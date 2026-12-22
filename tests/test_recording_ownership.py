@@ -201,6 +201,15 @@ def test_a_stop_while_a_leftover_is_compressed_leaves_no_half_recording_under_it
     assert sorted(path.name for path in tmp_path.iterdir()) == [RECORDING_NAME + ".xz"]
 
 
+def test_an_empty_leftover_is_removed_and_never_becomes_a_recording_that_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    # What a full disk left where not even a recording's first line fitted.
+    (tmp_path / RECORDING_NAME).touch()
+    assert finish_interrupted_recordings(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_a_half_compressed_recording_beside_its_plain_file_is_made_again_from_it(
     tmp_path: Path,
 ) -> None:

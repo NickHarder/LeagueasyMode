@@ -144,7 +144,8 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
     The compressed file gets its name only when it is complete (`writer.compress_recording`), so
     a stop in the middle leaves the plain file and nothing under the recording's name. A
     compressed file found beside its plain file is made again from it: the plain file holds
-    all there is, and the other may be one cut short before this was so.
+    all there is, and the other may be one cut short before this was so. An empty plain file,
+    as a full disk leaves one, holds no game: it is removed, not made a recording nothing reads.
 
     Args:
         directory: The recordings' folder.
@@ -161,6 +162,10 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
                 logger.info("left %s alone: a running engine is writing it", plain_path.name)
                 continue
             try:
+                if plain_path.stat().st_size == 0:
+                    plain_path.unlink()
+                    logger.info("removed %s, which holds nothing", plain_path.name)
+                    continue
                 finished.append(compress_recording(plain_path))
             except OSError as error:
                 # A leftover that cannot be finished now (a full disk) must not keep the engine

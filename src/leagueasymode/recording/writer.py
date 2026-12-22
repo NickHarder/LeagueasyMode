@@ -202,8 +202,14 @@ class RecordingWriter:
             self._file.close()
 
     def abandon(self) -> None:
-        """Close the file and leave it uncompressed, as a crash would."""
-        self._file.close()
+        """Close the file and leave it uncompressed, as a crash would; never raises for the disk.
+
+        What a full disk did not take is still in the file's buffer, so closing the file writes
+        it again and fails again. The file is closed all the same, and the lock let go of; the
+        write that failed first has raised its own error.
+        """
+        with contextlib.suppress(OSError):
+            self._file.close()
 
     def _require_started(self) -> None:
         """Refuse to write a record before the first line.

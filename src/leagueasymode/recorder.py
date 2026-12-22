@@ -399,14 +399,15 @@ async def _record_until_game_over(
         await recording.finish(REASON_RECORDING_CANCELLED)
         raise
     except Exception as error:
-        # Whatever starts the recorder again finds this recording closed, not held open.
-        await recording.close_after_error()
+        # Said first, so that nothing the closing runs into can leave "Recording this game".
         recording.note(
             "recording",
             "problem",
             f"Recording {recording_path.name} stopped on an error ({type(error).__name__}); "
             "it starts again by itself",
         )
+        # Whatever starts the recorder again finds this recording closed, not held open.
+        await recording.close_after_error()
         raise
 
 
