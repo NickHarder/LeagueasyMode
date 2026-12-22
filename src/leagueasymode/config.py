@@ -5,6 +5,7 @@ the setting's default, and says what was refused: the macOS app starts the engin
 there to read an error, and a typing mistake must not cost the player the overlay.
 """
 
+import difflib
 import logging
 import re
 import sys
@@ -458,8 +459,8 @@ class LoadedSettings:
 def load_settings(settings_files: tuple[Path, ...] = SETTINGS_FILES) -> LoadedSettings:
     """Read the settings, each refused value left at its default and named.
 
-    With a refused value that says where games go, or a settings file that cannot be read and may
-    have turned sending off, the settings send no game.
+    With a refused value that says where games go, a misspelled name that may be meant to, or a
+    settings file that cannot be read and may have turned sending off, the settings send no game.
 
     Args:
         settings_files: The files to read, a later one winning over an earlier one.
@@ -478,7 +479,11 @@ def load_settings(settings_files: tuple[Path, ...] = SETTINGS_FILES) -> LoadedSe
     except ValidationError as error:
         settings = _ForgivingSettings(_env_file=readable_files)
         value_problems = _value_problems(error)
-    problems = (*unreadable_file_problems, *value_problems)
+    problems = (
+        *unreadable_file_problems,
+        *value_problems,
+        *_empty_name_problems(readable_files),
+    )
     if not any(problem.stops_sending for problem in problems):
         return LoadedSettings(settings=settings, problems=problems)
     return LoadedSettings(
@@ -522,24 +527,64 @@ def _value_problems(error: ValidationError) -> tuple[SettingProblem, ...]:
     problems: list[SettingProblem] = []
     for refusal in error.errors(include_url=False, include_input=False, include_context=False):
         field_name = str(refusal["loc"][0]) if refusal["loc"] else ""
-        is_unknown_name = refusal["type"] == UNKNOWN_NAME_ERROR
+        if refusal["type"] == UNKNOWN_NAME_ERROR:
+            problems.append(_unknown_name_problem(field_name))
+            continue
         stops_sending = field_name in SENDING_FIELDS
         problems.append(
             SettingProblem(
                 name=ENVIRONMENT_PREFIX + field_name.upper(),
-                reason=(
-                    "no setting has this name"
-                    if is_unknown_name
-                    else refusal["msg"].removeprefix(CHECK_MESSAGE_PREFIX)
-                ),
-                consequence=(
-                    "no game is sent"
-                    if stops_sending
-                    else "it is passed over"
-                    if is_unknown_name
-                    else "its default is used"
-                ),
+                reason=refusal["msg"].removeprefix(CHECK_MESSAGE_PREFIX),
+                consequence="no game is sent" if stops_sending else "its default is used",
                 stops_sending=stops_sending,
             )
         )
     return tuple(problems)
+
+
+def _unknown_name_problem(field_name: str) -> SettingProblem:
+    """Return the problem of a name that is no setting's.
+
+    A misspelled name stands for the setting it is closest to, so that one meant to turn sending
+    off does not leave it on.
+
+    Args:
+        field_name: The name without its prefix, in lower case.
+
+    Returns:
+        The problem.
+    """
+    meant_field_names = difflib.get_close_matches(field_name, Settings.model_fields, n=1)
+    stops_sending = not SENDING_FIELDS.isdisjoint(meant_field_names)
+    return SettingProblem(
+        name=ENVIRONMENT_PREFIX + field_name.upper(),
+        reason="no setting has this name",
+        consequence="no game is sent" if stops_sending else "it is passed over",
+        stops_sending=stops_sending,
+    )
+
+
+def _empty_name_problems(settings_files: tuple[Path, ...]) -> tuple[SettingProblem, ...]:
+    """Return the misspelled names left empty that may be meant to turn sending off.
+
+    Reading the settings drops an empty value, its name with it, so no check sees these.
+
+    Args:
+        settings_files: The files to look in, each of them readable.
+
+    Returns:
+        The problems; a name closest to any other setting changes nothing and is none.
+    """
+    source = DotEnvSettingsSource(Settings, env_file=settings_files, env_ignore_empty=False)
+    prefix = ENVIRONMENT_PREFIX.lower()
+    empty_field_names = [
+        variable_name.removeprefix(prefix)
+        for variable_name, value in source.env_vars.items()
+        if variable_name.startswith(prefix) and not value
+    ]
+    problems = [
+        _unknown_name_problem(field_name)
+        for field_name in empty_field_names
+        if field_name not in Settings.model_fields
+    ]
+    return tuple(problem for problem in problems if problem.stops_sending)

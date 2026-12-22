@@ -217,6 +217,34 @@ def test_each_refused_setting_takes_its_default_and_the_others_stay(tmp_path: Pa
     assert not any(problem.stops_sending for problem in loaded.problems)
 
 
+@pytest.mark.parametrize(
+    ("line", "sends_to"),
+    [
+        ("LEAGUEASYMODE_SEND_GAMES=", ""),
+        ("LEAGUEASYMODE_SEND_GAME_TO=owner/games", ""),
+        ("LEAGUEASYMODE_GITHUB_API_URL=https://github.example.com", ""),
+        # Closest to the game's address and the log level, which say nothing of where games go.
+        ("LEAGUEASYMODE_GAME_API_BASE_UR=http://127.0.0.1:2998", DEFAULT_SEND_GAMES_TO),
+        ("LEAGUEASYMODE_LOG_LEVLE=DEBUG", DEFAULT_SEND_GAMES_TO),
+    ],
+)
+def test_a_misspelled_name_sends_nothing_when_it_may_be_the_one_that_says_where_games_go(
+    tmp_path: Path, line: str, sends_to: str
+) -> None:
+    loaded = loaded_from(tmp_path, line)
+    assert loaded.settings.send_games_to == sends_to
+    assert [problem.stops_sending for problem in loaded.problems] == [sends_to == ""]
+    assert loaded.problems[0].describe() == f"{line.partition('=')[0]}: no setting has this name"
+
+
+def test_an_empty_name_that_is_no_setting_and_says_nothing_of_sending_is_no_problem(
+    tmp_path: Path,
+) -> None:
+    loaded = loaded_from(tmp_path, "LEAGUEASYMODE_LOG_LEVLE=", "OTHER_SEND_GAMES_TO=")
+    assert loaded.problems == ()
+    assert loaded.settings.send_games_to == DEFAULT_SEND_GAMES_TO
+
+
 def test_settings_with_nothing_refused_load_as_they_are(tmp_path: Path) -> None:
     loaded = loaded_from(tmp_path, "LEAGUEASYMODE_POLL_INTERVAL_SECONDS=0.25")
     assert loaded.settings.poll_interval_seconds == 0.25
