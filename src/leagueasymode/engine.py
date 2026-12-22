@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Final, Self
 
@@ -57,6 +57,7 @@ from leagueasymode.overlay_state import (
     PositionEstimate,
 )
 from leagueasymode.patch_data import GAME_VERSION_PATH, ITEMS_PATH, ItemCatalog, game_version_of
+from leagueasymode.player_forms import PlayerIdentity, champions_by_identity
 from leagueasymode.player_intel import (
     DEFAULT_PAUSE_SECONDS,
     PlayerRecord,
@@ -356,21 +357,26 @@ class GameTrackers:
 
 @dataclass(frozen=True)
 class GameSeen:
-    """The game the engine last had an answer from: its clock then, and who played in it."""
+    """The game the engine last had an answer from: its clock then, and who played what in it."""
 
     game_time_seconds: float
-    # Each player's team, champion and name; empty while the loading screen names nobody.
-    player_names: frozenset[str]
+    # Each player's champion, by who they are; empty while the loading screen names nobody.
+    champion_by_player: Mapping[PlayerIdentity, str]
 
-    def is_another_game_than(self, snapshot: GameSnapshot) -> bool:
+    def is_another_game_than(self, snapshot: GameSnapshot, *, is_after_a_silence: bool) -> bool:
         """Return whether an answer is from another game than this one.
 
-        A game that stopped answering for a while and comes back has the same players and a
-        clock that went on. Another game's clock starts over, or, when the overlay first sees it
-        later than it saw the last, has other players.
+        Another game's clock starts over, or, when the overlay first sees it later than it saw
+        the last, fewer than half of its players were in the last. Half, because one game's
+        players change a little: a bot added in the Practice Tool is one more, and a champion in
+        another form (`player_forms.py`) is a player on another champion. A champion says nothing
+        while the game keeps answering, since no other game can start then; after a silence it
+        tells a game from the same people's next one.
 
         Args:
             snapshot: The answer.
+            is_after_a_silence: Whether the game had stopped answering for long enough to count
+                as over.
 
         Returns:
             Whether the answer is a new game's.
@@ -378,26 +384,17 @@ class GameSeen:
         has_clock_started_over = (
             snapshot.game_data.game_time_seconds < self.game_time_seconds - NEW_GAME_SLACK_SECONDS
         )
-        player_names = _player_names_of(snapshot)
-        has_other_players = (
-            bool(player_names) and bool(self.player_names) and player_names != self.player_names
+        champions_now = champions_by_identity(snapshot)
+        known_player_count = sum(
+            1
+            for player, champion in champions_now.items()
+            if player in self.champion_by_player
+            and (not is_after_a_silence or self.champion_by_player[player] == champion)
+        )
+        has_other_players = bool(self.champion_by_player) and known_player_count * 2 < len(
+            champions_now
         )
         return has_clock_started_over or has_other_players
-
-
-def _player_names_of(snapshot: GameSnapshot) -> frozenset[str]:
-    """Return each player of an answer by team, champion and name, to tell two games apart.
-
-    Args:
-        snapshot: The answer.
-
-    Returns:
-        One text per player; empty on the loading screen.
-    """
-    return frozenset(
-        f"{player.team}:{player.champion_alias()}:{player.riot_id or player.summoner_name}"
-        for player in snapshot.players
-    )
 
 
 class OverlayEngine:
@@ -663,7 +660,10 @@ class OverlayEngine:
             self.status.note_no_answer(no_answer)
         snapshot = _snapshot_or_none(payload)
         is_new_game = snapshot is not None and (
-            self._game_seen is None or self._game_seen.is_another_game_than(snapshot)
+            self._game_seen is None
+            or self._game_seen.is_another_game_than(
+                snapshot, is_after_a_silence=not self._current_state.is_game_running
+            )
         )
         if is_new_game:
             self._forget_the_last_game()
@@ -705,8 +705,8 @@ class OverlayEngine:
             self._unanswered_poll_count = 0
             self._game_seen = GameSeen(
                 game_time_seconds=snapshot.game_data.game_time_seconds,
-                player_names=_player_names_of(snapshot)
-                or (self._game_seen.player_names if self._game_seen is not None else frozenset()),
+                champion_by_player=champions_by_identity(snapshot)
+                or (self._game_seen.champion_by_player if self._game_seen is not None else {}),
             )
         self._last_payload = payload if answer_state.is_game_running else None
         if answer_state.is_game_running and (
