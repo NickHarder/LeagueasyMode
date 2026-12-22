@@ -239,8 +239,8 @@ soon as a new game starts, and lookups still running for them are stopped, so th
 start at once. While the client gives no record at all, as when it lists no game yet, it is found
 and asked again every 20 seconds for as long as the game answers; the records a game has already
 stay on screen meanwhile, as after a reconnect. The shapes read are the client's as other tools
-describe them, and the recorder keeps each answer so that the first recorded game confirms
-them.[^player-intel]
+describe them, and the recorded games hold real answers in them, for the other players
+too.[^player-intel]
 
 # The local server
 
