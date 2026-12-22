@@ -284,7 +284,9 @@ class IdentityMap:
             Each long number and its pseudonym.
         """
         for number_id, pseudonym_number in self.number_pseudonyms.items():
-            if self.is_searched_number(number_id):
+            # Checked here and not through `is_searched_number`: this runs for every string of a
+            # recording, and the call alone doubled the time a copy takes.
+            if len(str(number_id)) >= SHORTEST_SEARCHED_NUMBER_DIGITS:
                 yield number_id, pseudonym_number
 
 
