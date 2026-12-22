@@ -3,6 +3,7 @@
 import datetime
 import errno
 import fcntl
+import hashlib
 import lzma
 import os
 import signal
@@ -326,3 +327,54 @@ def test_an_unfinished_anonymized_copy_is_no_leftover_and_never_replaces_the_who
     assert finish_interrupted_recordings(tmp_path) == []
     assert snapshot_count_of(whole_compressed_path) == 100
     assert snapshot_count_of(tmp_path / copy_name) == 5
+
+
+# Another engine closing a leftover, killed by the system the moment it has written so many bytes
+# to any one file: a kill in the middle of the write, wherever that write goes.
+CLOSING_ENGINE: Final = """
+import resource, signal, sys
+from pathlib import Path
+from leagueasymode.recording.writer import close_unfinished_recording
+
+signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+most_bytes = int(sys.argv[2])
+resource.setrlimit(resource.RLIMIT_FSIZE, (most_bytes, most_bytes))
+close_unfinished_recording(Path(sys.argv[1]), "closed later")
+"""
+
+
+def test_a_kill_while_a_leftover_is_closed_costs_nothing_of_the_game(tmp_path: Path) -> None:
+    plain_path = tmp_path / RECORDING_NAME
+    recording_writer = RecordingWriter(plain_path)
+    recording_writer.write_started(STARTED_AT, "test", 0.5)
+    for index in range(50):
+        # Text that does not compress, so that whatever is written passes the limit.
+        payload_text = hashlib.shake_256(str(index).encode()).hexdigest(1000)
+        recording_writer.write_snapshot(index * 0.5, {"text": payload_text})
+    recording_writer.abandon()
+    leftover_bytes = plain_path.read_bytes()
+    killed = subprocess.run(  # noqa: S603  the test's own interpreter and script
+        [sys.executable, "-c", CLOSING_ENGINE, str(plain_path), "20000"], check=False, timeout=30
+    )
+    assert killed.returncode == -signal.SIGXFSZ
+    assert plain_path.read_bytes() == leftover_bytes
+    assert not plain_path.with_name(RECORDING_NAME + ".xz").exists()
+    # The next engine closes it whole, and nothing of the first try stays.
+    make_old(plain_path)
+    closed = close_stale_recordings(tmp_path, time.time())
+    assert [snapshot_count_of(path) for path in closed] == [50]
+    assert [path.name for path in tmp_path.iterdir()] == [RECORDING_NAME + ".xz"]
+
+
+def test_a_leftover_that_cannot_be_closed_leaves_no_half_file_on_the_full_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plain_path = write_leftover(tmp_path)
+
+    def fail_to_write(_file: lzma.LZMAFile, _chunk: bytes) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(lzma.LZMAFile, "write", fail_to_write)
+    make_old(plain_path)
+    assert close_stale_recordings(tmp_path, time.time()) == []
+    assert [path.name for path in tmp_path.iterdir()] == [RECORDING_NAME]

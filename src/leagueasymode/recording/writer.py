@@ -20,7 +20,7 @@ import logging
 import lzma
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import IO, Final, TextIO
 
@@ -296,16 +296,35 @@ def compress_recording(plain_path: Path) -> Path:
     Returns:
         The compressed recording's path.
     """
+    with plain_path.open("rb") as plain_file:
+        return _replace_with_compressed(plain_path, iter(lambda: plain_file.read(1 << 20), b""))
+
+
+def _replace_with_compressed(plain_path: Path, chunks: Iterable[bytes]) -> Path:
+    """Write a recording's compressed file, then remove its plain one.
+
+    The compressed file is written beside the plain one and gets its name only when it is whole;
+    until then the plain file is not touched. When the write fails, what there is of it is
+    removed: a full disk is not made fuller.
+
+    Args:
+        plain_path: The `.jsonl` recording.
+        chunks: What the compressed file holds.
+
+    Returns:
+        The compressed recording's path.
+    """
     stem = plain_path.name.removesuffix(PLAIN_SUFFIX)
     compressed_path = plain_path.with_name(stem + COMPRESSED_SUFFIX)
     partial_path = compressed_path.with_name(compressed_path.name + ".partial")
-    with (
-        plain_path.open("rb") as plain_file,
-        lzma.open(partial_path, "wb", preset=XZ_PRESET) as compressed_file,
-    ):
-        for chunk in iter(lambda: plain_file.read(1 << 20), b""):
-            compressed_file.write(chunk)
-    partial_path.replace(compressed_path)
+    try:
+        with lzma.open(partial_path, "wb", preset=XZ_PRESET) as compressed_file:
+            for chunk in chunks:
+                compressed_file.write(chunk)
+        partial_path.replace(compressed_path)
+    except BaseException:
+        partial_path.unlink(missing_ok=True)
+        raise
     plain_path.unlink()
     return compressed_path
 
@@ -315,6 +334,7 @@ def close_unfinished_recording(plain_path: Path, reason: str) -> Path:
 
     The recording keeps every whole line; a last line cut part way is dropped. One with no last
     line gets one, at the time of its last record, saying why; then it is compressed like any.
+    The plain file is never written to: a kill part way leaves it as it was, to close again.
 
     Args:
         plain_path: The open `.jsonl` recording, which nothing writes any more.
@@ -329,8 +349,7 @@ def close_unfinished_recording(plain_path: Path, reason: str) -> Path:
     records = list(iter_recording_lines(plain_path))
     written_bytes = plain_path.read_bytes()
     whole_lines = written_bytes[: written_bytes.rfind(b"\n") + 1]
-    plain_path.write_bytes(whole_lines + _ending_line(records, reason))
-    return compress_recording(plain_path)
+    return _replace_with_compressed(plain_path, [whole_lines, _ending_line(records, reason)])
 
 
 def _ending_line(records: list[RecordingLine], reason: str) -> bytes:
