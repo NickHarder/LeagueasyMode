@@ -6,11 +6,14 @@ Every name, number and id is made up. That the client answers for the player her
 and beyond the first page, is not from a recording: the stand-in does what other tools report.
 """
 
+import contextlib
 import datetime
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Final
 
+import pytest
 from aiohttp import web
 from pydantic import JsonValue
 
@@ -318,3 +321,13 @@ def page_path(first_index: int, player: str = OWN_PUUID) -> str:
         f"/lol-match-history/v1/products/lol/{player}/matches"
         f"?begIndex={first_index}&endIndex={first_index + GAMES_A_PAGE}"
     )
+
+
+@contextlib.contextmanager
+def time_zone(zone_name: str) -> Iterator[None]:
+    """Put this machine in a time zone: the status page says days as the player's clock has them."""
+    with pytest.MonkeyPatch.context() as environment:
+        environment.setenv("TZ", zone_name)
+        time.tzset()
+        yield
+    time.tzset()

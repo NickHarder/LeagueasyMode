@@ -5,7 +5,7 @@ import contextlib
 import datetime
 import json
 import lzma
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -20,7 +20,7 @@ from leagueasymode.engine_status import EngineStatus
 from leagueasymode.league_client import ClientCredentials
 from leagueasymode.missed_games import MissedGamesTimings
 from local_servers import serve, unused_local_url
-from match_history_client import PlayedGame, StandInLeagueClient, history_identities
+from match_history_client import PlayedGame, StandInLeagueClient, history_identities, time_zone
 from test_engine_status import part_of
 from test_sender import REPOSITORY, TOKEN, FakeGitHub, write_games
 
@@ -39,6 +39,12 @@ MISSED_COPIES: Final = [
 RECORDED_NAME: Final = "game-2026-11-14T18-00-21Z"
 FETCHED_WORDS: Final = "Fetched 3 games played without the app since 14 November"
 FAST_TIMINGS: Final = MissedGamesTimings(look_seconds=0.05, question_pause_seconds=0.0)
+
+
+@pytest.fixture(autouse=True)
+def a_machine_in_utc() -> Iterator[None]:
+    with time_zone("UTC"):
+        yield
 
 
 class RunningApp:

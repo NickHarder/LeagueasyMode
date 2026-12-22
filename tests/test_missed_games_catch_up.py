@@ -6,7 +6,7 @@ import datetime
 import errno
 import itertools
 import time
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -35,6 +35,7 @@ from match_history_client import (
     details_path_of,
     history_identities,
     page_path,
+    time_zone,
     timeline_path_of,
 )
 
@@ -52,6 +53,12 @@ FIRST_GAME: Final = PlayedGame(5210000001, FIRST_START - datetime.timedelta(seco
 # How many times a test looks, 5 ms apart, for what it waits for.
 WAIT_STEPS: Final = 2000
 SUMMONER_PATH: Final = "/lol-summoner/v1/current-summoner"
+
+
+@pytest.fixture(autouse=True)
+def a_machine_in_utc() -> Iterator[None]:
+    with time_zone("UTC"):
+        yield
 
 
 def games_since(first: PlayedGame, count: int) -> list[PlayedGame]:
@@ -312,6 +319,17 @@ async def test_a_history_that_does_not_go_back_far_enough_says_so(tmp_path: Path
             "Fetched 4 games played without the app since 28 October; the League client lists"
             " no game before 4 November"
         )
+
+
+async def test_a_day_is_the_one_the_player_had(tmp_path: Path) -> None:
+    client = StandInLeagueClient([FIRST_GAME])
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded(machine.recordings, FIRST_GAME)
+        # Noon in UTC on 28 October is past midnight in Auckland.
+        with time_zone("Pacific/Auckland"):
+            async with running(machine.fetcher()):
+                await until(lambda: machine.part()[0] == "ok")
+        assert machine.part()[1] == "No game was played without the app since 29 October"
 
 
 async def test_a_player_without_recordings_has_nothing_swept_but_what_comes_after(
