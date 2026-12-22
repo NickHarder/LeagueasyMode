@@ -264,6 +264,8 @@ export interface NumbersWindow {
   readonly ally_dead_count: number;
   readonly enemy_dead_count: number;
   readonly ends_at_game_time_seconds: number;
+  /** When each dead enemy is back, soonest first. */
+  readonly enemies_back_at_game_time_seconds: readonly number[];
 }
 
 export type CalloutKind =
@@ -837,7 +839,8 @@ export function isNumbersWindow(value: unknown): value is NumbersWindow {
     isRecord(value) &&
     typeof value["ally_dead_count"] === "number" &&
     typeof value["enemy_dead_count"] === "number" &&
-    typeof value["ends_at_game_time_seconds"] === "number"
+    typeof value["ends_at_game_time_seconds"] === "number" &&
+    isArrayOf(value["enemies_back_at_game_time_seconds"], (item) => typeof item === "number")
   );
 }
 

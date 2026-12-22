@@ -2,7 +2,7 @@ import dataclasses
 
 from game_payloads import DEFAULT_PLAYERS, all_game_data
 from leagueasymode.game_state import GameSnapshot
-from leagueasymode.inference.players import numbers_window, player_cards
+from leagueasymode.inference.players import enemies_staying_down, numbers_window, player_cards
 
 # DEFAULT_PLAYERS: 0-4 are the player's team (ORDER), 5-9 the enemy (CHAOS).
 
@@ -37,6 +37,29 @@ def test_the_window_closes_when_the_counts_even_out() -> None:
     assert window is not None
     assert (window.ally_dead_count, window.enemy_dead_count) == (1, 2)
     assert window.ends_at_game_time_seconds == 910.0
+
+
+def test_the_window_says_when_each_dead_enemy_is_back() -> None:
+    window = numbers_window(snapshot_with_dead(900.0, {8: 25.0, 6: 10.0, 7: 14.0, 2: 30.0}))
+    assert window is not None
+    assert window.enemies_back_at_game_time_seconds == [910.0, 914.0, 925.0]
+
+
+def test_the_time_said_is_one_that_many_enemies_stay_down_for() -> None:
+    # A recorded ARAM: Mayhem fight at 6:31: "4 enemies down for 0:14", with one of them back in
+    # half a second and another in two.
+    window = numbers_window(snapshot_with_dead(391.0, {5: 0.5, 6: 2.25, 7: 6.5, 8: 13.75}))
+    assert window is not None
+    assert enemies_staying_down(window, 391.0, least_seconds=0.0) == (4, 0.5)
+    assert enemies_staying_down(window, 391.0, least_seconds=5.0) == (2, 6.5)
+    assert enemies_staying_down(window, 391.0, least_seconds=10.0) == (1, 13.75)
+    assert enemies_staying_down(window, 391.0, least_seconds=20.0) is None
+
+
+def test_as_many_enemies_as_allies_down_is_no_advantage_to_name() -> None:
+    window = numbers_window(snapshot_with_dead(900.0, {6: 2.0, 8: 25.0, 9: 26.0, 1: 30.0, 2: 31.0}))
+    assert window is not None
+    assert enemies_staying_down(window, 900.0, least_seconds=5.0) is None
 
 
 def test_an_even_count_is_no_window() -> None:

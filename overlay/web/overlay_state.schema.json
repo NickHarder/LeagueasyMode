@@ -796,12 +796,20 @@
         "ends_at_game_time_seconds": {
           "title": "Ends At Game Time Seconds",
           "type": "number"
+        },
+        "enemies_back_at_game_time_seconds": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Enemies Back At Game Time Seconds",
+          "type": "array"
         }
       },
       "required": [
         "ally_dead_count",
         "enemy_dead_count",
-        "ends_at_game_time_seconds"
+        "ends_at_game_time_seconds",
+        "enemies_back_at_game_time_seconds"
       ],
       "title": "NumbersWindow",
       "type": "object"

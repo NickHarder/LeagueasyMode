@@ -17,7 +17,10 @@ BARON_UP: Final = ObjectiveTimer(
     objective="baron", status="alive", spawns_at_game_time_seconds=1200.0, is_rule_verified=True
 )
 TWO_DOWN_UNTIL_1440: Final = NumbersWindow(
-    ally_dead_count=0, enemy_dead_count=2, ends_at_game_time_seconds=1440.0
+    ally_dead_count=0,
+    enemy_dead_count=2,
+    ends_at_game_time_seconds=1440.0,
+    enemies_back_at_game_time_seconds=[1440.0, 1440.0],
 )
 
 
@@ -77,11 +80,37 @@ def test_an_objective_about_to_spawn_counts_too() -> None:
     assert "Dragon in 0:20, 2 enemies down for 0:40: take it" in suggestion_texts(tracker, soon)
 
 
+def test_a_suggestion_names_as_many_enemies_as_stay_down_long_enough_to_use() -> None:
+    tracker = CalloutTracker()
+    tracker.update(state_at(1399.0, objectives=[BARON_UP]))
+    window = NumbersWindow(
+        ally_dead_count=0,
+        enemy_dead_count=3,
+        ends_at_game_time_seconds=1440.0,
+        enemies_back_at_game_time_seconds=[1405.0, 1427.0, 1440.0],
+    )
+    first = state_at(1400.0, objectives=[BARON_UP], numbers_window=window)
+    assert suggestion_texts(tracker, first) == ["Baron up, 2 enemies down for 0:27: take it"]
+    # Not made again once only one of them stays down long enough.
+    made_ids = {
+        callout.callout_id
+        for second in range(1401, 1421)
+        for callout in tracker.update(
+            state_at(float(second), objectives=[BARON_UP], numbers_window=window)
+        )
+        if callout.kind == "suggestion"
+    }
+    assert len(made_ids) == 1
+
+
 def test_no_suggestion_without_enough_time_or_an_objective_near() -> None:
     tracker = CalloutTracker()
     tracker.update(state_at(1399.0))
     short_window = NumbersWindow(
-        ally_dead_count=0, enemy_dead_count=2, ends_at_game_time_seconds=1410.0
+        ally_dead_count=0,
+        enemy_dead_count=2,
+        ends_at_game_time_seconds=1410.0,
+        enemies_back_at_game_time_seconds=[1410.0, 1410.0],
     )
     assert (
         suggestion_texts(

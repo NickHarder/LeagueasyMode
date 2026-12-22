@@ -456,14 +456,14 @@ async def test_a_monster_that_is_up_shows_how_long_it_takes_and_whether_they_con
 async def test_two_enemies_down_open_a_numbers_window_and_show_in_the_enemy_strip(
     tmp_path: Path,
 ) -> None:
-    # Zed is back at 23:40 and Caitlyn at 23:55; from 23:15, two enemies are down for 40s.
+    # Zed is back at 23:40 and Caitlyn at 23:55; from 23:15, two enemies are down for 25s.
     respawns = {"Zed": 1420.0, "Caitlyn": 1435.0}
     async with open_overlay(
         tmp_path, snapshot_count=60, speed=1.0, respawn_at_by_champion=respawns
     ) as page:
         numbers = page.locator('#objective-pills .pill[data-kind="numbers"]')
         await expect(numbers).to_have_text(
-            re.compile(r"^2 enemies down \(0 of yours\)\s*0:[34]\d$"), timeout=5000
+            re.compile(r"^2 enemies down \(0 of yours\)\s*0:[12]\d$"), timeout=5000
         )
         rows = page.locator("#enemy-strip .enemy-row")
         await expect(rows).to_have_count(5)

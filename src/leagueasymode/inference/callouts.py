@@ -14,6 +14,7 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict
 
 from leagueasymode.clock_text import countdown_text
+from leagueasymode.inference.players import enemies_down_text, enemies_staying_down
 from leagueasymode.inference.positions import reach_seconds_of
 from leagueasymode.inference.suggestions import SUGGESTION_RULES, SuggestionRules, suggestions
 from leagueasymode.overlay_state import Callout, CalloutKind, OverlayState, PlayerCard
@@ -80,6 +81,9 @@ class CalloutRules(BaseModel):
     fight_quiet_seconds: float = 8.0
     held_callout_seconds: float = 15.0
     numbers_window_min_enemies: int = 2
+    # Enemies back sooner than this are not counted in it: they are there before the callout is
+    # read.
+    numbers_window_min_seconds: float = 5.0
     # Scouting (a jungler's usual start, an enemy one-trick) is called out before this. The camps
     # first spawn at 0:55 (`jungle_path.py`) and the first is done by about 1:15; the records and
     # past timelines it is read from can take the League client until 1:10.
@@ -501,6 +505,8 @@ class CalloutTracker:
 
         Each death of a fight once made a callout, which the player saw happen anyway; now the
         window is called out when the dying stops, and only with enough enemies down to matter.
+        It is made once a fight, not again as they come back, and its time is how long that many
+        stay down, which is shorter than the window's.
 
         Args:
             state: The new state.
@@ -511,19 +517,19 @@ class CalloutTracker:
             The callout, or nothing.
         """
         window = state.numbers_window
-        if (
-            window is None
-            or is_fighting
-            or window.enemy_dead_count < self.rules.numbers_window_min_enemies
-        ):
+        if window is None or is_fighting:
             return []
-        enemy_text = "enemy" if window.enemy_dead_count == 1 else "enemies"
-        remaining_text = countdown_text(window.ends_at_game_time_seconds - game_time_seconds)
+        staying_down = enemies_staying_down(
+            window, game_time_seconds, least_seconds=self.rules.numbers_window_min_seconds
+        )
+        if staying_down is None or staying_down[0] < self.rules.numbers_window_min_enemies:
+            return []
+        enemy_count, seconds_down = staying_down
         return [
             _callout(
-                f"numbers:{window.ends_at_game_time_seconds:.0f}:{window.enemy_dead_count}",
+                f"numbers:{self._last_death_seconds}",
                 "numbers_window",
-                f"{window.enemy_dead_count} {enemy_text} down for {remaining_text}",
+                f"{enemies_down_text(enemy_count)} for {countdown_text(seconds_down)}",
                 game_time_seconds,
             )
         ]

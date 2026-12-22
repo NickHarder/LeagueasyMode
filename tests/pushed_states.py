@@ -559,7 +559,10 @@ def worst_case_state(game_time_seconds: float = 1800.0) -> OverlayState:
         ],
         players=[*(ally_card(slot) for slot in range(5)), *enemy_cards],
         numbers_window=NumbersWindow(
-            ally_dead_count=1, enemy_dead_count=2, ends_at_game_time_seconds=game_time_seconds + 24
+            ally_dead_count=1,
+            enemy_dead_count=2,
+            ends_at_game_time_seconds=game_time_seconds + 24,
+            enemies_back_at_game_time_seconds=[game_time_seconds + 24, game_time_seconds + 24],
         ),
         team_item_gold=TeamItemGold(ally_item_gold=71000, enemy_item_gold=67000),
         team_gold=TeamGold(ally_total_gold=82100, enemy_total_gold=70000, lead_band_gold=2300),

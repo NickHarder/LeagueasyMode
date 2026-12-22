@@ -309,7 +309,8 @@ export function isNumbersWindow(value) {
     return (isRecord(value) &&
         typeof value["ally_dead_count"] === "number" &&
         typeof value["enemy_dead_count"] === "number" &&
-        typeof value["ends_at_game_time_seconds"] === "number");
+        typeof value["ends_at_game_time_seconds"] === "number" &&
+        isArrayOf(value["enemies_back_at_game_time_seconds"], (item) => typeof item === "number"));
 }
 /** Return whether a value is a callout as the engine sends it. */
 export function isCallout(value) {

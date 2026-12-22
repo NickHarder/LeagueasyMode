@@ -415,6 +415,9 @@ class NumbersWindow(BaseModel):
     ally_dead_count: int
     enemy_dead_count: int
     ends_at_game_time_seconds: float
+    # When each dead enemy respawns, soonest first. The window outlasts the first of them, so
+    # "N enemies down for" needs these: that many are down only until the first is back.
+    enemies_back_at_game_time_seconds: list[float]
 
 
 class CooldownTimer(BaseModel):

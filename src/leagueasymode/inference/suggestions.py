@@ -17,6 +17,7 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict
 
 from leagueasymode.clock_text import countdown_text
+from leagueasymode.inference.players import enemies_down_text, enemies_staying_down
 from leagueasymode.overlay_state import (
     BuffTimer,
     Callout,
@@ -120,17 +121,20 @@ def _objective_windows(
     window = state.numbers_window
     if window is None:
         return []
-    window_seconds_left = window.ends_at_game_time_seconds - game_time_seconds
-    if window_seconds_left < rules.shortest_usable_seconds:
+    staying_down = enemies_staying_down(
+        window, game_time_seconds, least_seconds=rules.shortest_usable_seconds
+    )
+    if staying_down is None:
         return []
-    enemy_text = "enemy" if window.enemy_dead_count == 1 else "enemies"
+    enemy_count, seconds_down = staying_down
+    # The last of them to come back, which stays the same as the others do.
+    last_back_at_seconds = window.enemies_back_at_game_time_seconds[-1]
     return [
         _suggestion(
             f"suggest:objective:{objective_name}:{spawns_at_seconds:.0f}:"
-            f"{window.ends_at_game_time_seconds:.0f}:{window.enemy_dead_count}",
+            f"{last_back_at_seconds:.0f}",
             f"{_objective_text(objective_name, spawns_at_seconds, game_time_seconds)}, "
-            f"{window.enemy_dead_count} {enemy_text} down for "
-            f"{countdown_text(window_seconds_left)}: "
+            f"{enemies_down_text(enemy_count)} for {countdown_text(seconds_down)}: "
             "take it",
             game_time_seconds,
         )

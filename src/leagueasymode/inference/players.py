@@ -469,7 +469,40 @@ def numbers_window(snapshot: GameSnapshot) -> NumbersWindow | None:
         ally_dead_count=ally_dead_count,
         enemy_dead_count=enemy_dead_count,
         ends_at_game_time_seconds=max(ends_at_seconds, game_time_seconds),
+        enemies_back_at_game_time_seconds=respawn_times_by_side["enemy"],
     )
+
+
+def enemies_staying_down(
+    window: NumbersWindow, game_time_seconds: float, *, least_seconds: float
+) -> tuple[int, float] | None:
+    """Return how many enemies stay down for a time worth naming, and for how long.
+
+    The most enemies who are all down for at least `least_seconds` more, with the time until the
+    first of those is back. Those back sooner are left out: "4 enemies down for 0:14" was said
+    with one of the four back in half a second.
+
+    Args:
+        window: The numbers window.
+        game_time_seconds: The game's time now.
+        least_seconds: The shortest time worth naming.
+
+    Returns:
+        The count and the seconds; None when no more enemies than allies stay down that long.
+    """
+    seconds_down = [
+        back_at_seconds - game_time_seconds
+        for back_at_seconds in window.enemies_back_at_game_time_seconds
+        if back_at_seconds - game_time_seconds >= least_seconds
+    ]
+    if len(seconds_down) <= window.ally_dead_count:
+        return None
+    return len(seconds_down), min(seconds_down)
+
+
+def enemies_down_text(enemy_count: int) -> str:
+    """Return "2 enemies down", as the callout and the suggestions say it."""
+    return f"{enemy_count} {'enemy' if enemy_count == 1 else 'enemies'} down"
 
 
 def _respawns_at_seconds(player: ScoreboardPlayer, game_time_seconds: float) -> float | None:

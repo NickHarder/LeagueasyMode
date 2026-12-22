@@ -384,9 +384,14 @@ export function structuresPill(structures: readonly LaneStructures[], side: "all
   };
 }
 
-/** Return the pill for a numbers window, or null once it has closed. */
+/**
+ * Return the pill for a numbers window, or null once it has closed. Its time runs to the first of
+ * those enemies' return, when the count it stands beside is one less.
+ */
 export function numbersPill(window: NumbersWindow, gameTimeSeconds: number): Pill | null {
-  const remainingSeconds = window.ends_at_game_time_seconds - gameTimeSeconds;
+  const firstBackAtSeconds =
+    window.enemies_back_at_game_time_seconds[0] ?? window.ends_at_game_time_seconds;
+  const remainingSeconds = firstBackAtSeconds - gameTimeSeconds;
   if (remainingSeconds <= 0) {
     return null;
   }
