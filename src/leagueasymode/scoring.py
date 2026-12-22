@@ -660,6 +660,36 @@ def score_experience(game: RecordedGame) -> list[EstimatorScore]:
     ]
 
 
+def lines_on_missing_truth(game: RecordedGame) -> list[str]:
+    """Say which estimators have a scorer but nothing in this game's timeline to score them by.
+
+    They need the timeline's purchases and ward placements. Riot's public timeline holds both, but
+    the one the League client gives, which is what a recording has, holds neither: without a word on
+    it, their missing scores read as an oversight.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        A line for each such estimator the overlay uses on the game's map; none without a timeline.
+    """
+    timeline = _game_timeline(game)
+    if timeline is None:
+        return []
+    event_types = {event.event_type for frame in timeline.frames for event in frame.events}
+    needs_on_any_map = [("next item", ITEM_PURCHASED_EVENT, "purchase")]
+    needs_on_the_rift = [
+        ("backs", ITEM_PURCHASED_EVENT, "purchase"),
+        ("control wards", WARD_PLACED_EVENT, "ward placed"),
+    ]
+    needs = needs_on_any_map + (needs_on_the_rift if _is_on_the_rift(game) else [])
+    return [
+        f"{estimator}: cannot be scored, the timeline holds no {needed_thing}"
+        for estimator, event_type, needed_thing in needs
+        if event_type not in event_types
+    ]
+
+
 def score_next_items(game: RecordedGame, patch_stats: PatchStats | None) -> EstimatorScore | None:
     """Score the next item predicted for each player against the next one they bought.
 

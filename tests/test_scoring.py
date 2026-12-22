@@ -134,6 +134,21 @@ def test_score_prints_each_estimators_score(
     assert "combat stats (yours): 16 moments, 0.0% off on average" in printed
 
 
+def test_score_says_which_estimators_the_timeline_cannot_score(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Review A7: the timeline the League client gives has no purchase and no ward in it, in any of
+    # the owner's 1,020; the three estimators went unmentioned, as if nothing were missing.
+    monkeypatch.setenv("LEAGUEASYMODE_PATCH_DATA_DIRECTORY", str(tmp_path / "patch-data"))
+    monkeypatch.setenv("LEAGUEASYMODE_DOWNLOAD_PATCH_STATS", "false")
+    recording = write_scored_recording(tmp_path, DEFAULT_PLAYERS, timeline=game_timeline())
+    assert main(["score", str(recording)]) == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert "next item: cannot be scored, the timeline holds no purchase" in printed
+    assert "backs: cannot be scored, the timeline holds no purchase" in printed
+    assert "control wards: cannot be scored, the timeline holds no ward placed" in printed
+
+
 def test_scores_come_together_for_a_recording(tmp_path: Path) -> None:
     recording = write_scored_recording(tmp_path, players_at(are_positions_given=True, level=1))
     scores = score_recording(recording, fixture_patch_stats())
