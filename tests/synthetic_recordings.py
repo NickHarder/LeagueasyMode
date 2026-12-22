@@ -324,6 +324,8 @@ def write_raw_recording(
     *,
     account_id: int = 0,
     extra_resources: Sequence[tuple[str, JsonValue]] = (),
+    past_game_count: int = 1,
+    quiet_snapshot_count: int = 0,
     name: str = "game",
 ) -> Path:
     """Write the invented game as a raw recording and return its compressed path.
@@ -333,11 +335,20 @@ def write_raw_recording(
         account_id: The account number match history gives every player: 0, as in a real game.
         extra_resources: Further client answers, each a path and its payload, written after the
             game's own.
+        past_game_count: How many past games the match history holds, each with its own long id;
+            a real game's recording holds about 200 of them.
+        quiet_snapshot_count: Further answers of the game, one every half second, in which only
+            the clock moves, as in most of a real game's 2,000 to 4,000.
         name: The file's name before `.jsonl.xz`.
     """
     past_games: JsonValue = {
         "accountId": account_id,
-        "games": {"gameCount": 1, "games": [details_answer(PAST_GAME_ID, account_id)]},
+        "games": {
+            "gameCount": past_game_count,
+            "games": [
+                details_answer(PAST_GAME_ID + index, account_id) for index in range(past_game_count)
+            ],
+        },
         "platformId": "NA1",
     }
     resources_before_the_game: list[tuple[str, JsonValue]] = [
@@ -370,6 +381,11 @@ def write_raw_recording(
     writer.write_snapshot(
         received_at_seconds=90.0, payload=live_snapshot(GAME_LENGTH_SECONDS, kills_of_first=1)
     )
+    for index in range(quiet_snapshot_count):
+        writer.write_snapshot(
+            received_at_seconds=90.0 + index / 1000,
+            payload=live_snapshot(GAME_LENGTH_SECONDS + index / 2, kills_of_first=1),
+        )
     for path, payload in resources_after_the_game:
         writer.write_client_resource(received_at_seconds=95.0, path=path, payload=payload)
     writer.write_ended(received_at_seconds=96.0, reason="game ended")

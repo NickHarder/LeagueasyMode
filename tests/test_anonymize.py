@@ -1,3 +1,4 @@
+import cProfile
 import datetime
 import lzma
 from pathlib import Path
@@ -20,8 +21,10 @@ from game_payloads import (
     ranked_stats,
 )
 from leagueasymode.recording.anonymize import (
+    NUMBER_LEAK,
     AlreadyAnonymizedError,
     IdentityLeakError,
+    IdentityMap,
     anonymize_recording,
     is_anonymized_copy,
 )
@@ -463,3 +466,69 @@ def test_a_leftover_of_an_interrupted_run_is_replaced_not_appended_to(tmp_path: 
     assert recording_text(copy_path) == clean_text
     assert len(list(iter_game_frames(copy_path))) == 3
     assert not leftover_path.exists()
+
+
+def pattern_searches_of_a_strict_copy(directory: Path, *, quiet_snapshot_count: int) -> int:
+    """How many times a strict copy of a game with 200 long ids runs a regular expression."""
+    directory.mkdir()
+    source_path = write_raw_recording(
+        directory, past_game_count=200, quiet_snapshot_count=quiet_snapshot_count
+    )
+    profile = cProfile.Profile()
+    profile.runcall(anonymize_recording, source_path, directory / "copy.jsonl")
+    return sum(
+        entry.callcount
+        for entry in profile.getstats()
+        if isinstance(entry.code, str) and "'re.Pattern' objects" in entry.code
+    )
+
+
+def test_a_string_seen_before_is_not_searched_again(tmp_path: Path) -> None:
+    # Every string of every rebuilt answer went through one search per long number, twice. A real
+    # game holds about 200 (the ids in the players' match histories) and 2,000 to 4,000 answers,
+    # nearly the same each time: its copy took a core of the owner's Mac 4 to 18 minutes.
+    searches_of_short_game = pattern_searches_of_a_strict_copy(
+        tmp_path / "short", quiet_snapshot_count=10
+    )
+    searches_of_long_game = pattern_searches_of_a_strict_copy(
+        tmp_path / "long", quiet_snapshot_count=60
+    )
+    assert searches_of_long_game - searches_of_short_game < 50
+    # Each distinct string is searched a few times in all, not once per long number.
+    assert searches_of_short_game < 5000
+
+
+def test_what_a_string_became_is_forgotten_when_an_identity_is_added() -> None:
+    identity_map = IdentityMap()
+    text = "/lol-match-history/v1/games/7300000042"
+    assert identity_map.replace_text(text) == text
+    assert identity_map.leaks_in(text) == []
+    assert identity_map.value_in_copy("Quiet Otter", "gameName") == "Quiet Otter"
+    identity_map.add_number(7300000042)
+    identity_map.add_player_name("Quiet Otter")
+    assert identity_map.replace_text(text) == "/lol-match-history/v1/games/1"
+    assert identity_map.leaks_in(text) == ["an account, summoner or game number"]
+    assert identity_map.value_in_copy("Quiet Otter", "gameName") == "Player 1"
+    assert identity_map.leaks_in("gg Quiet Otter") == ["a player's name"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_text"),
+    [
+        ("game 7300000042, then 7300000042.", "game 1, then 1."),
+        # A longer run of digits is another number, and so is one with a zero before it.
+        ("17300000042 73000000421 07300000042", "17300000042 73000000421 07300000042"),
+        ("\u0661" + "7300000042", "\u0661" + "7300000042"),
+        ("8100000 is short of nothing, 81000001 is", "8100000 is short of nothing, 2 is"),
+        # Too short to be an id wherever it stands.
+        ("12345", "12345"),
+    ],
+)
+def test_a_long_number_is_replaced_where_it_stands_whole(text: str, expected_text: str) -> None:
+    identity_map = IdentityMap()
+    for number_id in (7300000042, 81000001, 12345):
+        identity_map.add_number(number_id)
+    assert identity_map.replace_text(text) == expected_text
+    is_replaced = text != expected_text
+    assert identity_map.leaks_in(text) == [NUMBER_LEAK] * is_replaced
+    assert identity_map.leaks_in(expected_text) == []

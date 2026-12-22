@@ -117,6 +117,9 @@ RIOT_ID_PSEUDONYM_PATTERN: Final = re.compile(rf"{NAME_PSEUDONYM_PREFIX}\d+#{TAG
 SHORTEST_SEARCHED_NAME_LENGTH: Final = 4
 # A number this long is an account, summoner or game id wherever it appears, in a path included.
 SHORTEST_SEARCHED_NUMBER_DIGITS: Final = 6
+# Every whole run of digits long enough to be one. Each run found is looked up among the ids, so a
+# text is searched once however many ids there are (a real game holds about 200).
+LONG_NUMBER_PATTERN: Final = re.compile(rf"\d{{{SHORTEST_SEARCHED_NUMBER_DIGITS},}}")
 ALL_PLAYERS_KEY: Final = "allPlayers"
 
 
@@ -130,7 +133,12 @@ class AlreadyAnonymizedError(Exception):
 
 @dataclass
 class IdentityMap:
-    """Each identity found in a recording, and the pseudonym that replaces it."""
+    """Each identity found in a recording, and the pseudonym that replaces it.
+
+    What a string becomes, and what is left in it, is worked out once and kept: a recording holds
+    some five million strings, of which about nine thousand differ, because each answer of the
+    game repeats nearly all of the one before. Adding an identity forgets what was kept.
+    """
 
     name_pseudonyms: dict[str, str] = field(default_factory=dict)
     tag_lines: set[str] = field(default_factory=set)
@@ -139,6 +147,17 @@ class IdentityMap:
     # Every champion's name and alias the recording holds: never a player's name where the game
     # writes a champion for a hidden player, and never searched for inside other text.
     champion_names: frozenset[str] = frozenset()
+    # The numbers of `number_pseudonyms` long enough to be searched for inside text, as written.
+    searched_number_pseudonyms: dict[str, str] = field(default_factory=dict, init=False)
+    # What was worked out for each string: as a key or a path, as a value under its key, and the
+    # kinds of identity left in it.
+    _known_replacements: dict[tuple[str, str | None], str] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _known_values: dict[tuple[str, str | None], str] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _known_leaks: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
 
     def add_player_name(self, name_or_riot_id: str) -> None:
         """Give a player's name a pseudonym, the next free one, unless it has one.
@@ -153,8 +172,19 @@ class IdentityMap:
             self.name_pseudonyms[game_name] = (
                 f"{NAME_PSEUDONYM_PREFIX}{len(self.name_pseudonyms) + 1}"
             )
-        if separator and tag_line:
+            self._forget_known_strings()
+        if separator:
+            self.add_tag_line(tag_line)
+
+    def add_tag_line(self, tag_line: str) -> None:
+        """Note a Riot ID's tag line, which one pseudonym stands for whoever has it.
+
+        Args:
+            tag_line: The tag line, without its `#`; empty for none.
+        """
+        if tag_line and tag_line not in self.tag_lines:
             self.tag_lines.add(tag_line)
+            self._forget_known_strings()
 
     def add_puuid(self, puuid: str) -> None:
         """Give a PUUID a pseudonym, unless it has one.
@@ -166,6 +196,7 @@ class IdentityMap:
             self.puuid_pseudonyms[puuid] = (
                 f"{PUUID_PSEUDONYM_PREFIX}{len(self.puuid_pseudonyms) + 1}"
             )
+            self._forget_known_strings()
 
     def add_number(self, number_id: int) -> None:
         """Give an account, summoner or game number a pseudonym, unless it has one.
@@ -177,7 +208,40 @@ class IdentityMap:
             number_id: The number.
         """
         if number_id > 0 and number_id not in self.number_pseudonyms:
-            self.number_pseudonyms[number_id] = len(self.number_pseudonyms) + 1
+            pseudonym_number = len(self.number_pseudonyms) + 1
+            self.number_pseudonyms[number_id] = pseudonym_number
+            if self.is_searched_number(number_id):
+                self.searched_number_pseudonyms[str(number_id)] = str(pseudonym_number)
+            self._forget_known_strings()
+
+    def _forget_known_strings(self) -> None:
+        """Forget what was worked out for each string, which a new identity may change."""
+        self._known_replacements.clear()
+        self._known_values.clear()
+        self._known_leaks.clear()
+
+    def value_in_copy(self, text: str, field_name: str | None) -> str:
+        """Return what a string of a JSON value becomes in the copy.
+
+        Args:
+            text: The string.
+            field_name: The key it sits under, or None at the top.
+
+        Returns:
+            Nothing for a token, the string itself for what Riot writes about the game, and any
+            other string with its identities replaced.
+        """
+        known_value = self._known_values.get((text, field_name))
+        if known_value is not None:
+            return known_value
+        if JWT_PATTERN.fullmatch(text.strip()) is not None:
+            copied_value = ""
+        elif field_name in GAME_CONTENT_FIELDS:
+            copied_value = text
+        else:
+            copied_value = self.replace_text(text, field_name)
+        self._known_values[text, field_name] = copied_value
+        return copied_value
 
     def replace_text(self, text: str, field_name: str | None = None) -> str:
         """Return a string with every identity in it replaced.
@@ -187,6 +251,23 @@ class IdentityMap:
         key the same letters are game content, such as a champion's alias. Inside longer text,
         PUUIDs and long numbers are replaced; names are not, so that the leak search catches them
         instead of a guess at where one starts.
+
+        Args:
+            text: The string.
+            field_name: The key the string sits under; None for a key itself, a path or the top.
+
+        Returns:
+            The string with its identities replaced.
+        """
+        known_replacement = self._known_replacements.get((text, field_name))
+        if known_replacement is not None:
+            return known_replacement
+        replaced_text = self._replacement_of(text, field_name)
+        self._known_replacements[text, field_name] = replaced_text
+        return replaced_text
+
+    def _replacement_of(self, text: str, field_name: str | None) -> str:
+        """Work out what `replace_text` returns.
 
         Args:
             text: The string.
@@ -205,11 +286,9 @@ class IdentityMap:
         replaced_text = text
         for puuid, pseudonym in self.puuid_pseudonyms.items():
             replaced_text = replaced_text.replace(puuid, pseudonym)
-        for number_id, pseudonym_number in self._searched_numbers():
-            replaced_text = re.sub(
-                rf"(?<!\d){number_id}(?!\d)", str(pseudonym_number), replaced_text
-            )
-        return replaced_text
+        return LONG_NUMBER_PATTERN.sub(
+            lambda found: self.searched_number_pseudonyms.get(found[0], found[0]), replaced_text
+        )
 
     def is_player_name_at(self, text: str, field_name: str | None) -> bool:
         """Return whether a whole string, under its key, is a player's name to replace.
@@ -242,6 +321,22 @@ class IdentityMap:
         Returns:
             Each kind found in it once, never the identity itself; empty when none is.
         """
+        known_kinds = self._known_leaks.get(text)
+        if known_kinds is not None:
+            return known_kinds
+        kinds_found = self._kinds_left_in(text)
+        self._known_leaks[text] = kinds_found
+        return kinds_found
+
+    def _kinds_left_in(self, text: str) -> list[str]:
+        """Work out what `leaks_in` returns.
+
+        Args:
+            text: The string, already replaced.
+
+        Returns:
+            Each kind found in it once.
+        """
         # A player called like a champion is not searched for: every skin, ability and tip of
         # that champion would hold the name.
         searched_names = [
@@ -252,8 +347,8 @@ class IdentityMap:
         has_name = any(name in text for name in searched_names)
         has_puuid = any(puuid in text for puuid in self.puuid_pseudonyms)
         has_number = any(
-            re.search(rf"(?<!\d){number_id}(?!\d)", text) is not None
-            for number_id, _ in self._searched_numbers()
+            digits in self.searched_number_pseudonyms
+            for digits in LONG_NUMBER_PATTERN.findall(text)
         )
         has_token = JWT_PATTERN.search(text) is not None
         kinds_found = {
@@ -276,18 +371,6 @@ class IdentityMap:
         return (
             number in self.number_pseudonyms and len(str(number)) >= SHORTEST_SEARCHED_NUMBER_DIGITS
         )
-
-    def _searched_numbers(self) -> Iterator[tuple[int, int]]:
-        """Yield the numbers long enough to be searched for inside text, with their pseudonyms.
-
-        Yields:
-            Each long number and its pseudonym.
-        """
-        for number_id, pseudonym_number in self.number_pseudonyms.items():
-            # Checked here and not through `is_searched_number`: this runs for every string of a
-            # recording, and the call alone doubled the time a copy takes.
-            if len(str(number_id)) >= SHORTEST_SEARCHED_NUMBER_DIGITS:
-                yield number_id, pseudonym_number
 
 
 def anonymize_recording(
@@ -436,11 +519,10 @@ def anonymize_value(
     is_session_secret = (
         field_name in SESSION_SECRET_FIELDS or field_name in CHAT_TOKEN_FIELDS
     ) and isinstance(value, str | int)
-    is_token = isinstance(value, str) and JWT_PATTERN.fullmatch(value.strip()) is not None
-    if is_session_secret or is_token:
+    if is_session_secret:
         return "" if isinstance(value, str) else 0
-    if isinstance(value, str) and field_name not in GAME_CONTENT_FIELDS:
-        return identity_map.replace_text(value, field_name)
+    if isinstance(value, str):
+        return identity_map.value_in_copy(value, field_name)
     # A whole number is replaced only where the game writes an identity: elsewhere a kill count
     # or a price that happens to equal one is not that identity.
     if field_name in NUMBER_ID_FIELDS and isinstance(value, int) and not isinstance(value, bool):
@@ -467,7 +549,7 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
             for leak in (
                 [f"{path}/{key} (as a key): {kind}" for kind in identity_map.leaks_in(key)]
                 + (
-                    _jwt_leaks(item, f"{path}/{key}")
+                    _jwt_leaks(item, f"{path}/{key}", identity_map)
                     if key in GAME_CONTENT_FIELDS
                     else find_identity_leaks(item, f"{path}/{key}", identity_map)
                 )
@@ -492,17 +574,18 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
     return []
 
 
-def _jwt_leaks(value: JsonValue, path: str) -> list[str]:
+def _jwt_leaks(value: JsonValue, path: str, identity_map: IdentityMap) -> list[str]:
     """Return a leak for a string that holds a JWT, the one search made in game content too.
 
     Args:
         value: The value; anything but a string holds none.
         path: The value's own pointer.
+        identity_map: The identities, which know what is left in a string.
 
     Returns:
         One entry, `<pointer>: a JWT`, or none.
     """
-    if isinstance(value, str) and JWT_PATTERN.search(value):
+    if isinstance(value, str) and JWT_LEAK in identity_map.leaks_in(value):
         return [f"{path}: {JWT_LEAK}"]
     return []
 
@@ -553,7 +636,7 @@ def _collect_from_value(
         if not is_hidden_players_champion:
             identity_map.add_player_name(value)
     elif field_name in TAG_LINE_FIELDS and isinstance(value, str) and value:
-        identity_map.tag_lines.add(value)
+        identity_map.add_tag_line(value)
     elif field_name in PUUID_FIELDS and isinstance(value, str):
         identity_map.add_puuid(value)
     elif field_name in NUMBER_ID_FIELDS and isinstance(value, int) and not isinstance(value, bool):
