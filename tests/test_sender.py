@@ -404,3 +404,72 @@ async def test_a_send_that_github_never_answers_does_not_keep_the_engine_from_st
             overlay_task.cancel()
     # Not sent, and not marked as sent: the next start sends it.
     assert not (recordings / SENT_LOG_NAME).exists()
+
+
+def github_answering(status: int, message: str) -> web.Application:
+    """A stand-in that answers every put the same way."""
+    application = web.Application()
+
+    async def put_contents(_request: web.Request) -> web.Response:
+        return web.json_response({"message": message}, status=status)
+
+    application.router.add_put("/repos/owner/games/contents/{path:.*}", put_contents)
+    return application
+
+
+async def send_to(application: web.Application, recordings: Path, board: StatusBoard) -> None:
+    async with serve(application) as github_url, aiohttp.ClientSession() as session:
+        sender = GameSender(
+            session,
+            recordings,
+            REPOSITORY,
+            token_source=lambda: TOKEN,
+            api_base_url=github_url,
+            status=board,
+        )
+        await sender.send_unsent()
+
+
+async def test_a_422_for_a_file_already_there_as_github_words_it_counts_as_sent(
+    tmp_path: Path,
+) -> None:
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-1"])
+    board = StatusBoard(home_directory=tmp_path)
+    already_there = github_answering(422, 'Invalid request.\n\n"sha" wasn\'t supplied.')
+    await send_to(already_there, recordings, board)
+    assert json.loads((recordings / SENT_LOG_NAME).read_text())["sent"] == ["game-1"]
+
+
+async def test_a_422_for_another_reason_is_not_taken_for_sent(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-1"])
+    board = StatusBoard(home_directory=tmp_path)
+    await send_to(github_answering(422, "content is not valid Base64"), recordings, board)
+    assert not (recordings / SENT_LOG_NAME).exists()
+    assert sending_part(board) == (
+        "problem",
+        "GitHub answered 422: it would not take game-1-anonymized.jsonl.xz; sending again later",
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"),
+    [
+        (
+            403,
+            f"GitHub answered 403: the token may not write to {REPOSITORY}, or too many requests",
+        ),
+        (404, f"GitHub answered 404: the token cannot see {REPOSITORY}, or it does not exist"),
+        (409, "GitHub answered 409: sending again later"),
+        (429, "GitHub answered 429: too many requests; sending again later"),
+        (503, "GitHub answered 503: sending again later"),
+    ],
+)
+async def test_each_refusal_is_said_as_what_it_is(tmp_path: Path, status: int, detail: str) -> None:
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-1"])
+    board = StatusBoard(home_directory=tmp_path)
+    await send_to(github_answering(status, "no"), recordings, board)
+    assert not (recordings / SENT_LOG_NAME).exists()
+    assert sending_part(board) == ("problem", detail)

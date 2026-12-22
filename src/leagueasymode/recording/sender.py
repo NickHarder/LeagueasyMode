@@ -59,9 +59,15 @@ GAMES_FOLDER: Final = "games"
 REQUEST_TIMEOUT_SECONDS: Final = 120.0
 HTTP_CREATED: Final = 201
 HTTP_OK: Final = 200
-# The contents API's answer when the file is already there.
+# The contents API's answer when the file is already there, and when it cannot take the request.
 HTTP_UNPROCESSABLE: Final = 422
 HTTP_UNAUTHORIZED: Final = 401
+HTTP_FORBIDDEN: Final = 403
+HTTP_NOT_FOUND: Final = 404
+HTTP_TOO_MANY_REQUESTS: Final = 429
+# What GitHub's 422 says when the file is already there: a file is replaced only with its "sha".
+# A 422 for anything else (content it cannot take) has put no file there.
+ALREADY_THERE_WORDS: Final = ("sha", "wasn't supplied")
 # A recording left open this long is written by no engine: the timeline is waited for ten minutes.
 STALE_RECORDING_SECONDS: Final = 20 * 60.0
 REASON_CLOSED_LATER: Final = "closed later: the engine stopped before it closed the recording"
@@ -400,6 +406,9 @@ class GameSender:
     async def _put(self, repository_path: str, file_bytes: bytes, token: str) -> None:
         """Put a file in the repository, unless it is there already.
 
+        Only a created or replaced file, and GitHub's 422 for a file already there, count as
+        there; any other answer is a refusal said as what it is.
+
         Args:
             repository_path: Its path in the repository.
             file_bytes: Its content.
@@ -428,20 +437,47 @@ class GameSender:
                 ssl=self.tls_context if self.tls_context is not None else True,
             ) as response:
                 answer_status = response.status
+                answer_message = (
+                    await _message_of(response) if answer_status == HTTP_UNPROCESSABLE else ""
+                )
         except (aiohttp.ClientError, TimeoutError) as error:
             raise SendRefusedError(
                 f"Could not reach GitHub ({type(error).__name__}): sending again later"
             ) from None
-        if answer_status in {HTTP_CREATED, HTTP_OK, HTTP_UNPROCESSABLE}:
-            return
-        if answer_status == HTTP_UNAUTHORIZED:
-            raise SendRefusedError(
-                f"GitHub refused the token (401): nothing sent to {self.repository}"
-            )
-        raise SendRefusedError(
-            f"GitHub answered {answer_status}: the token cannot write to {self.repository}, "
-            "or it does not exist"
+        is_already_there = answer_status == HTTP_UNPROCESSABLE and all(
+            words in answer_message for words in ALREADY_THERE_WORDS
         )
+        if answer_status in {HTTP_CREATED, HTTP_OK} or is_already_there:
+            return
+        raise SendRefusedError(self._refusal_text(answer_status, repository_path))
+
+    def _refusal_text(self, answer_status: int, repository_path: str) -> str:
+        """Say what an answer of GitHub's that took no file means, for the status page.
+
+        Args:
+            answer_status: The answer's HTTP status.
+            repository_path: The file's path in the repository.
+
+        Returns:
+            The line.
+        """
+        if answer_status == HTTP_UNAUTHORIZED:
+            return f"GitHub refused the token (401): nothing sent to {self.repository}"
+        if answer_status == HTTP_FORBIDDEN:
+            return (
+                f"GitHub answered 403: the token may not write to {self.repository}, "
+                "or too many requests"
+            )
+        if answer_status == HTTP_NOT_FOUND:
+            return (
+                f"GitHub answered 404: the token cannot see {self.repository}, or it does not exist"
+            )
+        if answer_status == HTTP_UNPROCESSABLE:
+            file_name = repository_path.rpartition("/")[2]
+            return f"GitHub answered 422: it would not take {file_name}; sending again later"
+        if answer_status == HTTP_TOO_MANY_REQUESTS:
+            return "GitHub answered 429: too many requests; sending again later"
+        return f"GitHub answered {answer_status}: sending again later"
 
     def _note_round(
         self, sent_count: int, withheld_count: int, total_sent: int, *, report_count: int = 0
@@ -480,6 +516,23 @@ class GameSender:
         logger.info("sending games: %s", detail)
         if self.status is not None:
             self.status.set_part("sending", state, detail)
+
+
+async def _message_of(response: aiohttp.ClientResponse) -> str:
+    """Return the message of an answer of GitHub's API.
+
+    Args:
+        response: The answer.
+
+    Returns:
+        Its `message`; empty when the answer is no JSON object, or has none.
+    """
+    try:
+        answer = await response.json(content_type=None)
+    except ValueError:
+        return ""
+    message = answer.get("message") if isinstance(answer, dict) else None
+    return message if isinstance(message, str) else ""
 
 
 def _read_sent_log(log_path: Path) -> SentLog:
