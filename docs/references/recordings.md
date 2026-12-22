@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T14:45:57Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T14:51:44Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -274,7 +274,10 @@ round now first closes a recording that no engine holds and that was left untouc
 its whole lines kept, a last line saying it was closed later, and compressed
 (`close_stale_recordings`). One the disk has no room to close is a refusal of the disk's, tried
 again like the others: "1 recording is not closed yet (the disk is full): trying again in 1 minute".
-A file that is no recording is passed over. A problem report lists
+So is one that no engine holds but was touched within those 20 minutes, which is what a recorder
+that stopped on an error leaves, on a full disk for one; no round follows such a recording as it
+follows a finished one, so the error asks for one itself. A file that is no recording is passed over.
+A problem report lists
 the recordings' folder, by file name, size and time. The status page's "Sending games" says what happened.
 
 It needs a GitHub token that may write to that repository, once:

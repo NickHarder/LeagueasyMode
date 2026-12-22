@@ -88,7 +88,7 @@ from leagueasymode.patch_data import GAME_VERSION_PATH, game_version_of
 from leagueasymode.player_intel import PLAYER_LOOKUP_PATH_PREFIXES
 from leagueasymode.preferences import load_layout, load_preferences
 from leagueasymode.problem_report import make_problem_report
-from leagueasymode.recorder import RecorderTimings, record_games
+from leagueasymode.recorder import ErrorHandler, RecorderTimings, record_games
 from leagueasymode.recording.anonymize import (
     AlreadyAnonymizedError,
     CopyOverSourceError,
@@ -376,7 +376,7 @@ async def run_overlay(
                 "history are up to date",
             )
 
-        async def record_in_background() -> None:
+        async def record_in_background(on_error: ErrorHandler) -> None:
             await record_games(
                 _game_api(session, settings),
                 _client_connector(session, settings, shared_answers),
@@ -390,7 +390,7 @@ async def run_overlay(
                 on_recorded=score_recorded_game,
                 on_end_of_game=_quick_case_keeper(summary_path, engine),
                 status=status,
-                on_error=reporter.report,
+                on_error=on_error,
             )
 
         background_tasks = [
@@ -419,13 +419,48 @@ async def run_overlay(
         if settings.record_while_running:
             background_tasks.append(
                 asyncio.create_task(
-                    keep_running("the recorder", record_in_background, reporter, stop_requested)
+                    keep_running(
+                        "the recorder",
+                        lambda: _record_and_send_after_errors(
+                            record_in_background, reporter, game_sender
+                        ),
+                        reporter,
+                        stop_requested,
+                    )
                 )
             )
         try:
             await asyncio.gather(*background_tasks)
         finally:
             await runner.cleanup()
+
+
+async def _record_and_send_after_errors(
+    record: Callable[[ErrorHandler], Awaitable[None]],
+    reporter: ErrorReporter,
+    game_sender: GameSender,
+) -> None:
+    """Record games, and ask for a later round of sending after each error.
+
+    A recording that an error stopped is handed to nobody, so no round follows for its game.
+
+    Args:
+        record: Records games until stopped, given what to tell of an error that stops no job; one
+            that stops it is raised, and reported by who runs this.
+        reporter: Reports the errors `record` tells of.
+        game_sender: Sends the games.
+    """
+    reason = "A recording stopped on an error"
+
+    def report_and_ask_for_a_round(where: str, error: BaseException) -> None:
+        reporter.report(where, error)
+        game_sender.ask_for_another_round(reason)
+
+    try:
+        await record(report_and_ask_for_a_round)
+    except Exception:
+        game_sender.ask_for_another_round(reason)
+        raise
 
 
 async def _send_until_stopped(game_sender: GameSender, stop_requested: asyncio.Event) -> None:

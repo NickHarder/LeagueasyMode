@@ -42,6 +42,7 @@ import aiohttp
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from leagueasymode.atomic_write import write_whole
+from leagueasymode.clock_text import SECONDS_PER_MINUTE
 from leagueasymode.crash_reports import CRASH_REPORTS_FOLDER
 from leagueasymode.engine_status import PartState, StatusBoard
 from leagueasymode.problem_report import REPORTS_FOLDER
@@ -51,6 +52,7 @@ from leagueasymode.recording.file_format import (
     PLAIN_SUFFIX,
     RecordingFormatError,
 )
+from leagueasymode.recording.reader import iter_recording_lines
 from leagueasymode.recording.writer import (
     STALE_RECORDING_SECONDS,
     claimed_leftover,
@@ -84,6 +86,9 @@ SENDING_AGAIN_LATER: Final = "sending again later"
 # What writing a file answers when the disk, or the user's share of it, is full.
 DISK_FULL_ERROR_NUMBERS: Final = frozenset({errno.ENOSPC, errno.EDQUOT})
 REASON_CLOSED_LATER: Final = "closed later: the engine stopped before it closed the recording"
+REASON_LEFT_OPEN_LATELY: Final = (
+    f"left open less than {STALE_RECORDING_SECONDS / SECONDS_PER_MINUTE:g} minutes ago"
+)
 
 logger = logging.getLogger(__name__)
 
@@ -252,8 +257,9 @@ def close_stale_recordings(
         directory: The recordings' folder.
         now_seconds: The time now, as `time.time()` gives it.
         on_left_open: Told why, in a few words, for each recording that a later call may close: the
-            disk would not take it. Not for one that is no recording, or that the system gives
-            nobody to read; None to tell nothing.
+            disk would not take it, or it was touched too lately though no engine holds it. Not
+            for one that is no recording, or that the system gives nobody to read; None to tell
+            nothing.
 
     Returns:
         The recordings closed.
@@ -266,10 +272,15 @@ def close_stale_recordings(
         if stem.endswith(ANONYMIZED_SUFFIX):
             continue
         try:
-            if now_seconds - plain_path.stat().st_mtime < STALE_RECORDING_SECONDS:
-                continue
+            untouched_seconds = now_seconds - plain_path.stat().st_mtime
             with claimed_leftover(plain_path) as is_claimed:
                 if not is_claimed:
+                    continue
+                if untouched_seconds < STALE_RECORDING_SECONDS:
+                    # Its first line tells whether it is a recording, and so ever closed.
+                    next(iter_recording_lines(plain_path))
+                    if on_left_open is not None:
+                        on_left_open(REASON_LEFT_OPEN_LATELY)
                     continue
                 closed.append(close_unfinished_recording(plain_path, REASON_CLOSED_LATER))
         except (OSError, RecordingFormatError) as error:
@@ -364,6 +375,17 @@ class GameSender:
                     f"Could not send games ({type(error).__name__}): {SENDING_AGAIN_LATER}",
                     waits_for="another try",
                 )
+
+    def ask_for_another_round(self, reason: str) -> None:
+        """Ask for a round after a pause, as after a refused one, for a game no round has seen yet.
+
+        Nothing is asked for where no round sends anything: sending is off, or its setting refused.
+
+        Args:
+            reason: Why, for the status page, in words that "sending again later" may follow.
+        """
+        if self.setting_problem is None and self.repository:
+            self._note("problem", f"{reason}: {SENDING_AGAIN_LATER}", waits_for="another try")
 
     async def _send_round(self) -> None:
         """Send every finished recording not yet sent or withheld, and say how it went."""

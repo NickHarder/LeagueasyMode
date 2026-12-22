@@ -15,9 +15,9 @@ from typing import Final
 import aiohttp
 import pytest
 from aiohttp import web
-from pydantic import SecretStr
+from pydantic import JsonValue, SecretStr
 
-from game_payloads import all_game_data
+from game_payloads import all_game_data, game_start_event
 from leagueasymode.cli import run_overlay
 from leagueasymode.config import Settings
 from leagueasymode.engine_status import EngineStatus, StatusBoard
@@ -25,7 +25,9 @@ from leagueasymode.recording import sender as sender_module
 from leagueasymode.recording import writer as writer_module
 from leagueasymode.recording.sender import SENT_LOG_NAME, GameSender, SentLog
 from leagueasymode.recording.sending_retries import RetryTimings, retry_failed_rounds
+from leagueasymode.recording.writer import RecordingWriter
 from local_servers import serve, unused_local_url
+from test_recorder import game_end_event
 from test_sender import REPOSITORY, TOKEN, sending_part, write_games, write_unfinished_game
 
 # The pauses as they are, looked at every millisecond: the tests move the clock on by hand.
@@ -262,6 +264,11 @@ def no_room_among(recordings: Path) -> Iterator[None]:
         yield
 
 
+def make_an_hour_old(plain_path: Path) -> None:
+    an_hour_ago_seconds = time.time() - 3600
+    os.utime(plain_path, (an_hour_ago_seconds, an_hour_ago_seconds))
+
+
 async def test_a_game_the_full_disk_kept_from_being_closed_is_tried_again(tmp_path: Path) -> None:
     recordings = tmp_path / "recordings"
     write_unfinished_game(recordings, "game-open", minutes_ago=60)
@@ -290,6 +297,41 @@ async def test_a_game_the_full_disk_kept_from_being_closed_is_tried_again(tmp_pa
         assert retries.started_at_minutes == [1, 6]
 
 
+async def test_a_game_left_open_a_moment_ago_goes_once_it_is_old_enough_to_close(
+    tmp_path: Path,
+) -> None:
+    recordings = tmp_path / "recordings"
+    left_open = write_unfinished_game(recordings, "game-open", minutes_ago=5)
+    github = GitHubThatRefuses(HandClock(), refusal_count=0)
+    async with retrying(github, recordings) as retries:
+        await retries.round_from_elsewhere()
+        assert sending_part(retries.board) == (
+            "problem",
+            "1 recording is not closed yet (left open less than 20 minutes ago): "
+            "trying again in 1 minute",
+        )
+        await retries.clock.pass_minutes(1)
+        assert github.taken == {}
+        make_an_hour_old(left_open)
+        for _ in range(5):
+            await retries.clock.pass_minutes(1)
+        assert set(github.taken) == {copy_name("game-open")}
+        assert retries.started_at_minutes == [1, 6]
+
+
+async def test_a_recording_being_written_is_not_waited_for(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    recordings.mkdir()
+    game_writer = RecordingWriter(recordings / "game-now.jsonl")
+    github = GitHubThatRefuses(HandClock(), refusal_count=0)
+    async with retrying(github, recordings) as retries:
+        await retries.round_from_elsewhere()
+        await retries.clock.pass_minutes(60)
+        assert sending_part(retries.board)[0] == "ok"
+        assert retries.started_at_minutes == []
+    game_writer.abandon()
+
+
 async def test_a_token_is_looked_for_while_only_a_game_left_open_waits(tmp_path: Path) -> None:
     recordings = tmp_path / "recordings"
     write_unfinished_game(recordings, "game-open", minutes_ago=60)
@@ -307,12 +349,13 @@ async def test_a_token_is_looked_for_while_only_a_game_left_open_waits(tmp_path:
 
 async def test_a_file_left_open_that_is_no_recording_is_not_tried_again(tmp_path: Path) -> None:
     recordings = tmp_path / "recordings"
-    write_unfinished_game(recordings, "game-junk", minutes_ago=60).write_bytes(b"no recording\n")
-    an_hour_ago_seconds = time.time() - 3600
-    os.utime(recordings / "game-junk.jsonl", (an_hour_ago_seconds, an_hour_ago_seconds))
+    junk = write_unfinished_game(recordings, "game-junk", minutes_ago=60)
+    junk.write_bytes(b"no recording\n")
+    make_an_hour_old(junk)
     # Nothing under a recording's name that the system will not give the bytes of, either.
-    (recordings / "game-folder.jsonl").mkdir()
-    os.utime(recordings / "game-folder.jsonl", (an_hour_ago_seconds, an_hour_ago_seconds))
+    folder = recordings / "game-folder.jsonl"
+    folder.mkdir()
+    make_an_hour_old(folder)
     github = GitHubThatRefuses(HandClock(), refusal_count=0)
     async with retrying(github, recordings) as retries:
         await retries.round_from_elsewhere()
@@ -392,6 +435,28 @@ async def test_a_round_that_left_nothing_to_send_is_followed_by_none(
         assert retries.started_at_minutes == []
 
 
+@pytest.mark.parametrize(
+    ("repository", "setting_problem"),
+    [("", None), (REPOSITORY, "a setting nobody can read")],
+    ids=["sending is off", "a refused setting"],
+)
+async def test_a_round_asked_for_after_an_error_is_none_where_nothing_is_sent(
+    tmp_path: Path, repository: str, setting_problem: str | None
+) -> None:
+    recordings = tmp_path / "recordings"
+    recordings.mkdir()
+    github = GitHubThatRefuses(HandClock(), refusal_count=0)
+    async with retrying(
+        github, recordings, repository=repository, setting_problem=setting_problem
+    ) as retries:
+        await retries.round_from_elsewhere()
+        said = sending_part(retries.board)
+        retries.sender.ask_for_another_round("A recording stopped on an error")
+        await retries.clock.pass_minutes(60)
+        assert retries.started_at_minutes == []
+        assert sending_part(retries.board) == said
+
+
 async def test_no_token_is_looked_for_while_no_game_waits(tmp_path: Path) -> None:
     recordings = tmp_path / "recordings"
     recordings.mkdir()
@@ -461,6 +526,57 @@ async def status_line(session: aiohttp.ClientSession, overlay_url: str) -> str:
     return next(part.detail for part in report.parts if part.key == "sending")
 
 
+def settings_of_an_engine(tmp_path: Path, game_url: str, github_url: str) -> Settings:
+    return Settings(
+        game_api_base_url=game_url,
+        league_client_base_url=unused_local_url(),
+        poll_interval_seconds=0.02,
+        record_while_running=False,
+        download_patch_stats=False,
+        patch_data_directory=tmp_path / "patch-data",
+        recordings_directory=tmp_path / "recordings",
+        accuracy_history=tmp_path / "accuracy-history.jsonl",
+        last_game_summary=tmp_path / "last-game.json",
+        send_games_to=REPOSITORY,
+        github_token=SecretStr(TOKEN),
+        github_api_base_url=github_url,
+    )
+
+
+@contextlib.asynccontextmanager
+async def running_engine(settings: Settings) -> AsyncIterator[str]:
+    """The whole engine, retrying after hundredths of a second; gives the overlay's address."""
+    stop_requested = asyncio.Event()
+    overlay_urls: asyncio.Queue[str] = asyncio.Queue()
+    overlay_task = asyncio.create_task(
+        run_overlay(
+            settings,
+            stop_requested,
+            overlay_urls.put_nowait,
+            retry_timings=RetryTimings(after_refusals_seconds=(0.02,), look_interval_seconds=0.01),
+        )
+    )
+    try:
+        yield await asyncio.wait_for(overlay_urls.get(), timeout=20)
+        stop_requested.set()
+        await asyncio.wait_for(overlay_task, timeout=5)
+    finally:
+        stop_requested.set()
+        overlay_task.cancel()
+
+
+async def wait_for_status(
+    session: aiohttp.ClientSession, overlay_url: str, is_shown: Callable[[str], bool]
+) -> str:
+    """The first line on sending that is as asked for, or the last of ten seconds."""
+    for _ in range(500):
+        shown_line = await status_line(session, overlay_url)
+        if is_shown(shown_line):
+            break
+        await asyncio.sleep(0.02)
+    return shown_line
+
+
 async def test_the_engine_sends_a_refused_game_by_itself_once_no_game_is_running(
     tmp_path: Path,
 ) -> None:
@@ -487,45 +603,72 @@ async def test_the_engine_sends_a_refused_game_by_itself_once_no_game_is_running
         serve(github.application()) as github_url,
         aiohttp.ClientSession() as session,
     ):
-        settings = Settings(
-            game_api_base_url=game_url,
-            league_client_base_url=unused_local_url(),
-            poll_interval_seconds=0.02,
-            record_while_running=False,
-            download_patch_stats=False,
-            patch_data_directory=tmp_path / "patch-data",
-            recordings_directory=recordings,
-            send_games_to=REPOSITORY,
-            github_token=SecretStr(TOKEN),
-            github_api_base_url=github_url,
-        )
-        stop_requested = asyncio.Event()
-        overlay_urls: asyncio.Queue[str] = asyncio.Queue()
-        overlay_task = asyncio.create_task(
-            run_overlay(
-                settings,
-                stop_requested,
-                overlay_urls.put_nowait,
-                retry_timings=RetryTimings(
-                    after_refusals_seconds=(0.02,), look_interval_seconds=0.01
-                ),
+        settings = settings_of_an_engine(tmp_path, game_url, github_url)
+        async with running_engine(settings) as overlay_url:
+            shown_line = await wait_for_status(
+                session, overlay_url, lambda line: line.endswith("the game is over")
             )
-        )
-        try:
-            overlay_url = await asyncio.wait_for(overlay_urls.get(), timeout=20)
-            for _ in range(500):
-                shown_line = await status_line(session, overlay_url)
-                if shown_line.endswith("the game is over"):
-                    break
-                await asyncio.sleep(0.02)
             assert shown_line == "GitHub answered 503: trying again once the game is over"
             assert len(github.asked_at_minutes) == 1
             games_running.clear()
             await asyncio.wait_for(github.has_taken_one.wait(), timeout=20)
             assert set(github.taken) == {copy_name("game-1")}
             assert len(github.asked_at_minutes) == 3
-            stop_requested.set()
-            await asyncio.wait_for(overlay_task, timeout=5)
-        finally:
-            stop_requested.set()
-            overlay_task.cancel()
+
+
+@pytest.mark.parametrize("is_mid_game", [True, False], ids=["while recording", "when closing"])
+async def test_a_game_the_recorder_left_open_on_a_full_disk_is_sent_by_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, is_mid_game: bool
+) -> None:
+    recordings = tmp_path / "recordings"
+    game_answers = [all_game_data(60.0)]
+    github = GitHubThatRefuses(HandClock(), refusal_count=0)
+
+    async def answer(_request: web.Request) -> web.Response:
+        if not game_answers:
+            return web.json_response({"errorCode": "RESOURCE_NOT_FOUND"}, status=404)
+        return web.json_response(game_answers[-1])
+
+    game = web.Application()
+    game.router.add_get("/liveclientdata/allgamedata", answer)
+    async with (
+        serve(game) as game_url,
+        serve(github.application()) as github_url,
+        aiohttp.ClientSession() as session,
+    ):
+        settings = settings_of_an_engine(tmp_path, game_url, github_url).model_copy(
+            update={"record_while_running": True}
+        )
+        async with running_engine(settings) as overlay_url:
+            for _ in range(500):
+                left_open = [path for path in recordings.glob("*.jsonl") if path.stat().st_size]
+                if left_open:
+                    break
+                await asyncio.sleep(0.02)
+            with no_room_among(recordings), monkeypatch.context() as full_disk:
+                if is_mid_game:
+                    full_disk.setattr(RecordingWriter, "write_snapshot", no_room_for_a_line)
+                    held_back_line = await wait_for_status(
+                        session, overlay_url, lambda line: line.endswith("the game is over")
+                    )
+                    assert held_back_line == (
+                        "A recording stopped on an error: trying again once the game is over"
+                    )
+                game_answers.append(all_game_data(61.0, [game_start_event(), game_end_event(61.0)]))
+                await asyncio.sleep(0.2)
+                game_answers.clear()
+                waiting_line = await wait_for_status(
+                    session, overlay_url, lambda line: "not closed yet" in line
+                )
+                assert "left open less than 20 minutes ago" in waiting_line
+            make_an_hour_old(left_open[0])
+            # The error's crash report goes too, and may have gone first.
+            while copy_name(left_open[0].name.removesuffix(".jsonl")) not in github.taken:
+                github.has_taken_one.clear()
+                await asyncio.wait_for(github.has_taken_one.wait(), timeout=20)
+
+
+def no_room_for_a_line(
+    _writer: RecordingWriter, _received_at_seconds: float, _payload: JsonValue
+) -> None:
+    raise OSError(errno.ENOSPC, "No space left on device")
