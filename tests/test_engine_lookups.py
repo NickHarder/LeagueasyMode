@@ -1,6 +1,7 @@
 """When the engine asks the League client about a game's players, and which answers it keeps."""
 
 import asyncio
+from collections import Counter
 from collections.abc import Mapping
 from typing import Final
 
@@ -33,11 +34,16 @@ class ScriptedClient(LeagueClient):
         # While it is not set, a question about a player waits.
         self.is_answering_about_players: Final = asyncio.Event()
         self.is_answering_about_players.set()
+        # How many of the next questions about players it leaves unanswered.
+        self.refused_question_count = 0
 
     async def get_json(self, path: str) -> JsonValue | None:
         self.asked_paths.append(path)
         if path.startswith(PLAYER_LOOKUP_PATH_PREFIXES):
             await self.is_answering_about_players.wait()
+            if self.refused_question_count > 0:
+                self.refused_question_count -= 1
+                return None
         return self.answers.get(path)
 
 
@@ -246,3 +252,53 @@ async def test_the_client_is_no_longer_asked_once_the_game_is_over() -> None:
     asked_before = len(client.asked_paths)
     await take_answers(engine, 1)
     assert len(client.asked_paths) == asked_before
+
+
+async def test_a_client_that_refuses_the_player_questions_is_asked_them_twice_a_game() -> None:
+    # As when Riot does not answer the client, or the client will not answer for other players.
+    # The owner accepted about 70 questions a game; each of these games answers for a long while.
+    client = client_in_a_game(league_points=1)
+    for puuid in puuids_in_game(gameflow_session()):
+        del client.answers[RANKED_STATS_PATH_TEMPLATE.format(puuid=puuid)]
+    engine = engine_with(
+        client,
+        [
+            *(game_at(600.0 + step) for step in range(30)),
+            *SILENCE,
+            *(game_at(640.0 + step) for step in range(10)),
+            *SILENCE,
+            *(game_at(1.0 + step) for step in range(30)),
+        ],
+    )
+    await take_answers(engine, 30)
+    player_questions = Counter(
+        path for path in client.asked_paths if path.startswith(PLAYER_LOOKUP_PATH_PREFIXES)
+    )
+    assert len(player_questions) == 20
+    assert set(player_questions.values()) == {2}
+    assert players_part(engine.status.report()) == (
+        "problem",
+        "Not looked up: the League client answered no question about the players",
+    )
+    # Nothing more is asked of it: not while the game goes on, nor when it is back from a silence.
+    asked_before = len(client.asked_paths)
+    await take_answers(engine, 1)
+    assert len(client.asked_paths) == asked_before
+    await take_answers(engine, len(SILENCE) + 8)
+    asked_again = client.asked_paths[asked_before:]
+    assert not any(path.startswith(PLAYER_LOOKUP_PATH_PREFIXES) for path in asked_again)
+    # The next game is another chance.
+    client.answers.update(client_in_a_game(league_points=2).answers)
+    await take_answers(engine, len(SILENCE) + 3)
+    assert points_shown(engine) == {2}
+
+
+async def test_a_client_that_answers_about_the_players_the_second_time_gives_their_records() -> (
+    None
+):
+    client = client_in_a_game(league_points=1)
+    client.refused_question_count = 20
+    engine = engine_with(client, [game_at(600.0 + step) for step in range(3)])
+    await take_answers(engine, 3)
+    assert client.refused_question_count == 0
+    assert points_shown(engine) == {1}

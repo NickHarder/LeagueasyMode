@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:31:27Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T08:27:52Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -227,18 +227,21 @@ and champion, and asks the client for each player's ranked stats
 (`/lol-match-history/v1/products/lol/<puuid>/matches`), then the timelines
 (`/lol-match-history/v1/game-timelines/<gameId>`) of each player's newest five games and, for a
 likely jungler, of up to five of their recent jungle games, the same games for the most part. That
-is about 70 requests a game at most. The client asks Riot with its own session, so no developer key
-is involved; at the usual pause of a quarter of a second, even a developer key's limits (20 a
-second, 100 in two minutes) would hold. Each player is asked about once a game, one request at a
-time; one met again in a later game is asked about again, since their rank, record and streak have
-moved since. While a game is recorded too, that costs the client no request: the recorder asks about
-every player of every game, and the two share the answers for three minutes. A player the client
-does not answer for is asked again at the next game. The answers are matched to the scoreboard by
+is about 70 requests a game from a client that answers. The client asks Riot with its own session,
+so no developer key is involved; at the usual pause of a quarter of a second, those 70 would fit even
+a developer key's limits (20 a second, 100 in two minutes). Each player is asked about once a game,
+one request at a time; one met again in a later game is asked about again, since their rank, record
+and streak have moved since. While a game is recorded too, that costs the client no request: the
+recorder asks about every player of every game, and the two share the answers for three minutes. A
+player the client does not answer for goes without; when it answers for nobody, each is asked about
+once more after 20 seconds, and then not again in that game. So a client that refuses every question
+is asked 40 about the players, and one that answers the second time about 90; the recorder adds 20,
+since an answer that did not come is not shared. The answers are matched to the scoreboard by
 team and champion, through the champion summary's aliases. The last game's players are forgotten as
 soon as a new game starts, and lookups still running for them are stopped, so that the new game's
-start at once. While the client gives no record at all, as when it lists no game yet, it is found
-and asked again every 20 seconds for as long as the game answers; the records a game has already
-stay on screen meanwhile, as after a reconnect. The shapes read are the client's as other tools
+start at once. While the client is not found or lists no game yet, it is asked again which game it
+is in every 20 seconds, for as long as the game answers; the records a game has already stay on
+screen meanwhile, as after a reconnect. The shapes read are the client's as other tools
 describe them, and the recorder keeps each answer so that the first recorded game confirms
 them.[^player-intel]
 
