@@ -64,6 +64,9 @@ KEYCHAIN_SERVICE: Final = "LeagueasyMode-GitHub"
 SENT_LOG_NAME: Final = "sent-games.json"
 ANONYMIZED_SUFFIX: Final = "-anonymized"
 GAMES_FOLDER: Final = "games"
+# Where the games fetched from the match history are (`missed_games.py`): in the recordings'
+# folder, with a sent log of their own, and in the repository.
+MISSED_GAMES_FOLDER: Final = "missed-games"
 REQUEST_TIMEOUT_SECONDS: Final = 120.0
 HTTP_CREATED: Final = 201
 HTTP_OK: Final = 200
