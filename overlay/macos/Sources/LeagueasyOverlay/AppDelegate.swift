@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // ⌃⌥C copies the last game's closing line for the player to paste; nothing is sent to chat.
     private static let copyShortcutDescription = "⌃⌥C"
     private static let copyHotKeyIdentifier: UInt32 = 3
-    // ⌃⌥1 to ⌃⌥5 pick an enemy in role order; ⌃⌥F, ⌃⌥D and ⌃⌥R name the spell they used.
+    // ⌃⌥1 to ⌃⌥5 pick an enemy by their row; ⌃⌥F, ⌃⌥D and ⌃⌥R name the spell they used.
     private static let firstPickHotKeyIdentifier: UInt32 = 10
     private static let firstSpellHotKeyIdentifier: UInt32 = 20
     private static let markModifiers = UInt32(controlKey | optionKey)

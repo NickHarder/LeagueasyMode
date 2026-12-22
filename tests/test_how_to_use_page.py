@@ -63,3 +63,10 @@ async def test_the_page_says_that_the_report_key_is_pressed_twice() -> None:
     assert f"Pressed twice within {within.group(1)} seconds, sends a problem report" in text
     assert "<kbd>\u2303\u2325\u2318R</kbd> twice in a game" in text
     assert "at once, without a note" not in text
+
+
+async def test_the_page_says_how_an_enemy_is_picked_where_nobody_has_a_role() -> None:
+    # In ARAM the strip lists the enemies as the game does, and a pick counts its rows.
+    text = " ".join((await page_text()).split())
+    assert "on the Rift 1 top, 2 jungle, 3 mid, 4 bot, 5 support" in text
+    assert "in ARAM, where nobody has a role, 1 is the top row" in text
