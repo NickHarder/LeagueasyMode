@@ -1,10 +1,10 @@
 ---
 type: Reference
 title: Recordings
-description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, and how a copy is anonymized before it may enter the repository.
+description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:09:00Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:10:31Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -16,6 +16,10 @@ sources:
     resource: ../../src/leagueasymode/recording/anonymize.py
   - id: sender
     resource: ../../src/leagueasymode/recording/sender.py
+  - id: resend
+    resource: ../../src/leagueasymode/recording/resend.py
+  - id: doctor
+    resource: ../../src/leagueasymode/doctor.py
   - id: riot-tls
     resource: ../../src/leagueasymode/riot_tls.py
   - id: league-client
@@ -182,9 +186,8 @@ remove no longer withholds a game (until 2026-10-29 it did, and the owner's game
 was held back that way); only a game that cannot be read is withheld, and tried again only by the
 next build. A disk with no room for the copy withholds nothing: the round stops, the status page
 says "Could not write a copy of a game (the disk is full)", and the next round tries again.
-`sent-games.json` beside the
-recordings lists what was sent, what was withheld and by which build. A recording stays open after its game
-until the client gives the match timeline, up to ten minutes; an app quit or updated in that
+`sent-games.json` beside the recordings lists what was sent, what was withheld and by which build.
+A recording stays open after its game until the client gives the match timeline, up to ten minutes; an app quit or updated in that
 time left it open, so it never counted as finished, and none of the owner's ARAM and Swiftplay
 games was sent (the problem report of 2026-10-29: "Nothing new to send", none withheld). Each
 round now first closes a recording left untouched for 20 minutes: its whole lines kept, a last
@@ -213,6 +216,62 @@ The token is read from the Keychain for each round (`LEAGUEASYMODE_GITHUB_TOKEN`
 off a Mac), and is never written anywhere, shown or logged. Sending is the app's only request
 beyond this Mac, League's servers, Data Dragon and the update check.
 
+# Sending the games again
+
+The copies an earlier anonymizer made are damaged for good: a true 0 cannot be told from the small
+number put in its place. The repair is a new copy of each raw recording still on this machine, put
+in the place of the damaged one:[^resend]
+
+1. `uv run leagueasymode resend` lists what would be done, and sends nothing. The first line names
+   the folder the recordings were looked for in; one that is missing, or holds no finished
+   recording, is refused by name (`LEAGUEASYMODE_RECORDINGS_DIRECTORY` moves it).
+2. `uv run leagueasymode resend --confirm` makes each copy and sends it, printing a line a game. It
+   reads the same token as the app, and fails unless every copy is up to date at the end.
+
+| Line | What it means |
+|---|---|
+| `copy replaced` | The repository had another copy; this one took its place. |
+| `sent` | The repository had none. |
+| `its copy was this one already` | Nothing was put: the two are the same. |
+| `left out, could not be read` | The recording itself is cut short or damaged; its copy stays as it is. |
+| `left out, already an anonymized copy` | A copy lies among the recordings; none is made of it. |
+| `stopped here: …` | GitHub refused, or the disk has no room for the copy: the rest waits for the next run. |
+| `sent, but its recording is not on this machine any more: …` | Nothing to make a new copy from; the damaged one stays. |
+
+- **Nothing is deleted.** Each copy replaced is one new commit on that game's file, and the copy it
+  replaces stays in the repository's history. No other file is asked for or changed, and the raw
+  recordings are only read.
+- **Ctrl-C is safe, and so is a second run.** `resent-games.json` beside the recordings lists the
+  games done, for this version of the anonymizer and this repository; the next run leaves them alone
+  and goes on with the rest. A game stopped between GitHub's taking it and the note of it here is
+  found to be the same copy, and makes no second commit.
+- **A trial on another repository** (`LEAGUEASYMODE_SEND_GAMES_TO=<owner>/<name>` before the
+  command) does not count for the real one. `sent-games.json` does not tell the two apart: a game
+  only the trial sent is one the app takes for sent, until `resend --confirm` runs on the real one.
+
+The app never replaces a copy by itself: a copy already in the repository counts as sent.
+
+# Looking recordings over
+
+`uv run leagueasymode doctor <file or folder>` prints a line for each recording, raw or copy: its
+mode, queue, map, patch and length, whether the timeline, the end-of-game block and the game's
+details are in it, the events the game sent, how it ended, and its damage signs. A last line counts
+them, and the command fails when there is any. Run on a clone of the games' repository
+(`<clone>/games`), it says which copies still need to be replaced.[^doctor]
+
+| Damage sign | What it means |
+|---|---|
+| `no integer zero in the live snapshots` | Every 0 was replaced with a pseudonym's number, so kills, deaths, creep score, event ids and prices are wrong. No score from this copy can be trusted. |
+| `<n> champion aliases read "Player N"` | Champions' names were taken for players', so players cannot be paired with the game's details. |
+| `the server address or spectator key is kept` | In a copy only: the game server's address or the key to watch the game was not blanked. The data is right. |
+| `a JWT is kept` | In a copy only: the chat token was not blanked; it names the real game and account. The data is right. |
+| `cannot be read` | The file is cut short, damaged or no recording. |
+
+The first four are what an earlier anonymizer left; sending the game again clears them, when its
+raw recording is still there. A raw recording holds its server address and token as the game wrote
+them, and that is no damage. `ended: no last line (cut off)` is none either: the engine was stopped
+in the middle.
+
 [^file-format]: `src/leagueasymode/recording/file_format.py`
 [^delta]: `src/leagueasymode/recording/delta.py`
 [^recorder]: `src/leagueasymode/recorder.py`
@@ -220,6 +279,8 @@ beyond this Mac, League's servers, Data Dragon and the update check.
 [^riot-tls]: `src/leagueasymode/riot_tls.py`
 [^anonymize]: `src/leagueasymode/recording/anonymize.py`
 [^sender]: `src/leagueasymode/recording/sender.py`
+[^resend]: `src/leagueasymode/recording/resend.py`
+[^doctor]: `src/leagueasymode/doctor.py`
 [^scoring]: `src/leagueasymode/scoring.py`
 [^refit]: `src/leagueasymode/refit.py`
 [^accuracy-history]: `src/leagueasymode/accuracy_history.py`

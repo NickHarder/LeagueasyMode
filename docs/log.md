@@ -11,6 +11,11 @@ skill has the format.
   copies of the recorded games, the two fixtures included, have every 0 replaced by a pseudonym
   number and most champion aliases by "Player N", so no score computed from them can be trusted.
   No code changed.
+- `leagueasymode resend` and `leagueasymode doctor` are described in `docs/references/recordings.md`:
+  the owner is to replace 46 damaged copies with the first and had only `--help` to read. With them,
+  what a review of the two commands changed: resend keeps apart the repositories it sent to and
+  names the folder it looked in, a full disk no longer withholds a game, a game still being recorded
+  is copied as it stood at the start, and an id under a key like `id` stops a public copy.
 
 ## 2026-11-04
 
