@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import lzma
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,21 @@ def test_anonymize_refuses_a_copy_with_one_line(
         " anonymize the recording it was made from"
     ]
     assert not (tmp_path / "game-anonymized-anonymized.jsonl.xz").exists()
+
+
+def test_anonymize_refuses_to_write_over_the_recording_with_one_line(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    compressed_path = write_recording(tmp_path, player_name="nobody in particular")
+    source_path = tmp_path / "game.jsonl"
+    source_path.write_bytes(lzma.decompress(compressed_path.read_bytes()))
+    source_bytes = source_path.read_bytes()
+    assert main(["anonymize", str(source_path), "--output", str(compressed_path)]) == 1
+    assert [record.getMessage() for record in caplog.records] == [
+        "the copy would be written over game.jsonl, the recording it is made from;"
+        " give it another name"
+    ]
+    assert source_path.read_bytes() == source_bytes
 
 
 def test_the_command_list_is_shown_without_arguments(capsys: pytest.CaptureFixture[str]) -> None:

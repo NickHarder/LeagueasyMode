@@ -78,6 +78,7 @@ from leagueasymode.problem_report import make_problem_report
 from leagueasymode.recorder import RecorderTimings, record_games
 from leagueasymode.recording.anonymize import (
     AlreadyAnonymizedError,
+    CopyOverSourceError,
     IdentityLeakError,
     anonymize_recording,
 )
@@ -1111,7 +1112,7 @@ def _anonymize(recording_path: Path, output_path: Path | None) -> int:
     destination_plain_path = destination_path.with_name(destination_path.name.removesuffix(".xz"))
     try:
         written_path = anonymize_recording(recording_path, destination_plain_path)
-    except (IdentityLeakError, AlreadyAnonymizedError) as error:
+    except (IdentityLeakError, AlreadyAnonymizedError, CopyOverSourceError) as error:
         logger.error("%s", error)
         return EXIT_FAILURE
     except RecordingFormatError as error:

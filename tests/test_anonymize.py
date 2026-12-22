@@ -24,6 +24,7 @@ from game_payloads import (
 from leagueasymode.recording.anonymize import (
     NUMBER_LEAK,
     AlreadyAnonymizedError,
+    CopyOverSourceError,
     CopyStoppedError,
     IdentityLeakError,
     IdentityMap,
@@ -630,3 +631,28 @@ def test_a_stop_ends_the_copy_at_whatever_line_it_is(tmp_path: Path) -> None:
             break
     # Asked at each line of the pass that writes the copy, and of each pass before it.
     assert questions_asked >= 4 * line_count
+
+
+@pytest.mark.parametrize("source_name", ["game.jsonl", "game.jsonl.xz"])
+def test_a_copy_is_never_written_over_its_own_recording(tmp_path: Path, source_name: str) -> None:
+    # `anonymize game.jsonl --output game.jsonl.xz` works in game.jsonl, the recording itself, and
+    # emptied it before a line was read; from game.jsonl.xz the copy would take its place.
+    compressed_path = write_raw_recording(tmp_path)
+    source_path = tmp_path / source_name
+    if source_path != compressed_path:
+        source_path.write_bytes(lzma.decompress(compressed_path.read_bytes()))
+        compressed_path.unlink()
+    source_bytes = source_path.read_bytes()
+    (tmp_path / "elsewhere").symlink_to(tmp_path)
+    for destination_plain_path in (
+        tmp_path / "game.jsonl",
+        tmp_path / "elsewhere" / "game.jsonl",
+    ):
+        with pytest.raises(CopyOverSourceError) as raised:
+            anonymize_recording(source_path, destination_plain_path)
+        assert str(raised.value) == (
+            f"the copy would be written over {source_name}, the recording it is made from;"
+            " give it another name"
+        )
+        assert source_path.read_bytes() == source_bytes
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["elsewhere", source_name]

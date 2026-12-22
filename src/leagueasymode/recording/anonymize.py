@@ -40,6 +40,7 @@ from pydantic import JsonValue
 
 from leagueasymode.recording.delta import apply_patch
 from leagueasymode.recording.file_format import (
+    COMPRESSED_SUFFIX,
     PLAIN_SUFFIX,
     ClientResource,
     RecordingEnded,
@@ -140,6 +141,10 @@ class IdentityLeakError(Exception):
 
 class AlreadyAnonymizedError(Exception):
     """The file is an anonymized copy already; a copy is made from a recording, not from a copy."""
+
+
+class CopyOverSourceError(Exception):
+    """The copy would take the place of the recording it is made from, so none is made."""
 
 
 class CopyStoppedError(Exception):
@@ -442,6 +447,8 @@ def anonymize_recording(
     Raises:
         AlreadyAnonymizedError: The source is an anonymized copy, strict or not; nothing is
             written.
+        CopyOverSourceError: The copy, or the file it is written to while it is open, is the
+            source; nothing is written.
         IdentityLeakError: When strict, an identity would still be in the copy; nothing is left
             behind.
         CopyStoppedError: A stop was requested; nothing is left behind.
@@ -449,6 +456,15 @@ def anonymize_recording(
     """
     if not destination_plain_path.name.endswith(PLAIN_SUFFIX):
         raise ValueError(f"the copy is written to a {PLAIN_SUFFIX} file: {destination_plain_path}")
+    # Asked of the system, not of the names: a link, or another case on a Mac, is the same file.
+    if any(
+        written_path.exists() and written_path.samefile(source_path)
+        for written_path in (destination_plain_path, _compressed_path_of(destination_plain_path))
+    ):
+        raise CopyOverSourceError(
+            f"the copy would be written over {source_path.name}, the recording it is made from;"
+            " give it another name"
+        )
     if is_anonymized_copy(source_path, is_stop_requested):
         raise AlreadyAnonymizedError(
             f"{source_path.name} is already an anonymized copy;"
@@ -471,6 +487,18 @@ def anonymize_recording(
         destination_plain_path.unlink()
         raise
     return writer.close()
+
+
+def _compressed_path_of(plain_path: Path) -> Path:
+    """Return where a recording written plain ends up when it is closed.
+
+    Args:
+        plain_path: The `.jsonl` path.
+
+    Returns:
+        The `.jsonl.xz` path beside it.
+    """
+    return plain_path.with_name(plain_path.name.removesuffix(PLAIN_SUFFIX) + COMPRESSED_SUFFIX)
 
 
 def is_anonymized_copy(
