@@ -18,7 +18,13 @@ from typing import Final
 from pydantic import JsonValue
 
 from leagueasymode import __version__
-from leagueasymode.engine_status import PartKey, PartState, StatusBoard, duration_text
+from leagueasymode.engine_status import (
+    FIRST_DETAILS,
+    PartKey,
+    PartState,
+    StatusBoard,
+    duration_text,
+)
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.game_state import champion_alias_of
 from leagueasymode.league_client import (
@@ -39,6 +45,7 @@ from leagueasymode.player_intel import (
     timeline_paths,
 )
 from leagueasymode.recording.file_format import PLAIN_SUFFIX, RecordingFormatError
+from leagueasymode.recording.recorder_lock import only_recorder_of
 from leagueasymode.recording.writer import DEFAULT_KEYFRAME_INTERVAL_SECONDS, RecordingWriter
 
 # This patch's game data, as the client serves it. A path the client does not have is skipped.
@@ -64,6 +71,11 @@ REASON_RECORDING_STOPPED: Final = "recording stopped"
 REASON_RECORDING_CANCELLED: Final = "recording cancelled"
 REASON_RECORDING_FAILED: Final = "recording failed"
 
+ANOTHER_ENGINE_RECORDS_TEXT: Final = (
+    "Not recording: another engine records the games to this folder; "
+    "this one goes on once that one stops"
+)
+
 # Given a recording once it is closed, to score it or show it.
 type RecordingHandler = Callable[[Path], Awaitable[None]]
 # Given the end-of-game stats as soon as they come, before the timeline (phase 11.7).
@@ -88,6 +100,10 @@ class RecorderTimings:
     lookup_pause_seconds: float = DEFAULT_PAUSE_SECONDS
     # Which past games' timelines to record, the ones the engine's lookups read.
     lookup_rules: LookupRules = LOOKUP_RULES
+    # How often the engine that records shows that it lives, and how long another one waits for
+    # such a sign before it records too (`recording/recorder_lock.py`).
+    sign_of_life_seconds: float = 10.0
+    hung_recorder_seconds: float = 60.0
 
 
 class _SharedRecording:
@@ -267,6 +283,10 @@ async def record_games(
     is shown and reported when it happens and stops nothing: the next game is recorded all the
     same, and the recording left open is finished later.
 
+    Of the engines on one folder only one records: any other waits here until that one stops, and
+    says so on its status page. Its turn comes once that one, asked to stop, takes no more of
+    the game, not after the scores that one then still works out.
+
     Args:
         game_api: The game's API.
         connect_to_client: Finds the League client, or returns None when it is not running.
@@ -283,29 +303,51 @@ async def record_games(
         The paths of the recordings made and closed.
     """
     finishing_tasks: list[asyncio.Task[Path | None]] = []
-    while not stop_requested.is_set():
-        game_over = await _record_until_game_over(
-            game_api,
-            connect_to_client,
-            recordings_directory,
-            timings,
-            stop_requested,
-            status=status,
-        )
-        if game_over is None:
-            break
-        finishing_tasks.append(
-            asyncio.create_task(
-                _finish_and_tell_of_a_failure(
-                    game_over,
-                    timings,
-                    stop_requested,
-                    on_recorded=on_recorded,
-                    on_end_of_game=on_end_of_game,
-                    on_error=on_error,
+
+    def note_waiting(is_waiting: bool) -> None:
+        """Say whether another engine records in this one's place.
+
+        Args:
+            is_waiting: Whether it does, or has stopped.
+        """
+        if status is not None:
+            status.set_part(
+                "recording",
+                "waiting",
+                ANOTHER_ENGINE_RECORDS_TEXT if is_waiting else FIRST_DETAILS["recording"],
+            )
+
+    async with only_recorder_of(
+        recordings_directory,
+        stop_requested,
+        check_interval_seconds=timings.idle_poll_interval_seconds,
+        sign_of_life_seconds=timings.sign_of_life_seconds,
+        hung_recorder_seconds=timings.hung_recorder_seconds,
+        note_waiting=note_waiting,
+    ):
+        while not stop_requested.is_set():
+            game_over = await _record_until_game_over(
+                game_api,
+                connect_to_client,
+                recordings_directory,
+                timings,
+                stop_requested,
+                status=status,
+            )
+            if game_over is None:
+                break
+            finishing_tasks.append(
+                asyncio.create_task(
+                    _finish_and_tell_of_a_failure(
+                        game_over,
+                        timings,
+                        stop_requested,
+                        on_recorded=on_recorded,
+                        on_end_of_game=on_end_of_game,
+                        on_error=on_error,
+                    )
                 )
             )
-        )
     finished_paths = await asyncio.gather(*finishing_tasks)
     return [recording_path for recording_path in finished_paths if recording_path is not None]
 

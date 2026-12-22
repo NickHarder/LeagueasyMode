@@ -60,7 +60,7 @@ class RecordingInUseError(Exception):
     """Another live writer, in this process or another, holds the recording."""
 
 
-class _LockAnswer(enum.Enum):
+class LockAnswer(enum.Enum):
     """What the system says when a recording's lock is asked for."""
 
     # Held from now until the file is closed or its process dies.
@@ -69,7 +69,7 @@ class _LockAnswer(enum.Enum):
     NO_LOCKS_HERE = enum.auto()
 
 
-def _ask_for_lock(recording_file: IO[str] | IO[bytes]) -> _LockAnswer:
+def ask_for_lock(recording_file: IO[str] | IO[bytes]) -> LockAnswer:
     """Take the system's exclusive lock on an open recording, if it is free and there are locks.
 
     Args:
@@ -84,12 +84,12 @@ def _ask_for_lock(recording_file: IO[str] | IO[bytes]) -> _LockAnswer:
     try:
         fcntl.flock(recording_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        return _LockAnswer.HELD_BY_ANOTHER
+        return LockAnswer.HELD_BY_ANOTHER
     except OSError as error:
         if error.errno in NO_LOCKS_ERROR_NUMBERS:
-            return _LockAnswer.NO_LOCKS_HERE
+            return LockAnswer.NO_LOCKS_HERE
         raise
-    return _LockAnswer.TAKEN
+    return LockAnswer.TAKEN
 
 
 @contextlib.contextmanager
@@ -113,12 +113,11 @@ def claimed_leftover(plain_path: Path) -> Iterator[bool]:
         yield False
         return
     with leftover_file:
-        lock_answer = _ask_for_lock(leftover_file)
+        lock_answer = ask_for_lock(leftover_file)
         leftover_status = os.fstat(leftover_file.fileno())
         untouched_seconds = time.time() - leftover_status.st_mtime
-        is_free = lock_answer is _LockAnswer.TAKEN or (
-            lock_answer is _LockAnswer.NO_LOCKS_HERE
-            and untouched_seconds >= STALE_RECORDING_SECONDS
+        is_free = lock_answer is LockAnswer.TAKEN or (
+            lock_answer is LockAnswer.NO_LOCKS_HERE and untouched_seconds >= STALE_RECORDING_SECONDS
         )
         # A file its writer removed between the listing and the lock has no name any more.
         yield is_free and leftover_status.st_nlink > 0
@@ -151,14 +150,14 @@ class RecordingWriter:
         self.keyframe_interval_seconds: Final = keyframe_interval_seconds
         self._file: Final[TextIO] = plain_path.open("a", encoding="utf-8")
         try:
-            lock_answer = _ask_for_lock(self._file)
+            lock_answer = ask_for_lock(self._file)
         except OSError:
             self._file.close()
             raise
-        if lock_answer is _LockAnswer.HELD_BY_ANOTHER:
+        if lock_answer is LockAnswer.HELD_BY_ANOTHER:
             self._file.close()
             raise RecordingInUseError(f"another writer holds the recording {plain_path.name}")
-        if lock_answer is _LockAnswer.NO_LOCKS_HERE:
+        if lock_answer is LockAnswer.NO_LOCKS_HERE:
             logger.warning(
                 "no file locks where %s is written: only its age keeps another engine from it",
                 plain_path.name,
