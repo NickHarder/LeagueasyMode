@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T08:28:58Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T08:32:06Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -68,6 +68,8 @@ sources:
     resource: ../../src/leagueasymode/game_summary.py
   - id: preferences
     resource: ../../src/leagueasymode/preferences.py
+  - id: choices-file
+    resource: ../../src/leagueasymode/choices_file.py
   - id: overlay-state
     resource: ../../src/leagueasymode/overlay_state.py
   - id: overlay-server
@@ -304,7 +306,8 @@ with the layout it kept, which the sliders then show.
 The owner's friends list (phase 11.5) is kept apart from both: their Riot IDs, written on the
 settings page one a line and saved with `PUT /friends` (header `X-LeagueasyMode-Request:
 friends`), are kept in `friends.json` (`LEAGUEASYMODE_FRIENDS` moves it), at most 50, each checked
-as name#tag. They never travel with the state: each player card carries only `is_friend`, matched
+as name#tag. One in the file that is refused, or a field this build does not know, costs no other
+friend.[^choices-file] They never travel with the state: each player card carries only `is_friend`, matched
 against the scoreboard's Riot ID in any case, and an enemy who is a friend has a ★ on the enemy
 strip. After the game the case's players are marked the same way, from the Riot IDs in the game's
 details, and the post-game window's chips show the ★.
@@ -340,7 +343,8 @@ Claude's take (phase 11.8, `roast/claude_take.py`) rewords the lines ⌃⌥C cop
 closing line, each moment and each team call) with the `claude` command on the Mac, in print mode,
 with the owner's own login and the style set on the settings page (`claude-take.json`,
 `LEAGUEASYMODE_CLAUDE_TAKE`; the command is looked for on PATH and where it is usually installed,
-or named by `LEAGUEASYMODE_CLAUDE_COMMAND`). It is off until turned on. Every number and champion's
+or named by `LEAGUEASYMODE_CLAUDE_COMMAND`). It is off until turned on, and while its file holds a
+value this build refuses; a field it does not know costs that field alone. Every number and champion's
 name in the line becomes a slot before it is sent, so only the wording and the style leave the Mac;
 the answer must keep each slot once, add no digit and no capitalised name mid-sentence, be one line
 within the chat limit, and pass the safety floor and the moderation list (LDNOOBW's English list,
@@ -576,6 +580,7 @@ Chromium against a replay (Chromium from `uv run playwright install chromium`, o
 [^problem-report]: `src/leagueasymode/problem_report.py`
 [^game-summary]: `src/leagueasymode/game_summary.py`
 [^preferences]: `src/leagueasymode/preferences.py`
+[^choices-file]: `src/leagueasymode/choices_file.py`
 [^engine-status]: `src/leagueasymode/engine_status.py`
 [^tuning]: `src/leagueasymode/tuning.py`
 [^jungle-starts]: `src/leagueasymode/jungle_starts.py`

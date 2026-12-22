@@ -30,6 +30,7 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from leagueasymode.atomic_write import write_whole
+from leagueasymode.choices_file import load_choices
 from leagueasymode.roast.safety import floor_problems, moderation_problems
 
 logger = logging.getLogger(__name__)
@@ -357,11 +358,12 @@ def load_claude_take_settings(settings_path: Path) -> ClaudeTakeSettings:
         settings_path: The file.
 
     Returns:
-        The choices; off when the file is missing or cannot be read, as one that is cut or
-        is not UTF-8.
+        The choices, without a name this build does not know; off when the file is missing, cannot
+        be read, as one that is cut or is not UTF-8, or holds a value this build refuses. Such a
+        value is not left out alone: `claude` is run with what the owner chose, or not at all.
     """
     try:
-        return ClaudeTakeSettings.model_validate_json(settings_path.read_bytes())
+        return load_choices(ClaudeTakeSettings, settings_path, takes_part_of_the_values=False)
     except FileNotFoundError:
         return ClaudeTakeSettings()
     except (OSError, ValidationError):

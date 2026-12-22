@@ -6,6 +6,7 @@ These tests never call Claude: a stand-in `claude` command answers with canned t
 import asyncio
 import itertools
 import json
+import logging
 import stat
 import sys
 from pathlib import Path
@@ -14,7 +15,7 @@ from typing import Final
 import aiohttp
 import pytest
 from aiohttp import web
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 
 from client_game_payloads import details_payload, summary_payload, timeline_payload
 from game_payloads import all_game_data, champion_kill_event
@@ -290,6 +291,27 @@ def test_the_command_is_found_where_it_is_usually_installed(
     assert find_claude_command() == command
     assert find_claude_command(command) == command
     assert find_claude_command(tmp_path / "missing") is None
+
+
+def test_a_name_this_build_does_not_know_costs_that_name_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A file kept by a newer build, after going back to this one.
+    settings_path = tmp_path / "claude-take.json"
+    settings_path.write_text(json.dumps({**PIRATE_SETTINGS.model_dump(), "language": "de"}))
+    with caplog.at_level(logging.WARNING):
+        assert load_claude_take_settings(settings_path) == PIRATE_SETTINGS
+    assert "language" in caplog.text
+
+
+@pytest.mark.parametrize("refused", [{"style": "x" * 201}, {"enabled": "maybe"}, {"model": "-p"}])
+def test_a_value_this_build_refuses_turns_takes_off(
+    tmp_path: Path, refused: dict[str, JsonValue]
+) -> None:
+    # Unlike a preference: what the owner chose is not run with a part of it left out.
+    settings_path = tmp_path / "claude-take.json"
+    settings_path.write_text(json.dumps({**PIRATE_SETTINGS.model_dump(), "new": 1, **refused}))
+    assert load_claude_take_settings(settings_path) == ClaudeTakeSettings()
 
 
 def test_the_settings_are_kept_and_checked(tmp_path: Path) -> None:
