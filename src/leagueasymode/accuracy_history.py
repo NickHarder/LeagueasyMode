@@ -39,6 +39,7 @@ VALUE_FORMATS: Final = {
     "share_matched": "{percent:.0f}%",
     "mean_chance": "{percent:.0f}%",
     "mean_absolute_percent_error": "{value:.1f}% off",
+    "mean_absolute_error_points": "{value:.0f} points off",
     "mean_absolute_error_gold": "{value:.0f} gold off",
     "mean_absolute_error_experience": "{value:.0f} experience off",
     "mean_distance_units": "{value:.0f} units off",

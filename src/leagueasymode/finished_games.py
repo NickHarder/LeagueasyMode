@@ -8,12 +8,14 @@ half a second.
 
 import collections
 import datetime
+import itertools
 from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from leagueasymode.game_state import GameSnapshot
+from leagueasymode.kept_feed import FeedTracker, feed_entries
 from leagueasymode.recording.file_format import (
     COMPRESSED_SUFFIX,
     PLAIN_SUFFIX,
@@ -95,15 +97,10 @@ def read_finished_game(recording_path: Path) -> FinishedGame:
     client_resources = {
         line.path: line.payload for line in lines if isinstance(line, ClientResource)
     }
-    last_frames: collections.deque[GameFrame] = collections.deque(
-        iter_game_frames(recording_path), maxlen=1
-    )
     return FinishedGame(
         started_at=header.started_at,
         game=RecordedGame(
-            minute_snapshots=tuple(
-                snapshot for frame in last_frames for snapshot in _snapshots_of(frame)
-            ),
+            minute_snapshots=tuple(_last_snapshots(recording_path)),
             client_resources=client_resources,
             minute_gold_estimates={},
             minute_level_estimates={},
@@ -116,6 +113,29 @@ def read_finished_game(recording_path: Path) -> FinishedGame:
             contest_moments={},
         ),
     )
+
+
+def _last_snapshots(recording_path: Path) -> list[GameSnapshot]:
+    """Return a recording's last answer, alone, with the game's whole feed.
+
+    Of the answers before it only the last of each feed is read: a feed that a reconnect started
+    over holds nothing from before it (`kept_feed.py`).
+
+    Args:
+        recording_path: The recording.
+
+    Returns:
+        The last answer; nothing without one, or when it cannot be read.
+    """
+    feed_tracker = FeedTracker()
+    whole_answers = [
+        [feed_tracker.with_whole_feed(snapshot) for snapshot in _snapshots_of(frame)]
+        for _, frames in itertools.groupby(
+            iter_game_frames(recording_path), key=lambda frame: feed_entries(frame.payload)[:1]
+        )
+        for frame in collections.deque(frames, maxlen=1)
+    ]
+    return whole_answers[-1] if whole_answers else []
 
 
 def _snapshots_of(frame: GameFrame) -> list[GameSnapshot]:

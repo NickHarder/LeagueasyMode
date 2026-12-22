@@ -27,6 +27,7 @@ from leagueasymode.data_dragon import PatchStats, PatchStatsStore
 from leagueasymode.game_summary import GameSummary
 from leagueasymode.inference.rift_map import RIFT_MAP, MapPoint, RiftMap
 from leagueasymode.inference.win_chance import WIN_CHANCE_RULES, win_chance
+from leagueasymode.inference.you import physical_share_of_the_enemy
 from leagueasymode.jungle_starts import JungleStarts
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH
@@ -42,8 +43,10 @@ from leagueasymode.scoring import (
     score_combat_stats,
     score_contests,
     score_control_wards,
+    score_damage_mix,
     score_experience,
     score_fights,
+    score_game,
     score_gold,
     score_jungle_habits,
     score_jungle_path,
@@ -171,6 +174,73 @@ def test_off_the_rift_only_what_the_overlay_shows_there_is_scored(tmp_path: Path
     assert [score.estimator for score in scores] == ["combat stats (yours)"]
     # Nor does an ARAM refit the Rift's win chance.
     assert win_samples(read_recorded_game(recording)) == []
+
+
+def details_with_damage(physical_damage: int, magic_damage: int) -> JsonValue:
+    """The built game's details, every enemy having dealt this much damage to champions."""
+    details = game_details({seed.champion_name: seed.position for seed in DEFAULT_PLAYERS})
+    assert isinstance(details, dict) and isinstance(details["participants"], list)
+    return {
+        **details,
+        "participants": [
+            {
+                **participant,
+                "stats": {
+                    # Your own team's damage is not theirs.
+                    "physicalDamageDealtToChampions": (
+                        physical_damage if participant["teamId"] == 200 else 90_000
+                    ),
+                    "magicDamageDealtToChampions": (
+                        magic_damage if participant["teamId"] == 200 else 0
+                    ),
+                    "trueDamageDealtToChampions": 5_000,
+                },
+            }
+            for participant in details["participants"]
+            if isinstance(participant, dict)
+        ],
+    }
+
+
+@pytest.mark.parametrize("map_number", [11, 12])
+def test_their_damage_mix_is_scored_against_the_damage_they_dealt(
+    tmp_path: Path, map_number: int
+) -> None:
+    # "Their damage 70% physical" says whether to buy armor or magic resist, in ARAM too.
+    recording = write_scored_recording(
+        tmp_path,
+        players_at(are_positions_given=True),
+        details=details_with_damage(physical_damage=3_000, magic_damage=9_000),
+        map_number=map_number,
+    )
+    game = read_recorded_game(recording)
+    shown_share = physical_share_of_the_enemy(game.minute_snapshots[-1], fixture_patch_stats())
+    assert shown_share is not None
+    assert shown_share > 0.25
+    score = score_damage_mix(game, fixture_patch_stats())
+    assert score is not None
+    # One sample, not one for each of the 16 minutes: all are held against the whole game's damage,
+    # so a long game counts no more than a short one in the accuracy history.
+    assert (score.estimator, score.sample_count) == ("damage mix (theirs)", 1)
+    # They dealt a quarter of it as physical damage, and the same share was shown every minute.
+    assert score.value == pytest.approx((shown_share - 0.25) * 100)
+    assert score.describe() == (
+        f"damage mix (theirs): {score.value:.0f} points off on average over the game"
+    )
+    assert score in score_game(game, fixture_patch_stats())
+
+
+def test_a_game_whose_details_hold_no_damage_scores_no_damage_mix(tmp_path: Path) -> None:
+    game = read_recorded_game(
+        write_scored_recording(tmp_path, players_at(are_positions_given=True))
+    )
+    assert score_damage_mix(game, fixture_patch_stats()) is None
+    with_damage = read_recorded_game(
+        write_scored_recording(
+            tmp_path, players_at(are_positions_given=True), details=details_with_damage(1, 1)
+        )
+    )
+    assert score_damage_mix(with_damage, None) is None
 
 
 def test_gold_is_scored_for_every_player_but_you_against_the_timeline(tmp_path: Path) -> None:

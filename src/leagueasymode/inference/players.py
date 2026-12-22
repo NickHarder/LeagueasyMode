@@ -11,7 +11,7 @@ from leagueasymode.game_state import RIOT_ID_SEPARATOR, GameSnapshot, Scoreboard
 from leagueasymode.inference.build_path import BUILD_RULES, BuildRules, next_item
 from leagueasymode.inference.combat_stats import combat_stats_of, move_speed_of
 from leagueasymode.inference.cooldowns import (
-    enemies_in_role_order,
+    enemies_in_strip_order,
     has_learned_ultimate,
     marked_spell_names,
     player_ultimate_rank,
@@ -112,7 +112,7 @@ def player_cards(
     # The order a mark counts enemies in, so that a click and a shortcut name the same enemy.
     enemy_slots = {
         player_key(enemy): slot
-        for slot, enemy in enumerate(enemies_in_role_order(snapshot), start=1)
+        for slot, enemy in enumerate(enemies_in_strip_order(snapshot), start=1)
     }
     cards = [
         PlayerCard(
@@ -129,7 +129,13 @@ def player_cards(
             item_gold=_item_gold(player, item_catalog),
             finished_item_names=_finished_item_names(player, item_catalog),
             combat_stats=combat_stats_of(snapshot, player, patch_stats),
-            intel=_intel(player, role_guesses[player_key(player)], player_records, intel_rules),
+            intel=_intel(
+                player,
+                role_guesses[player_key(player)],
+                player_records,
+                is_on_the_rift=snapshot.game_data.is_summoners_rift,
+                rules=intel_rules,
+            ),
             queue_record=(
                 None
                 if snapshot.game_data.is_summoners_rift
@@ -329,6 +335,8 @@ def _intel(
     player: ScoreboardPlayer,
     role_guess: RoleGuess,
     player_records: PlayerRecords | None,
+    *,
+    is_on_the_rift: bool,
     rules: IntelRules,
 ) -> PlayerIntel | None:
     """Return what a player's record says, matched to them by team and champion.
@@ -337,6 +345,7 @@ def _intel(
         player: The player.
         role_guess: Their role this game; a guess is not used to call them off-role.
         player_records: Each player's record; None while unknown.
+        is_on_the_rift: Whether this game is on Summoner's Rift.
         rules: The intel's hand-set thresholds.
 
     Returns:
@@ -351,6 +360,7 @@ def _intel(
         game_record.champion_id,
         role_guess.role if is_position_known else "",
         team=player.team,
+        is_on_the_rift=is_on_the_rift,
         rules=rules,
     )
 

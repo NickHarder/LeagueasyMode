@@ -200,7 +200,7 @@ def end_of_game_payload(
                         "ASSISTS": 2,
                         "VISION_SCORE": 10 + participant_id,
                         "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": 1000 * participant_id,
-                        "TOTAL_TIME_SPENT_DEAD": 30 * (11 - participant_id),
+                        "totalTimeSpentDead": 30 * (11 - participant_id),
                     },
                 }
             )
@@ -235,7 +235,7 @@ def carried_game_payload() -> JsonValue:
                         "NUM_DEATHS": 1,
                         "CHAMPIONS_KILLED": 12,
                         "ASSISTS": 8,
-                        "TOTAL_TIME_SPENT_DEAD": 25,
+                        "totalTimeSpentDead": 25,
                     }
                 )
     return payload

@@ -91,7 +91,7 @@ ENEMY_SLOT_COUNT: Final = 5
 
 
 class MarkRequest(BaseModel):
-    """A mark from the macOS app: an enemy by their place in role order, and the spell they used."""
+    """A mark from the macOS app: an enemy by their place in the strip, and the spell they used."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

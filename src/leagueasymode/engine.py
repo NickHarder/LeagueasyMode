@@ -43,6 +43,7 @@ from leagueasymode.inference.players import (
     team_item_gold,
 )
 from leagueasymode.inference.sightings import SightingTracker
+from leagueasymode.inference.snowballs import SnowballTracker
 from leagueasymode.inference.structures import lane_structures
 from leagueasymode.inference.wards import WardTracker
 from leagueasymode.inference.win_chance import (
@@ -52,6 +53,7 @@ from leagueasymode.inference.win_chance import (
     win_features,
 )
 from leagueasymode.inference.you import YouTracker, you_panel
+from leagueasymode.kept_feed import FeedTracker
 from leagueasymode.league_client import ClientConnector, LeagueClient
 from leagueasymode.overlay_state import (
     CooldownTimer,
@@ -119,7 +121,8 @@ def compute_overlay_state(
 
     Args:
         payload: The answer, as it came or read already, or None when no game answered. The engine
-            gives it read, with every player as themselves (`player_forms.py`).
+            gives it read, with every player as themselves (`player_forms.py`) and the game's
+            whole feed (`kept_feed.py`).
         item_catalog: The patch's items, for the item facts; None while unknown.
         patch_stats: The patch's champion and item stats, for the combat stats; None while
             unknown.
@@ -344,6 +347,8 @@ class GameTrackers:
     """What follows one game from answer to answer: made anew when a new game starts."""
 
     player_forms: PlayerFormTracker
+    feed: FeedTracker
+    snowballs: SnowballTracker
     gold: GoldTracker
     experience: ExperienceTracker
     backs: BackTracker
@@ -365,6 +370,8 @@ class GameTrackers:
         """
         return cls(
             player_forms=PlayerFormTracker(),
+            feed=FeedTracker(),
+            snowballs=SnowballTracker(),
             gold=GoldTracker(rules=tuning.gold),
             experience=ExperienceTracker(rules=tuning.experience),
             backs=BackTracker(rules=tuning.backs),
@@ -629,7 +636,8 @@ class OverlayEngine:
         """Start the timer of a spell the player marks an enemy as having just used.
 
         Args:
-            enemy_slot: The enemy's place in role order, 1 for top to 5 for support.
+            enemy_slot: The enemy's place in the enemy strip, from 1: on the Rift in role order,
+                1 for top to 5 for support; elsewhere as the game lists them.
             spell: "flash", "summoner" for their other summoner spell, or "ultimate".
 
         Returns:
@@ -638,7 +646,13 @@ class OverlayEngine:
         """
         if self._last_snapshot is None:
             return None
-        timer = marked_cooldown(self._last_snapshot, enemy_slot, spell, self._patch_stats)
+        timer = marked_cooldown(
+            self._last_snapshot,
+            enemy_slot,
+            spell,
+            self._patch_stats,
+            snowballs=self._trackers.snowballs,
+        )
         if timer is not None:
             self._cooldown_timers = [*self._cooldown_timers, timer]
             logger.info("marked %s's %s", timer.champion_name, timer.spell_name)
@@ -698,8 +712,21 @@ class OverlayEngine:
         )
         if is_new_game:
             self._forget_the_last_game()
-        # Every player as themselves, before anything is worked out or remembered about them.
-        snapshot = self._trackers.player_forms.in_own_forms(answer) if answer is not None else None
+        # Every player as themselves, the game's whole feed and every snowball by its name, before
+        # anything is worked out or remembered about any of them.
+        snapshot = (
+            self._trackers.snowballs.with_every_name(
+                self._trackers.feed.with_whole_feed(
+                    self._trackers.player_forms.in_own_forms(answer)
+                )
+            )
+            if answer is not None
+            else None
+        )
+        if snapshot is not None:
+            self._cooldown_timers = self._trackers.snowballs.shortened(
+                self._cooldown_timers, snapshot.game_data.game_time_seconds
+            )
         computed_state = compute_overlay_state(
             snapshot if snapshot is not None else payload,
             self._item_catalog,

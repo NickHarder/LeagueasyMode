@@ -92,10 +92,14 @@ SUMMONER_SPELL_IDS: Final = {
     "Barrier": "SummonerBarrier",
     "Cleanse": "SummonerBoost",
     "Ghost": "SummonerHaste",
+    "Mark": "SummonerSnowball",
 }
 
 
 def raw_summoner_spell_name(display_name: str) -> str:
+    if not display_name:
+        # A snowball's names are all blank while its owner can dash to what it hit.
+        return ""
     spell_id = SUMMONER_SPELL_IDS.get(display_name, display_name)
     return f"GeneratedTip_SummonerSpell_{spell_id}_DisplayName"
 

@@ -118,6 +118,19 @@
    "modes": [
     "CLASSIC"
    ]
+  },
+  "SummonerSnowball": {
+   "id": "SummonerSnowball",
+   "name": "Mark",
+   "key": "32",
+   "cooldown": [
+    80
+   ],
+   "cooldownBurn": "80",
+   "description": "",
+   "modes": [
+    "ARAM"
+   ]
   }
  }
 }

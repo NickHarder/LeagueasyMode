@@ -1,7 +1,7 @@
 /**
  * Marking a spell with a click, the "Click to mark spells" setting. Each enemy's row gets a button
  * for their Flash, their other summoner spell and their ultimate; a press posts the mark to the
- * engine as the app's ⌃⌥ shortcuts do, naming the enemy by the same place in role order. The
+ * engine as the app's ⌃⌥ shortcuts do, naming the enemy by the same place in the strip. The
  * button then shows what the engine answered: pressed when it took the mark, refused when it did
  * not (no cooldowns for this patch yet, or the engine is away).
  *

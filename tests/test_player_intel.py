@@ -31,14 +31,22 @@ from leagueasymode.config import Settings
 from leagueasymode.engine import OverlayEngine, compute_overlay_state
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.game_state import ScoreboardPlayer
+from leagueasymode.inference.callouts import CalloutTracker
 from leagueasymode.inference.intel import player_intel, queue_record_of
 from leagueasymode.inference.rift_map import RIFT_MAP
 from leagueasymode.jungle_starts import FourMinuteSides, JungleStarts
 from leagueasymode.league_client import LeagueClient
-from leagueasymode.overlay_state import OverlayState, PlayerCard, QueueRecord, RankedStanding
+from leagueasymode.overlay_state import (
+    OverlayState,
+    PlayerCard,
+    PlayerIntel,
+    QueueRecord,
+    RankedStanding,
+)
 from leagueasymode.player_intel import (
     PLAYER_LOOKUP_PATH_PREFIXES,
     EarlyGame,
+    GamePlayerRecord,
     LookupRules,
     PlayerRecord,
     PlayerRecords,
@@ -758,6 +766,41 @@ async def test_off_the_rift_each_card_carries_the_record_in_this_games_queue() -
     assert later_card.queue_record is not None
     assert later_card.queue_record.recent_game_count == 1
     assert zed_card_of(11, in_mayhem).queue_record is None
+
+
+def test_off_the_rift_no_card_says_what_a_player_does_in_a_jungle_or_a_lane() -> None:
+    # A Vi who usually starts at her red buff starts nowhere in ARAM, which has no jungle and no
+    # lane to have 78 creeps in; two of the recorded games of ARAM: Mayhem called such a start out.
+    record = PlayerRecord(
+        ranked=None,
+        recent_games=tuple(RecentGame(VI_ID, "JUNGLE", is_win=True) for _ in range(6)),
+        jungle_starts=JungleStarts(blue_count=0, red_count=3),
+        four_minute_sides=FourMinuteSides(blue_count=3, red_count=0, mid_count=0),
+        early_games=(EarlyGame(position="JUNGLE", creep_score=78, gold=3500),),
+    )
+    records = {("CHAOS", "vi"): GamePlayerRecord(VI_ID, record, ARAM_MAYHEM_QUEUE_ID)}
+
+    def vi_on(map_number: int) -> tuple[PlayerIntel, list[str]]:
+        state = compute_overlay_state(
+            all_game_data(20.0, map_number=map_number), player_records=records
+        )
+        callouts = CalloutTracker().update(state)
+        (intel,) = [card.intel for card in state.players if card.intel is not None]
+        return intel, [callout.text for callout in callouts]
+
+    on_the_rift, rift_callouts = vi_on(11)
+    assert (on_the_rift.jungle_start_side, on_the_rift.four_minute_half) == ("red", "bot")
+    assert on_the_rift.ten_minute_creep_score == 78.0
+    assert rift_callouts == ["Vi usually starts red, top side (3 of 3)"]
+    in_aram, aram_callouts = vi_on(12)
+    assert (in_aram.jungle_start_side, in_aram.four_minute_half) == (None, None)
+    assert (in_aram.jungle_start_games, in_aram.four_minute_games) == (0, 0)
+    assert (in_aram.ten_minute_creep_score, in_aram.ten_minute_gold) == (None, None)
+    assert in_aram.is_off_role is False
+    assert aram_callouts == []
+    # Her games on the Rift are still counted, as they were.
+    assert in_aram.recent_game_count == 6
+    assert in_aram.usual_position == "JUNGLE"
 
 
 async def test_a_game_of_no_known_queue_has_no_queue_record() -> None:
