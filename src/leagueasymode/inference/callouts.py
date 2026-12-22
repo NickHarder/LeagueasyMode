@@ -8,11 +8,11 @@ whose clock runs backwards starts a new game, and a game that stops answering fo
 comes back is the same game.
 """
 
-import math
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
+from leagueasymode.clock_text import countdown_text
 from leagueasymode.inference.positions import reach_seconds_of
 from leagueasymode.inference.suggestions import SUGGESTION_RULES, SuggestionRules, suggestions
 from leagueasymode.overlay_state import Callout, CalloutKind, OverlayState, PlayerCard
@@ -22,7 +22,6 @@ LANE_OF_ROLE: Final = {"TOP": "top", "MIDDLE": "mid", "BOTTOM": "bot", "UTILITY"
 MAP_HALF_TEXT: Final = {"top": "top side", "mid": "mid", "bot": "bot side"}
 # A clock this far behind the last one is a new game, not a replayed second.
 NEW_GAME_CLOCK_DROP_SECONDS: Final = 5.0
-SECONDS_PER_MINUTE: Final = 60
 PROVISIONAL_MARK: Final = "~"
 OBJECTIVE_NAMES: Final = {
     "dragon": "Dragon",
@@ -332,7 +331,7 @@ class CalloutTracker:
                 f"back:{card.champion_name}:{last_back.shopped_at_game_time_seconds:.0f}",
                 "went_back",
                 f"{card.champion_name} went back: in the jungle again in "
-                f"~{_clock_text(last_back.returns_at_game_time_seconds - game_time_seconds)}",
+                f"~{countdown_text(last_back.returns_at_game_time_seconds - game_time_seconds)}",
                 game_time_seconds,
             )
             for card in state.players
@@ -376,8 +375,8 @@ class CalloutTracker:
             _callout(
                 f"missing:{champion_name}:{game_time_seconds:.0f}",
                 "missing",
-                f"{champion_name} missing {_clock_text(unseen_seconds)}: can reach {lane} "
-                f"in ~{_clock_text(reach_seconds)}",
+                f"{champion_name} missing {countdown_text(unseen_seconds)}: can reach {lane} "
+                f"in ~{countdown_text(reach_seconds)}",
                 game_time_seconds,
             )
         ]
@@ -502,7 +501,7 @@ class CalloutTracker:
         ):
             return []
         enemy_text = "enemy" if window.enemy_dead_count == 1 else "enemies"
-        remaining_text = _clock_text(window.ends_at_game_time_seconds - game_time_seconds)
+        remaining_text = countdown_text(window.ends_at_game_time_seconds - game_time_seconds)
         return [
             _callout(
                 f"numbers:{window.ends_at_game_time_seconds:.0f}:{window.enemy_dead_count}",
@@ -538,7 +537,7 @@ class CalloutTracker:
                 "objective_soon",
                 f"{OBJECTIVE_NAMES[objective_name]} in "
                 f"{'' if is_verified else PROVISIONAL_MARK}"
-                f"{_clock_text(spawns_at_seconds - game_time_seconds)}",
+                f"{countdown_text(spawns_at_seconds - game_time_seconds)}",
                 game_time_seconds,
             )
             for objective_name, spawns_at_seconds, is_verified in upcoming
@@ -731,7 +730,8 @@ def _level_soon(card: PlayerCard, game_time_seconds: float, rules: CalloutRules)
     return _callout(
         f"level-soon:{card.champion_name}:{estimate.next_power_level}",
         "level_soon",
-        f"{card.champion_name} hits {estimate.next_power_level} in ~{_clock_text(seconds_to_go)}",
+        f"{card.champion_name} hits {estimate.next_power_level} "
+        f"in ~{countdown_text(seconds_to_go)}",
         game_time_seconds,
     )
 
@@ -820,16 +820,3 @@ def _callout(callout_id: str, kind: CalloutKind, text: str, game_time_seconds: f
         text=text,
         shown_until_game_time_seconds=game_time_seconds + CALLOUT_RULES.shown_seconds,
     )
-
-
-def _clock_text(seconds: float) -> str:
-    """Return a duration as minutes and seconds, rounded up.
-
-    Args:
-        seconds: The duration.
-
-    Returns:
-        Such as "1:00" or "0:24".
-    """
-    whole_seconds = max(0, math.ceil(seconds))
-    return f"{whole_seconds // SECONDS_PER_MINUTE}:{whole_seconds % SECONDS_PER_MINUTE:02d}"

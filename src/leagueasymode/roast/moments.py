@@ -24,6 +24,7 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from leagueasymode.clock_text import SECONDS_PER_MINUTE, game_time_text
 from leagueasymode.game_state import GameEvent, GameSnapshot, ScoreboardPlayer
 from leagueasymode.overlay_state import Callout, PlayerCard
 from leagueasymode.roast.rules import MomentRules
@@ -35,7 +36,6 @@ DRAGON_KILL_EVENT: Final = "DragonKill"
 BARON_KILL_EVENT: Final = "BaronKill"
 ELDER_DRAGON_TYPE: Final = "Elder"
 CREEP_CHECK_MINUTES: Final = (10, 14)
-SECONDS_PER_MINUTE: Final = 60
 # A creep score check is made in the first answer this soon after its minute, or not at all.
 CREEP_CHECK_WINDOW_SECONDS: Final = 30.0
 # A moment noticed later than this after it happened, as when the engine starts mid-game, is kept
@@ -210,7 +210,7 @@ class MomentTracker:
                 kind="first_blood",
                 text=self.lines.first_blood.format(
                     friend=friend_card.champion_name,
-                    clock=_clock(first_kill.event_time_seconds),
+                    clock=game_time_text(first_kill.event_time_seconds),
                 ),
                 game_time_seconds=first_kill.event_time_seconds,
             )
@@ -353,7 +353,7 @@ class MomentTracker:
                         friend=friend_card.champion_name,
                         opponent=opponent_card.champion_name,
                         creep=behind,
-                        clock=_clock(minute_seconds),
+                        clock=game_time_text(minute_seconds),
                     ),
                     game_time_seconds=game_time_seconds,
                 )
@@ -411,9 +411,3 @@ def _monster_name(event: GameEvent) -> str | None:
     if event.event_name == DRAGON_KILL_EVENT:
         return "Elder Dragon" if event.dragon_type == ELDER_DRAGON_TYPE else "dragon"
     return None
-
-
-def _clock(seconds: float) -> str:
-    """Return a game time as minutes and seconds: "2:41"."""
-    whole_seconds = round(seconds)
-    return f"{whole_seconds // SECONDS_PER_MINUTE}:{whole_seconds % SECONDS_PER_MINUTE:02d}"

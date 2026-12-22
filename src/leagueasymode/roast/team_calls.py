@@ -29,12 +29,12 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from leagueasymode.clock_text import SECONDS_PER_MINUTE, game_time_text
 from leagueasymode.game_state import GameSnapshot
 from leagueasymode.overlay_state import Callout, OverlayState
 from leagueasymode.roast.rules import TeamCallRules
 
 CHAMPION_KILL_EVENT: Final = "ChampionKill"
-SECONDS_PER_MINUTE: Final = 60
 GOLD_PER_THOUSAND: Final = 1000
 # A call noticed later than this after its moment, as when the engine starts mid-game, is not shown.
 FRESH_SECONDS: Final = 30.0
@@ -205,12 +205,13 @@ class TeamCallTracker:
                 <= seconds_until
                 <= self.rules.objective_soon_until_seconds
             ):
+                # To the nearest second, not up: a line to send in chat, not a clock to watch.
                 calls.append(
                     self._call(
                         f"objective_soon:{upcoming.name}:{round(spawns_at)}",
                         "objective_soon",
                         self.lines.objective_soon.format(
-                            monster=upcoming.name, clock=_clock(seconds_until)
+                            monster=upcoming.name, clock=game_time_text(seconds_until)
                         ),
                         now,
                     )
@@ -382,7 +383,7 @@ def _next_objective_text(state: OverlayState, now: float) -> str:
     first = upcoming[0]
     if first.spawns_at_game_time_seconds is None:
         return f"{first.name} (up now)"
-    return f"{first.name} at {_clock(first.spawns_at_game_time_seconds)}"
+    return f"{first.name} at {game_time_text(first.spawns_at_game_time_seconds)}"
 
 
 def _target(state: OverlayState) -> str:
@@ -407,9 +408,3 @@ def _rounded_gold(gold: int) -> str:
     """Return gold rounded to half a thousand: "2.5k"."""
     halves = round(gold / (GOLD_PER_THOUSAND / 2)) / 2
     return f"{halves:g}k"
-
-
-def _clock(seconds: float) -> str:
-    """Return a duration or game time as minutes and seconds: "1:25"."""
-    whole_seconds = max(0, round(seconds))
-    return f"{whole_seconds // SECONDS_PER_MINUTE}:{whole_seconds % SECONDS_PER_MINUTE:02d}"
