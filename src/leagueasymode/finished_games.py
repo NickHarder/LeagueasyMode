@@ -12,10 +12,10 @@ import itertools
 from dataclasses import dataclass
 from pathlib import Path
 
-from pydantic import JsonValue, ValidationError
+from pydantic import ValidationError
 
 from leagueasymode.game_state import GameSnapshot
-from leagueasymode.kept_feed import FeedTracker
+from leagueasymode.kept_feed import FeedTracker, feed_entries
 from leagueasymode.recording.file_format import (
     COMPRESSED_SUFFIX,
     PLAIN_SUFFIX,
@@ -130,24 +130,12 @@ def _last_snapshots(recording_path: Path) -> list[GameSnapshot]:
     feed_tracker = FeedTracker()
     whole_answers = [
         [feed_tracker.with_whole_feed(snapshot) for snapshot in _snapshots_of(frame)]
-        for _, frames in itertools.groupby(iter_game_frames(recording_path), key=_first_entry_of)
+        for _, frames in itertools.groupby(
+            iter_game_frames(recording_path), key=lambda frame: feed_entries(frame.payload)[:1]
+        )
         for frame in collections.deque(frames, maxlen=1)
     ]
     return whole_answers[-1] if whole_answers else []
-
-
-def _first_entry_of(frame: GameFrame) -> JsonValue:
-    """Return the entry an answer's feed begins with, which stays the same as the feed goes on.
-
-    Args:
-        frame: The answer.
-
-    Returns:
-        The entry; None for an empty feed, or an answer without one.
-    """
-    event_list = frame.payload.get("events") if isinstance(frame.payload, dict) else None
-    events = event_list.get("Events") if isinstance(event_list, dict) else None
-    return events[0] if isinstance(events, list) and events else None
 
 
 def _snapshots_of(frame: GameFrame) -> list[GameSnapshot]:

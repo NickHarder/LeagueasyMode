@@ -10,7 +10,25 @@ were counted anew, and the last game's page told only the end of the game.
 
 from typing import Final
 
+from pydantic import JsonValue
+
 from leagueasymode.game_state import EventList, GameEvent, GameSnapshot
+
+
+def feed_entries(payload: JsonValue) -> list[JsonValue]:
+    """Return the entries of an answer's feed, from the answer as it came.
+
+    The first stays the same as a feed goes on; another one means the feed was started over.
+
+    Args:
+        payload: The game's answer.
+
+    Returns:
+        The entries, oldest first; none when the answer has no feed.
+    """
+    event_list = payload.get("events") if isinstance(payload, dict) else None
+    entries = event_list.get("Events") if isinstance(event_list, dict) else None
+    return entries if isinstance(entries, list) else []
 
 
 class FeedTracker:

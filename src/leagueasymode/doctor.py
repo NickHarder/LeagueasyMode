@@ -27,6 +27,7 @@ from typing import Final
 from pydantic import JsonValue
 
 from leagueasymode.clock_text import game_time_text
+from leagueasymode.kept_feed import feed_entries
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH
 from leagueasymode.patch_data import GAME_VERSION_PATH, game_version_of
 from leagueasymode.recorder import (
@@ -187,6 +188,9 @@ def examine_recording(recording_path: Path) -> RecordingCheckup:
     is_copy = is_anonymized_copy(recording_path)
     client_answers: dict[str, JsonValue] = {}
     last_snapshot: JsonValue = None
+    # The feed last seen, and the names of those a reconnect ended (`kept_feed.py`).
+    last_feed: list[JsonValue] = []
+    earlier_event_names: list[str] = []
     ending: str | None = None
     snapshot_with_players_count = 0
     has_integer_zero = False
@@ -198,6 +202,13 @@ def examine_recording(recording_path: Path) -> RecordingCheckup:
             ending = record.reason
         if isinstance(record, SnapshotDelta):
             last_snapshot = apply_patch(last_snapshot, record.operations)
+        if isinstance(record, SnapshotKeyframe):
+            last_snapshot = record.payload
+        if isinstance(record, SnapshotKeyframe | SnapshotDelta):
+            feed = feed_entries(last_snapshot)
+            if feed and last_feed and feed[0] != last_feed[0]:
+                earlier_event_names.extend(_event_names(last_feed))
+            last_feed = feed or last_feed
         if not isinstance(record, SnapshotKeyframe | ClientResource):
             continue
         is_champion_data = (
@@ -207,7 +218,6 @@ def examine_recording(recording_path: Path) -> RecordingCheckup:
         signs = payload_signs(record.payload, is_champion_data=is_champion_data)
         has_token = has_token or signs.has_token
         if isinstance(record, SnapshotKeyframe):
-            last_snapshot = record.payload
             # An answer with no players (the loading screen, a spectated game) has no counters
             # that start at 0, so it says nothing about the zeros.
             has_players = bool(_child(record.payload, "allPlayers"))
@@ -246,7 +256,7 @@ def examine_recording(recording_path: Path) -> RecordingCheckup:
         has_game_details=_is_answered(
             client_answers, GAME_DETAILS_PATH_TEMPLATE.format(game_id=game_id)
         ),
-        event_counts=dict(Counter(_event_names(last_snapshot))),
+        event_counts=dict(Counter([*earlier_event_names, *_event_names(last_feed)])),
         ending=ending,
         damage_signs=tuple(
             sign for sign, is_shown in damage_signs_and_whether_shown.items() if is_shown
@@ -338,17 +348,16 @@ def _is_answered(client_answers: dict[str, JsonValue], path: str) -> bool:
     return isinstance(answer, dict) and bool(answer) and "httpStatus" not in answer
 
 
-def _event_names(snapshot: JsonValue) -> list[str]:
-    """Return the name of each event a whole answer of the game lists.
+def _event_names(feed: list[JsonValue]) -> list[str]:
+    """Return the name of each event a feed lists.
 
     Args:
-        snapshot: The answer.
+        feed: The feed's entries.
 
     Returns:
-        The events' names, in order; empty when the answer has no events.
+        The events' names, in order.
     """
-    events = _child(_child(snapshot, "events"), "Events")
-    names = [_child(event, "EventName") for event in events] if isinstance(events, list) else []
+    names = [_child(event, "EventName") for event in feed]
     return [name for name in names if isinstance(name, str)]
 
 

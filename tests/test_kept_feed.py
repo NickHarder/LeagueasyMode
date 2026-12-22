@@ -17,6 +17,7 @@ from game_payloads import (
     game_start_event,
     inhibitor_killed_event,
 )
+from leagueasymode.doctor import examine_recording
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.finished_games import read_finished_game
 from leagueasymode.game_state import GameSnapshot
@@ -111,8 +112,8 @@ async def test_a_new_game_starts_without_the_last_ones_feed() -> None:
     assert engine.current_state.inhibitors == []
 
 
-def test_a_recording_with_a_reconnect_ends_with_the_whole_games_feed(tmp_path: Path) -> None:
-    writer = RecordingWriter(tmp_path / "game.jsonl", keyframe_interval_seconds=60.0)
+def write_a_game_with_a_reconnect(directory: Path) -> Path:
+    writer = RecordingWriter(directory / "game.jsonl", keyframe_interval_seconds=60.0)
     writer.write_started(
         started_at=datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC),
         recorder_version="test",
@@ -127,7 +128,11 @@ def test_a_recording_with_a_reconnect_ends_with_the_whole_games_feed(tmp_path: P
     ):
         writer.write_snapshot(received_at_seconds=float(index), payload=payload)
     writer.write_ended(received_at_seconds=130.0, reason="game ended")
-    recording_path = writer.close()
+    return writer.close()
+
+
+def test_a_recording_with_a_reconnect_ends_with_the_whole_games_feed(tmp_path: Path) -> None:
+    recording_path = write_a_game_with_a_reconnect(tmp_path)
     last_snapshots = [
         read_recorded_game(recording_path).minute_snapshots[-1],
         read_finished_game(recording_path).last_snapshot,
@@ -138,3 +143,8 @@ def test_a_recording_with_a_reconnect_ends_with_the_whole_games_feed(tmp_path: P
             (event.event_id, event.event_name, event.event_time_seconds)
             for event in last_snapshot.event_list.events
         ] == WHOLE_FEED
+
+
+def test_the_doctor_counts_the_events_from_before_a_reconnect(tmp_path: Path) -> None:
+    checkup = examine_recording(write_a_game_with_a_reconnect(tmp_path))
+    assert checkup.event_counts == {"GameStart": 2, "ChampionKill": 2, "InhibKilled": 1}
