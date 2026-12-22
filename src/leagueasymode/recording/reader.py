@@ -70,7 +70,8 @@ def iter_game_frames(recording_path: Path) -> Iterator[GameFrame]:
         The frames. Each payload is a separate object, which the caller may keep or change.
 
     Raises:
-        RecordingFormatError: A delta comes before any keyframe.
+        RecordingFormatError: A delta comes before any keyframe, or does not fit the answer
+            before it.
     """
     current_payload: JsonValue = None
     has_keyframe = False
@@ -81,10 +82,35 @@ def iter_game_frames(recording_path: Path) -> Iterator[GameFrame]:
         elif isinstance(record, SnapshotDelta):
             if not has_keyframe:
                 raise RecordingFormatError(f"{recording_path} has a delta before any keyframe")
-            current_payload = apply_patch(current_payload, record.operations)
+            current_payload = changed_payload(current_payload, record, recording_path)
         else:
             continue
         yield GameFrame(received_at_seconds=record.received_at_seconds, payload=current_payload)
+
+
+def changed_payload(
+    previous_payload: JsonValue, change: SnapshotDelta, recording_path: Path
+) -> JsonValue:
+    """Return an answer of the game's API that a recording holds as a change to the one before.
+
+    Args:
+        previous_payload: The answer before it, whole.
+        change: What changed.
+        recording_path: The recording, for the error message.
+
+    Returns:
+        The answer, whole.
+
+    Raises:
+        RecordingFormatError: The change does not fit the answer before it, as when a line
+            between the two is missing.
+    """
+    try:
+        return apply_patch(previous_payload, change.operations)
+    except ValueError as error:
+        raise RecordingFormatError(
+            f"{recording_path} has a change that does not fit the answer before it"
+        ) from error
 
 
 def _whole_lines(recording_file: IO[bytes], recording_path: Path) -> Iterator[bytes]:

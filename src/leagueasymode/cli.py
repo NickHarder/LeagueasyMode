@@ -3,7 +3,9 @@
 import argparse
 import asyncio
 import datetime
+import errno
 import logging
+import os
 import signal
 import sys
 from collections import Counter
@@ -185,7 +187,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         return commands[parsed.command]()
     try:
         replay = RecordingReplay(Path(parsed.recording), speed=parsed.speed)
-    except RecordingFormatError as error:
+    except (RecordingFormatError, OSError) as error:
         return _refuse_unreadable_recording(error)
     return asyncio.run(
         _until_interrupted(
@@ -194,16 +196,21 @@ def main(arguments: Sequence[str] | None = None) -> int:
     )
 
 
-def _refuse_unreadable_recording(error: RecordingFormatError) -> int:
-    """Say in one line that a file is not a recording this version can read.
+def _refuse_unreadable_recording(error: RecordingFormatError | OSError) -> int:
+    """Say in one line that a file is missing, or is not a recording this version can read.
 
     Args:
-        error: What the reader found, which names the file.
+        error: What the reader found, or the system answered; either names the file.
 
     Returns:
         The exit code of a failure.
     """
-    sys.stderr.write(f"leagueasymode: {error}\n")
+    reason = (
+        f"{error.filename}: {error.strerror}"
+        if isinstance(error, OSError) and error.filename is not None
+        else str(error)
+    )
+    sys.stderr.write(f"leagueasymode: {reason}\n")
     return EXIT_FAILURE
 
 
@@ -644,7 +651,7 @@ def _score(recording_path: Path, settings: Settings, *, should_keep: bool) -> in
     """
     try:
         game = read_recorded_game(recording_path, _tuning_of(settings))
-    except RecordingFormatError as error:
+    except (RecordingFormatError, OSError) as error:
         return _refuse_unreadable_recording(error)
     game_version = game_version_of(game.client_resources.get(GAME_VERSION_PATH))
     patch_stats = asyncio.run(_load_patch_stats_once(settings, game_version))
@@ -674,8 +681,15 @@ def _thresholds(
         should_write: Whether to write the thresholds, each only ever made stricter.
 
     Returns:
-        The exit code.
+        The exit code: 1, after one line saying why, when a file is not a readable recording.
     """
+    tuning = _tuning_of(settings)
+    try:
+        recorded_games = [
+            read_recorded_game(recording_path, tuning) for recording_path in recording_paths
+        ]
+    except (RecordingFormatError, OSError) as error:
+        return _refuse_unreadable_recording(error)
     games = [
         (
             game,
@@ -685,10 +699,7 @@ def _thresholds(
                 )
             ),
         )
-        for game in (
-            read_recorded_game(recording_path, _tuning_of(settings))
-            for recording_path in recording_paths
-        )
+        for game in recorded_games
     ]
     # A remake or a Practice Tool game is no game to set a threshold from, or to count as one.
     counted_games = [
@@ -944,10 +955,13 @@ def _fit(recording_paths: list[Path], settings: Settings, *, should_write: bool)
         should_write: Whether to write the weights kept, for the engine to read.
 
     Returns:
-        The exit code.
+        The exit code: 1, after one line saying why, when a file is not a readable recording.
     """
     tuning = _tuning_of(settings)
-    games = [read_recorded_game(recording_path, tuning) for recording_path in recording_paths]
+    try:
+        games = [read_recorded_game(recording_path, tuning) for recording_path in recording_paths]
+    except (RecordingFormatError, OSError) as error:
+        return _refuse_unreadable_recording(error)
     patch_stats_by_version: dict[str | None, PatchStats | None] = {}
     for game in games:
         game_version = game_version_of(game.client_resources.get(GAME_VERSION_PATH))
@@ -1149,7 +1163,7 @@ def _anonymize(recording_path: Path, output_path: Path | None) -> int:
     except (IdentityLeakError, AlreadyAnonymizedError) as error:
         logger.error("%s", error)
         return EXIT_FAILURE
-    except RecordingFormatError as error:
+    except (RecordingFormatError, OSError) as error:
         return _refuse_unreadable_recording(error)
     logger.info("wrote %s", written_path)
     return EXIT_SUCCESS
@@ -1162,8 +1176,14 @@ def _doctor(file_or_folder: Path) -> int:
         file_or_folder: A recording, or a folder of recordings.
 
     Returns:
-        The exit code: a failure when any recording shows a damage sign.
+        The exit code: a failure when any recording shows a damage sign, or there is nothing
+        there to look over.
     """
+    if not file_or_folder.exists():
+        # A name typed wrong is no damaged recording.
+        return _refuse_unreadable_recording(
+            FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(file_or_folder))
+        )
     report = examine_recordings(file_or_folder)
     for line in report.lines:
         print(line)  # noqa: T201 - the command's output

@@ -33,7 +33,6 @@ from typing import Final
 
 from pydantic import JsonValue
 
-from leagueasymode.recording.delta import apply_patch
 from leagueasymode.recording.file_format import (
     PLAIN_SUFFIX,
     ClientResource,
@@ -43,7 +42,7 @@ from leagueasymode.recording.file_format import (
     SnapshotDelta,
     SnapshotKeyframe,
 )
-from leagueasymode.recording.reader import iter_recording_lines
+from leagueasymode.recording.reader import changed_payload, iter_recording_lines
 from leagueasymode.recording.writer import RecordingWriter
 
 logger = logging.getLogger(__name__)
@@ -661,7 +660,7 @@ def _iter_payloads(source_path: Path, should_stop: Callable[[], bool]) -> Iterat
             current_payload = record.payload
             yield current_payload
         elif isinstance(record, SnapshotDelta):
-            current_payload = apply_patch(current_payload, record.operations)
+            current_payload = changed_payload(current_payload, record, source_path)
             yield current_payload
         elif isinstance(record, ClientResource):
             yield record.payload
@@ -699,7 +698,7 @@ def _write_anonymized_lines(
             current_payload = (
                 record.payload
                 if isinstance(record, SnapshotKeyframe)
-                else apply_patch(current_payload, record.operations)
+                else changed_payload(current_payload, record, source_path)
             )
             writer.write_snapshot(
                 received_at_seconds=record.received_at_seconds,
