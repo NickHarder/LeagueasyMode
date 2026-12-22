@@ -146,6 +146,8 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
     compressed file found beside its plain file is made again from it: the plain file holds
     all there is, and the other may be one cut short before this was so. An empty plain file,
     as a full disk leaves one, holds no game: it is removed, not made a recording nothing reads.
+    A plain anonymized copy is no recording but what an interrupted `leagueasymode anonymize`
+    left, perhaps beside a whole copy: it is left alone.
 
     Args:
         directory: The recordings' folder.
@@ -157,6 +159,8 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
         return []
     finished = []
     for plain_path in sorted(directory.glob(f"*{PLAIN_SUFFIX}")):
+        if recording_stem(plain_path).endswith(ANONYMIZED_SUFFIX):
+            continue
         try:
             with claimed_leftover(plain_path) as is_claimed:
                 if not is_claimed:

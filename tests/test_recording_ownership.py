@@ -310,3 +310,19 @@ def test_a_recording_that_cannot_be_locked_is_not_held_open(
         RecordingWriter(tmp_path / RECORDING_NAME)
     with pytest.raises(OSError, match=os.strerror(errno.EBADF)):
         os.fstat(asked_descriptors[0])
+
+
+def test_an_unfinished_anonymized_copy_is_no_leftover_and_never_replaces_the_whole_one(
+    tmp_path: Path,
+) -> None:
+    # `leagueasymode anonymize` writes its copy beside the recording; a second run stopped with
+    # Ctrl-C leaves a part of one beside the whole copy of the first.
+    copy_name = RECORDING_NAME.removesuffix(".jsonl") + "-anonymized.jsonl"
+    whole_copy_path = write_leftover(tmp_path, snapshot_count=100).rename(tmp_path / copy_name)
+    whole_compressed_path = tmp_path / f"{copy_name}.xz"
+    whole_compressed_path.write_bytes(lzma.compress(whole_copy_path.read_bytes()))
+    whole_copy_path.unlink()
+    write_leftover(tmp_path, snapshot_count=5).rename(tmp_path / copy_name)
+    assert finish_interrupted_recordings(tmp_path) == []
+    assert snapshot_count_of(whole_compressed_path) == 100
+    assert snapshot_count_of(tmp_path / copy_name) == 5
