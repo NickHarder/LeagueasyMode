@@ -45,6 +45,9 @@ PLAYER_LOOKUP_PATH_PREFIXES: Final = (
     GAME_TIMELINE_PATH_PREFIX,
 )
 DEFAULT_PAUSE_SECONDS: Final = 0.25
+# The wait before a client that gave no record of any player is asked again: long enough that one
+# that refuses all twenty questions about ten players is asked less often than one that answers.
+DEFAULT_RETRY_SECONDS: Final = 20.0
 # Solo queue first: its rank is the one a player is known by.
 RANKED_QUEUES: Final[tuple[tuple[str, Literal["solo", "flex"]], ...]] = (
     ("RANKED_SOLO_5x5", "solo"),

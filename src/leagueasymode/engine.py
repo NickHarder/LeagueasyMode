@@ -69,6 +69,7 @@ from leagueasymode.player_forms import (
 )
 from leagueasymode.player_intel import (
     DEFAULT_PAUSE_SECONDS,
+    DEFAULT_RETRY_SECONDS,
     PlayerRecord,
     PlayerRecords,
     jungle_starts_of,
@@ -432,6 +433,7 @@ class OverlayEngine:
         load_patch_stats: PatchStatsLoader | None = None,
         intel_pause_seconds: float = DEFAULT_PAUSE_SECONDS,
         *,
+        intel_retry_seconds: float = DEFAULT_RETRY_SECONDS,
         minimap_layout: MinimapLayout | None = None,
         model_weights: ModelWeights | None = None,
         preferences: OverlayPreferences | None = None,
@@ -452,6 +454,8 @@ class OverlayEngine:
             load_patch_stats: Returns the stats of the game's patch, for the combat stats; None to
                 go without them.
             intel_pause_seconds: The pause after each question about a player.
+            intel_retry_seconds: The wait before the client is asked about the players again,
+                when it gave no record of any.
             minimap_layout: Where League draws its minimap, from its settings; None while
                 unknown.
             model_weights: The refit models' weights; None for the hand-set ones.
@@ -474,6 +478,7 @@ class OverlayEngine:
         self.connect_to_client: Final = connect_to_client
         self.load_patch_stats: Final = load_patch_stats
         self.intel_pause_seconds: Final = intel_pause_seconds
+        self.intel_retry_seconds: Final = intel_retry_seconds
         self.minimap_layout: Final = minimap_layout
         self.model_weights: Final = model_weights or ModelWeights()
         self.status: Final = status or StatusBoard()
@@ -787,17 +792,22 @@ class OverlayEngine:
 
         Once when a game starts, and again when a game answers after a silence long enough to
         have counted as its end: the players already looked up are kept and not asked about
-        twice, and the patch's data keeps its last value until the new one arrives.
+        twice, whether the client then lists the game or not, and the patch's data keeps its last
+        value until the new one arrives.
         """
         is_loading = self._game_data_task is not None and not self._game_data_task.done()
         if is_loading:
             return
-        self._game_data_task = asyncio.create_task(self._load_the_games_data_safely())
+        self._game_data_task = asyncio.create_task(self._load_safely(self._load_the_games_data))
 
-    async def _load_the_games_data_safely(self) -> None:
-        """Load the game's data; an error costs that data, never the engine, and is reported."""
+    async def _load_safely(self, load: Callable[[], Awaitable[None]]) -> None:
+        """Load some of the game's data; an error costs that data alone, and is reported.
+
+        Args:
+            load: Loads the data.
+        """
         try:
-            await self._load_the_games_data()
+            await load()
         except Exception as error:
             if self.on_error is not None:
                 self.on_error("loading the game's data", error)
@@ -808,7 +818,8 @@ class OverlayEngine:
         """Ask the client for the items and the game's version, then the stats and the players.
 
         The patch's stats and the players' records are loaded side by side, so that a slow
-        download of the stats does not hold back the players.
+        download of the stats does not hold back the players, and each safely, so that an error
+        in one does not leave the other running on its own, past the end of the game.
         """
         client = await self.connect_to_client() if self.connect_to_client is not None else None
         item_count = await self._load_the_item_catalog(client) if client is not None else None
@@ -819,7 +830,8 @@ class OverlayEngine:
         )
         self._note_the_client(client, item_count, game_version)
         await asyncio.gather(
-            self._load_the_patch_stats(game_version), self._load_the_player_records(client)
+            self._load_safely(lambda: self._load_the_patch_stats(game_version)),
+            self._load_safely(lambda: self._load_the_player_records(client)),
         )
 
     async def _load_the_patch_stats(self, game_version: str | None) -> None:
@@ -856,7 +868,10 @@ class OverlayEngine:
         )
 
     async def _load_the_player_records(self, client: LeagueClient | None) -> None:
-        """Ask the League client about each player in the game.
+        """Ask the League client about each player in the game, until it has a record of one.
+
+        One question it leaves unanswered, that of the game it is in, leaves every player without
+        a record. So it is found and asked again after a wait, for as long as the game answers.
 
         Args:
             client: The League client, or None when it is not running.
@@ -864,24 +879,50 @@ class OverlayEngine:
         if self.connect_to_client is None:
             self.status.set_part("players", "off", "Not looked up in this run")
             return
-        if client is None:
-            self.status.set_part(
-                "players", "problem", "Not looked up: the League client was not found"
+        await self._ask_about_the_players(client)
+        while not self._player_records:
+            await asyncio.sleep(self.intel_retry_seconds)
+            if not self._current_state.is_game_running:
+                return
+            await self._ask_about_the_players(await self.connect_to_client())
+
+    async def _ask_about_the_players(self, client: LeagueClient | None) -> None:
+        """Ask the League client about each player in the game once, and keep what it knows.
+
+        The records this game has already stay when it knows of none, as after a silence in which
+        the client was started again.
+
+        Args:
+            client: The League client, or None when it is not running.
+        """
+        player_records = (
+            await load_player_records(
+                client, self._record_cache, self.intel_pause_seconds, self.tuning.lookups
             )
-            return
-        player_records = await load_player_records(
-            client, self._record_cache, self.intel_pause_seconds, self.tuning.lookups
+            if client is not None
+            else {}
         )
-        self._player_records = player_records
-        logger.info("looked up %d players", len(player_records))
-        ranked_count = sum(
-            1 for game_record in player_records.values() if game_record.record.ranked is not None
-        )
-        self.status.set_part(
-            "players",
-            "ok" if player_records else "problem",
-            f"Looked up {len(player_records)} players; {ranked_count} with a rank",
-        )
+        if player_records:
+            self._player_records = player_records
+            logger.info("looked up %d players", len(player_records))
+            ranked_count = sum(
+                1
+                for game_record in player_records.values()
+                if game_record.record.ranked is not None
+            )
+            self.status.set_part(
+                "players",
+                "ok",
+                f"Looked up {len(player_records)} players; {ranked_count} with a rank",
+            )
+        elif not self._player_records:
+            self.status.set_part(
+                "players",
+                "problem",
+                "Not looked up: the League client was not found"
+                if client is None
+                else "Not looked up yet: the League client gave no record of this game's players",
+            )
 
     async def _load_the_item_catalog(self, client: LeagueClient) -> int | None:
         """Ask the League client for the item catalog, and keep it when it has items.

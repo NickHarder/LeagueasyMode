@@ -4,10 +4,13 @@ import asyncio
 from collections.abc import Mapping
 from typing import Final
 
+import pytest
 from pydantic import JsonValue
 
 from game_payloads import champion_summary, gameflow_session, ranked_stats
-from leagueasymode.engine import OverlayEngine
+from leagueasymode.data_dragon import PatchStats
+from leagueasymode.engine import OverlayEngine, PatchStatsLoader
+from leagueasymode.engine_status import EngineStatus
 from leagueasymode.game_api import POLLING_RULES
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH, LeagueClient
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH
@@ -54,17 +57,27 @@ def client_in_a_game(league_points: int) -> ScriptedClient:
     )
 
 
-def engine_with(client: LeagueClient, answers: list[JsonValue | None]) -> OverlayEngine:
-    """An engine on a game that gives these answers, and on that client."""
+def engine_with(
+    client: LeagueClient,
+    answers: list[JsonValue | None],
+    *,
+    client_missed_count: int = 0,
+    load_patch_stats: PatchStatsLoader | None = None,
+) -> OverlayEngine:
+    """An engine on a game that gives these answers, and on that client, found after so many
+    tries."""
+    missed_tries = [None] * client_missed_count
 
     async def connect_to_client() -> LeagueClient | None:
-        return client
+        return missed_tries.pop() if missed_tries else client
 
     return OverlayEngine(
         ScriptedGame(answers),
         poll_interval_seconds=0.5,
         connect_to_client=connect_to_client,
+        load_patch_stats=load_patch_stats,
         intel_pause_seconds=0.0,
+        intel_retry_seconds=0.0,
     )
 
 
@@ -82,6 +95,11 @@ def points_shown(engine: OverlayEngine) -> set[int | None]:
         card.intel.ranked.league_points if card.intel and card.intel.ranked else None
         for card in engine.current_state.players
     }
+
+
+def players_part(status: EngineStatus) -> tuple[str, str]:
+    """The state and the text of the status page's part on the player lookups."""
+    return next((part.state, part.detail) for part in status.parts if part.key == "players")
 
 
 async def test_a_new_game_drops_the_last_ones_lookups_and_starts_its_own() -> None:
@@ -109,6 +127,33 @@ async def test_a_new_game_drops_the_last_ones_lookups_and_starts_its_own() -> No
     assert points_shown(engine) == {2}
 
 
+async def test_lookups_are_dropped_with_their_game_when_the_patchs_stats_failed_too() -> None:
+    async def broken_loader(_game_version: str | None) -> PatchStats | None:
+        raise OSError
+
+    client = client_in_a_game(league_points=1)
+    client.is_answering_about_players.clear()
+    engine = engine_with(
+        client,
+        [
+            game_at(600.0),
+            *SILENCE,
+            *(game_at(clock, OTHER_GAMES_PLAYERS) for clock in (1.0, 2.0, 3.0)),
+        ],
+        load_patch_stats=broken_loader,
+    )
+    await take_answers(engine, 1 + len(SILENCE) + 1)
+    client.is_answering_about_players.set()
+    await take_answers(engine, 2)
+    assert points_shown(engine) == {1}
+    # Each game's lookups reached its first player; only the second game's went on to the last.
+    ranked_counts = [
+        client.asked_paths.count(RANKED_STATS_PATH_TEMPLATE.format(puuid=puuid))
+        for puuid in puuids_in_game(gameflow_session())
+    ]
+    assert (ranked_counts[0], ranked_counts[-1]) == (2, 1)
+
+
 async def test_lookups_still_running_go_on_when_their_own_game_comes_back() -> None:
     client = client_in_a_game(league_points=1)
     client.is_answering_about_players.clear()
@@ -120,3 +165,57 @@ async def test_lookups_still_running_go_on_when_their_own_game_comes_back() -> N
     await take_answers(engine, 2)
     assert points_shown(engine) == {1}
     assert client.asked_paths.count(GAMEFLOW_SESSION_PATH) == 1
+
+
+async def test_records_on_screen_stay_when_the_client_lists_no_game_after_a_silence() -> None:
+    # A reconnect: the game comes back before the client, started again, lists it.
+    client = client_in_a_game(league_points=1)
+    engine = engine_with(client, [*(game_at(600.0 + step) for step in range(2)), *SILENCE])
+    await take_answers(engine, 2)
+    assert points_shown(engine) == {1}
+    status_before = engine.status.report()
+    client.answers.clear()
+    assert isinstance(engine.game_api, ScriptedGame)
+    engine.game_api.answers.extend([game_at(640.0), game_at(641.0)])
+    await take_answers(engine, len(SILENCE) + 2)
+    assert engine.current_state.game_time_seconds == 641.0
+    assert points_shown(engine) == {1}
+    assert players_part(engine.status.report()) == players_part(status_before)
+
+
+@pytest.mark.parametrize("client_missed_count", [0, 3])
+async def test_a_session_that_lists_no_game_is_asked_for_again_while_the_game_answers(
+    client_missed_count: int,
+) -> None:
+    client = client_in_a_game(league_points=1)
+    session = client.answers.pop(GAMEFLOW_SESSION_PATH)
+    engine = engine_with(
+        client,
+        [game_at(600.0 + step) for step in range(4)],
+        client_missed_count=client_missed_count,
+    )
+    await take_answers(engine, 2)
+    assert client.asked_paths.count(GAMEFLOW_SESSION_PATH) > 1
+    assert points_shown(engine) == {None}
+    assert players_part(engine.status.report())[0] == "problem"
+    client.answers[GAMEFLOW_SESSION_PATH] = session
+    await take_answers(engine, 2)
+    assert points_shown(engine) == {1}
+    assert players_part(engine.status.report()) == (
+        "ok",
+        "Looked up 10 players; 10 with a rank",
+    )
+    # Once it has answered, it is left alone.
+    asked_before = len(client.asked_paths)
+    await take_answers(engine, 1)
+    assert len(client.asked_paths) == asked_before
+
+
+async def test_the_client_is_no_longer_asked_once_the_game_is_over() -> None:
+    client = ScriptedClient({})
+    engine = engine_with(client, [game_at(600.0), *SILENCE])
+    await take_answers(engine, 1 + len(SILENCE))
+    assert not engine.current_state.is_game_running
+    asked_before = len(client.asked_paths)
+    await take_answers(engine, 1)
+    assert len(client.asked_paths) == asked_before
