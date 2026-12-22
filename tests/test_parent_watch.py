@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import datetime
 import os
 import signal
 import subprocess
@@ -20,6 +21,13 @@ from leagueasymode.recording.file_format import RecordingEnded
 from leagueasymode.recording.reader import iter_recording_lines
 from local_servers import serve, unused_local_url
 
+# How long to wait for what another process does, which on a machine with far more to do than it has
+# cores takes many times as long: with 36 busy processes on the one core of this test, 25 seconds
+# for the engine to start and 9 to exit, 7 of them after its last line in the log.
+PATIENCE_SECONDS: Final = 120
+# How soon after the app's death the engine has stopped, by its own log, so its exit not counted.
+MOST_SECONDS_TO_STOP: Final = 10
+LOG_TIME_FORMAT: Final = "%Y-%m-%d %H:%M:%S,%f"
 # The app, as a process of its own: it starts the engine the way the macOS app does (the
 # engine's output on a pipe the app reads, its log on the app's standard error), says which
 # process the engine is, passes on the overlay's address, and then lives until it is killed.
@@ -51,6 +59,12 @@ async def see_nothing_yet(stop_requested):
 cli.stop_when_reader_is_gone = see_nothing_yet
 raise SystemExit(cli.main(["run"]))
 """
+
+
+def logged_at(engine_log: str, message: str) -> datetime.datetime:
+    """When the engine logged the line that ends with a message."""
+    line = next(line for line in engine_log.splitlines() if line.endswith(message))
+    return datetime.datetime.strptime(" ".join(line.split()[:2]), LOG_TIME_FORMAT)
 
 
 def test_a_pipe_whose_reader_closed_is_seen_and_an_open_one_is_not() -> None:
@@ -123,25 +137,35 @@ async def test_the_engine_closes_its_recording_and_exits_when_its_app_is_killed(
             env=engine_environment,
         )
         assert app_process.stdout is not None
-        engine_process_id = int(await asyncio.wait_for(app_process.stdout.readline(), timeout=30))
+        engine_process_id = int(
+            await asyncio.wait_for(app_process.stdout.readline(), timeout=PATIENCE_SECONDS)
+        )
         try:
-            announcement = await asyncio.wait_for(app_process.stdout.readline(), timeout=30)
+            announcement = await asyncio.wait_for(
+                app_process.stdout.readline(), timeout=PATIENCE_SECONDS
+            )
             assert announcement.startswith(b"LEAGUEASYMODE_OVERLAY_URL=http://127.0.0.1:")
-            for _ in range(200):
+            for _ in range(PATIENCE_SECONDS * 20):
                 if list(recordings_directory.glob("*.jsonl")):
                     break
                 await asyncio.sleep(0.05)
             assert list(recordings_directory.glob("*.jsonl"))
+            killed_at = datetime.datetime.now()
             app_process.send_signal(signal.SIGKILL)
             # The engine's log is on the app's standard error, which stays open for as long as
             # the engine lives: its end is the engine's exit.
-            _, engine_log = await asyncio.wait_for(app_process.communicate(), timeout=10)
+            _, log_bytes = await asyncio.wait_for(
+                app_process.communicate(), timeout=PATIENCE_SECONDS
+            )
         finally:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(engine_process_id, signal.SIGKILL)
             with contextlib.suppress(ProcessLookupError):
                 app_process.kill()
-    assert b"the app that started the engine is gone" in engine_log
+    engine_log = log_bytes.decode()
+    assert "the app that started the engine is gone" in engine_log
+    seconds_to_stop = (logged_at(engine_log, " INFO stopped") - killed_at).total_seconds()
+    assert seconds_to_stop < MOST_SECONDS_TO_STOP
     assert list(recordings_directory.glob("*.jsonl")) == []
     recordings = list(recordings_directory.glob("*.jsonl.xz"))
     assert len(recordings) == 1
@@ -182,7 +206,7 @@ def test_an_app_that_quits_while_its_engine_starts_is_no_crash(
                 "LEAGUEASYMODE_RECORDINGS_DIRECTORY": str(recordings_directory),
             },
             text=True,
-            timeout=60,
+            timeout=PATIENCE_SECONDS,
             check=False,
         )
     finally:
