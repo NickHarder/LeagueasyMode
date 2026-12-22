@@ -18,6 +18,11 @@ from leagueasymode.overlay_state import BuffTimer, DragonTimer, InhibitorTimer, 
 
 DRAGON_KILL_EVENT: Final = "DragonKill"
 BARON_KILL_EVENT: Final = "BaronKill"
+HERALD_KILL_EVENT: Final = "HeraldKill"
+# One for each Voidgrub: the three standard Rift games recorded with them (2026-10-29 and
+# 2026-11-14) send three, 8 to 20 seconds apart, from 8:35.
+VOIDGRUB_KILL_EVENT: Final = "HordeKill"
+VOIDGRUB_COUNT: Final = 3
 INHIBITOR_KILLED_EVENT: Final = "InhibKilled"
 INHIBITOR_RESPAWNED_EVENT: Final = "InhibRespawned"
 ELDER_DRAGON_TYPE: Final = "Elder"
@@ -160,6 +165,8 @@ class ObjectiveRule:
     kill_event_name: str | None
     is_verified: bool
     source: str
+    # How many of that event the monster's death is: one for each Voidgrub of the camp.
+    kills_to_take: int = 1
 
 
 # The 2026 season's rules. Each leaves 15 seconds before the next monster takes its pit, as in
@@ -170,16 +177,17 @@ OBJECTIVE_RULES: Final = (
         first_spawn_seconds=480.0,
         respawn_seconds=None,
         leaves_at_seconds=885.0,
-        kill_event_name=None,
+        kill_event_name=VOIDGRUB_KILL_EVENT,
         is_verified=True,
         source="8:00, confirmed by the owner on 2026-10-08; they leave at 14:45",
+        kills_to_take=VOIDGRUB_COUNT,
     ),
     ObjectiveRule(
         objective="rift_herald",
         first_spawn_seconds=900.0,
         respawn_seconds=None,
         leaves_at_seconds=1185.0,
-        kill_event_name="HeraldKill",
+        kill_event_name=HERALD_KILL_EVENT,
         is_verified=True,
         source="15:00, confirmed by the owner on 2026-10-08; she leaves at 19:45",
     ),
@@ -294,6 +302,9 @@ def inhibitor_timers(snapshot: GameSnapshot) -> list[InhibitorTimer]:
 def _objective_timer(snapshot: GameSnapshot, rule: ObjectiveRule) -> ObjectiveTimer:
     """Return one epic monster's timer.
 
+    A monster that takes several kills (the Voidgrubs' camp of three) stays up until the last of
+    them is killed, and is gone from then on.
+
     Args:
         snapshot: The game's state.
         rule: The monster's spawn rule.
@@ -302,11 +313,12 @@ def _objective_timer(snapshot: GameSnapshot, rule: ObjectiveRule) -> ObjectiveTi
         The timer.
     """
     game_time_seconds = snapshot.game_data.game_time_seconds
-    kills = [
+    kill_events = [
         event
         for event in snapshot.event_list.events
         if rule.kill_event_name is not None and event.event_name == rule.kill_event_name
     ]
+    kills = kill_events if len(kill_events) >= rule.kills_to_take else []
     has_left = rule.leaves_at_seconds is not None and game_time_seconds >= rule.leaves_at_seconds
     if has_left or (kills and rule.respawn_seconds is None):
         return ObjectiveTimer(

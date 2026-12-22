@@ -1,5 +1,7 @@
+import dataclasses
 from typing import Final
 
+import pytest
 from pydantic import JsonValue
 
 from game_payloads import (
@@ -11,8 +13,11 @@ from game_payloads import (
     herald_kill_event,
     inhibitor_killed_event,
     inhibitor_respawned_event,
+    voidgrub_kill_event,
 )
+from leagueasymode.engine import compute_overlay_state
 from leagueasymode.game_state import GameSnapshot
+from leagueasymode.inference.callouts import CalloutTracker
 from leagueasymode.inference.objectives import buff_timers, inhibitor_timers, objective_timers
 from leagueasymode.overlay_state import ObjectiveTimer
 
@@ -50,6 +55,63 @@ def test_the_herald_spawns_once_and_is_gone_once_taken() -> None:
     taken = timer_of(snapshot_at(1000.0, herald_kill_event(1, 950.0, ALLY_JUNGLER)), "rift_herald")
     assert taken.status == "gone"
     assert taken.spawns_at_game_time_seconds is None
+
+
+# The three "HordeKill" events of each recorded standard Rift game that carries them, in game
+# seconds: 2026-10-29T20-04-25Z, 2026-11-14T21-50-10Z and 2026-11-14T22-36-25Z.
+RECORDED_VOIDGRUB_KILL_SECONDS: Final = (
+    (528.0, 540.8, 548.3),
+    (515.8, 522.4, 524.3),
+    (515.6, 522.3, 532.4),
+)
+
+
+@pytest.mark.parametrize("kill_seconds", RECORDED_VOIDGRUB_KILL_SECONDS)
+def test_voidgrubs_are_gone_once_the_third_is_killed(
+    kill_seconds: tuple[float, float, float],
+) -> None:
+    kills = [
+        voidgrub_kill_event(index + 1, kill_time, ALLY_JUNGLER)
+        for index, kill_time in enumerate(kill_seconds)
+    ]
+    # Each was killed while the timer said the Voidgrubs were up.
+    for kill_index, kill_time in enumerate(kill_seconds):
+        before_the_kill = snapshot_at(kill_time - 0.1, *kills[:kill_index])
+        assert timer_of(before_the_kill, "voidgrubs").status == "alive"
+    after_the_last = timer_of(snapshot_at(kill_seconds[-1], *kills), "voidgrubs")
+    assert after_the_last.status == "gone"
+    assert after_the_last.spawns_at_game_time_seconds is None
+    assert timer_of(snapshot_at(700.0, *kills), "voidgrubs").status == "gone"
+
+
+def test_dead_voidgrubs_are_not_suggested_while_enemies_are_down() -> None:
+    # The first recorded game, at 10:34: two enemies down for 24 seconds, the Voidgrubs dead
+    # since 9:08. Before the feed's event was read this said "Voidgrubs up, ... take it".
+    def suggestions_at_634_seconds(*voidgrub_kills: dict[str, JsonValue]) -> list[str]:
+        players = tuple(
+            dataclasses.replace(seed, is_dead=True, respawn_timer_seconds=24.0)
+            if seed.champion_name in {"Zed", "Lux"}
+            else seed
+            for seed in DEFAULT_PLAYERS
+        )
+        tracker = CalloutTracker()
+        callouts = [
+            callout
+            for game_time_seconds in (633.0, 634.0)
+            for callout in tracker.update(
+                compute_overlay_state(
+                    all_game_data(game_time_seconds, [game_start_event(), *voidgrub_kills], players)
+                )
+            )
+        ]
+        return [callout.text for callout in callouts if callout.kind == "suggestion"]
+
+    kills = [
+        voidgrub_kill_event(index + 1, kill_time, ENEMY_JUNGLER)
+        for index, kill_time in enumerate(RECORDED_VOIDGRUB_KILL_SECONDS[0])
+    ]
+    assert any("Voidgrubs" in text for text in suggestions_at_634_seconds())
+    assert not any("Voidgrubs" in text for text in suggestions_at_634_seconds(*kills))
 
 
 def test_voidgrubs_leave_at_fourteen_forty_five_before_the_herald_comes() -> None:
