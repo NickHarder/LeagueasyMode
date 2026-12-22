@@ -20,6 +20,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
+from leagueasymode.atomic_write import write_whole
 from leagueasymode.build_info import build_label
 from leagueasymode.engine_status import StatusBoard
 
@@ -134,7 +135,10 @@ class ErrorReporter:
         self._error_count = 0
 
     def report(self, where: str, error: BaseException) -> None:
-        """Report one error.
+        """Report one error; never raises, so that reporting cannot stop the job that erred.
+
+        A report that cannot be written (a full or read-only disk) is logged and shown on the
+        status page, and written when its error comes again and the folder takes it.
 
         Args:
             where: The job it happened in, in words.
@@ -144,22 +148,48 @@ class ErrorReporter:
         self._error_count += 1
         report = crash_report(where, error, now=self.clock())
         last_frame = report.frames[-1] if report.frames else "an unknown place"
+        signature = (where, report.error_type, tuple(report.frames))
+        is_new_kind = signature not in self._seen and len(self._seen) < MOST_REPORTS
+        write_problem = self._write_problem(report) if is_new_kind else None
+        if is_new_kind and write_problem is None:
+            self._seen.add(signature)
         if self.status is not None:
             self.status.set_part(
                 "errors",
                 "problem",
                 f"{self._error_count} so far; the last in {where}: {report.error_type} at "
-                f"{last_frame}",
+                f"{last_frame}"
+                + (
+                    f"; its report could not be written ({write_problem})"
+                    if write_problem is not None
+                    else ""
+                ),
             )
-        signature = (where, report.error_type, tuple(report.frames))
-        if signature in self._seen or len(self._seen) >= MOST_REPORTS:
-            return
-        self._seen.add(signature)
-        write_crash_report(self.directory, report)
+
+    def _write_problem(self, report: CrashReport) -> str | None:
+        """Write a report, and return what kept it from being written.
+
+        Args:
+            report: The report.
+
+        Returns:
+            None when it is written; otherwise the kind of error that kept it from the disk.
+        """
+        try:
+            write_crash_report(self.directory, report)
+        except OSError as write_error:
+            # Only the kind is logged: the message names a folder of the player's.
+            logger.warning(
+                "could not write the crash report of %s: %s",
+                report.where,
+                type(write_error).__name__,
+            )
+            return type(write_error).__name__
+        return None
 
 
 def write_crash_report(directory: Path, report: CrashReport) -> Path:
-    """Write a report to its own file in the crash reports' folder.
+    """Write a report to its own file in the crash reports' folder, whole or not at all.
 
     Args:
         directory: The folder.
@@ -167,12 +197,14 @@ def write_crash_report(directory: Path, report: CrashReport) -> Path:
 
     Returns:
         The file.
+
+    Raises:
+        OSError: The folder or the file cannot be written.
     """
-    directory.mkdir(parents=True, exist_ok=True)
     stamp = report.happened_at.strftime("%Y-%m-%dT%H-%M-%SZ")
     same_second_count = len(list(directory.glob(f"crash-{stamp}-*.json")))
     report_path = directory / f"crash-{stamp}-{same_second_count + 1}.json"
-    report_path.write_text(report.model_dump_json(indent=2) + "\n")
+    write_whole(report_path, report.model_dump_json(indent=2) + "\n")
     return report_path
 
 
