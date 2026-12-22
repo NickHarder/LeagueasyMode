@@ -81,6 +81,35 @@ def test_anonymize_refuses_to_write_over_the_recording_with_one_line(
     assert source_path.read_bytes() == source_bytes
 
 
+@pytest.mark.parametrize("output_name", ["copy.xz", "copy", "copy.jsonl.gz", "."])
+def test_anonymize_refuses_a_copys_name_without_its_ending_with_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], output_name: str
+) -> None:
+    source_path = write_recording(tmp_path, player_name="nobody in particular")
+    output_path = Path(output_name) if output_name == "." else tmp_path / output_name
+    assert main(["anonymize", str(source_path), "--output", str(output_path)]) == 1
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert printed.err.splitlines() == [
+        f"leagueasymode: {output_path}: the copy's name must end in .jsonl.xz"
+    ]
+    assert list(tmp_path.iterdir()) == [source_path]
+
+
+def test_anonymize_takes_a_copys_name_with_its_ending(tmp_path: Path) -> None:
+    source_path = write_recording(tmp_path, player_name="nobody in particular")
+    copy_path = tmp_path / "copy.jsonl.xz"
+    assert main(["anonymize", str(source_path), "--output", str(copy_path)]) == 0
+    assert len(list(iter_game_frames(copy_path))) == 1
+
+
+def test_anonymize_refuses_the_folder_it_is_run_in_with_one_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["anonymize", "."]) == 1
+    assert capsys.readouterr().err.splitlines() == ["leagueasymode: .: Is a directory"]
+
+
 def test_the_command_list_is_shown_without_arguments(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main([])

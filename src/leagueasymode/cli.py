@@ -1219,12 +1219,14 @@ def _anonymize(recording_path: Path, output_path: Path | None) -> int:
             beside the recording.
 
     Returns:
-        The exit code.
+        The exit code: 1, after one line saying why, when no copy is made.
     """
     stem = recording_path.name.removesuffix(COMPRESSED_SUFFIX).removesuffix(PLAIN_SUFFIX)
-    destination_path = output_path or recording_path.with_name(
+    destination_path = output_path or recording_path.parent / (
         stem + ANONYMIZED_SUFFIX + COMPRESSED_SUFFIX
     )
+    if not destination_path.name.endswith((COMPRESSED_SUFFIX, PLAIN_SUFFIX)):
+        return _refuse(f"{destination_path}: the copy's name must end in {COMPRESSED_SUFFIX}")
     destination_plain_path = destination_path.with_name(destination_path.name.removesuffix(".xz"))
     try:
         written_path = anonymize_recording(recording_path, destination_plain_path)
