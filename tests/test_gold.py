@@ -651,6 +651,73 @@ def test_an_undone_purchase_gives_everything_back() -> None:
     assert undone.unspent_gold == pytest.approx(before.unspent_gold, abs=10)
 
 
+@pytest.mark.parametrize(
+    ("champion_name", "bought"), [("Caitlyn", PLAIN_BOOTS), ("Vi", JUNGLE_PET)]
+)
+def test_undone_boots_and_pets_give_everything_back_too(
+    champion_name: str, bought: tuple[int, str, int]
+) -> None:
+    # They were booked as moved by the quest, for 1,100 gold, and as grown up, for 450.
+    tracker = GoldTracker()
+    key = ("CHAOS", champion_name.lower())
+    with_item = tuple(
+        dataclasses.replace(seed, items=(bought,)) if seed.champion_name == champion_name else seed
+        for seed in DEFAULT_PLAYERS
+    )
+    before = tracker.update(snapshot_at(300.0), CATALOG)[key]
+    tracker.update(snapshot_at(301.0, players=with_item), CATALOG)
+    undone = tracker.update(snapshot_at(303.0), CATALOG)[key]
+    assert undone.unspent_gold == pytest.approx(before.unspent_gold, abs=10)
+    assert undone.total_gold == pytest.approx(before.total_gold, abs=10)
+
+
+def test_your_own_gold_stays_exact_when_your_boots_leave_the_inventory() -> None:
+    # You are the bottom laner here. Your gold in hand tells an undone purchase, which gives it
+    # back, from the quest, which gives nothing.
+    def total_after_losing(
+        boots: tuple[int, str, int],
+        *,
+        bought_at_seconds: float,
+        gone_at_seconds: float,
+        gold_back: float,
+    ) -> int:
+        def seeds(items: tuple[tuple[int, str, int], ...]) -> tuple[PlayerSeed, ...]:
+            return tuple(
+                dataclasses.replace(seed, position="BOTTOM", items=items)
+                if seed.champion_name == "Ahri"
+                else dataclasses.replace(seed, position="MIDDLE")
+                if seed.champion_name == "Jinx"
+                else seed
+                for seed in DEFAULT_PLAYERS
+            )
+
+        tracker = GoldTracker()
+        left_in_hand = 2000.0 - boots[2]
+        tracker.update(
+            snapshot_at(bought_at_seconds - 1, players=seeds(()), current_gold=2000.0), CATALOG
+        )
+        tracker.update(
+            snapshot_at(bought_at_seconds, players=seeds((boots,)), current_gold=left_in_hand),
+            CATALOG,
+        )
+        gone = snapshot_at(
+            gone_at_seconds, players=seeds(()), current_gold=left_in_hand + gold_back
+        )
+        return tracker.update(gone, CATALOG)[AHRI].total_gold
+
+    for bought_at in (300.0, 780.0):
+        undone = total_after_losing(
+            PLAIN_BOOTS, bought_at_seconds=bought_at, gone_at_seconds=bought_at + 3, gold_back=300.0
+        )
+        assert undone == 2000
+    for boots in (PLAIN_BOOTS, BERSERKERS_GREAVES):
+        for held_seconds in (10.0, 60.0):
+            moved = total_after_losing(
+                boots, bought_at_seconds=780.0, gone_at_seconds=780.0 + held_seconds, gold_back=0.0
+            )
+            assert moved == 2000
+
+
 def test_a_bottom_laners_boots_that_leave_the_inventory_are_still_theirs() -> None:
     # The bottom lane's quest gives the boots a place of their own. They were booked as sold.
     def gold_after_losing(boots: tuple[int, str, int], champion_name: str) -> int:
@@ -677,6 +744,27 @@ def test_a_bottom_laners_boots_that_leave_the_inventory_are_still_theirs() -> No
     assert gold_after_losing(PLAIN_BOOTS, "Caitlyn") == pytest.approx(-800, abs=1)
     # Anyone else's were sold.
     assert gold_after_losing(BERSERKERS_GREAVES, "Darius") == pytest.approx(0.7 * 1100, abs=1)
+
+
+def test_the_quest_can_move_boots_just_bought_but_not_before_it_can_be_done() -> None:
+    # In the recordings it moved boots at 11:32 at the earliest, and twice within 75 seconds of
+    # their purchase; nobody undid a pair that late.
+    def held_after_losing_boots(gone_at_seconds: float, held_seconds: float) -> float:
+        tracker = GoldTracker(UP_TO_DATE_ITEMS)
+        with_boots = players_with(Caitlyn={"items": (BERSERKERS_GREAVES,), "creep_score": 90})
+        without_boots = players_with(Caitlyn={"creep_score": 90})
+        key = ("CHAOS", "caitlyn")
+        tracker.update(
+            snapshot_at(gone_at_seconds - held_seconds - 1, players=without_boots), CATALOG
+        )
+        tracker.update(snapshot_at(gone_at_seconds - held_seconds, players=with_boots), CATALOG)
+        before = tracker.update(snapshot_at(gone_at_seconds - 0.5, players=with_boots), CATALOG)
+        after = tracker.update(snapshot_at(gone_at_seconds, players=without_boots), CATALOG)
+        return after[key].unspent_gold - before[key].unspent_gold
+
+    assert held_after_losing_boots(720.0, 20.0) == pytest.approx(0, abs=5)
+    assert held_after_losing_boots(600.0, 20.0) == pytest.approx(1100, abs=5)
+    assert held_after_losing_boots(600.0, 200.0) == pytest.approx(0.7 * 1100, abs=5)
 
 
 def test_an_enemys_gold_in_hand_allows_for_what_they_bought_unseen() -> None:

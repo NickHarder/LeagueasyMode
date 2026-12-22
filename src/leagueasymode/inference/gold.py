@@ -208,8 +208,11 @@ class GoldRules(BaseModel):
     undo_seconds: float = 30.0
     # The bottom laner's quest, done at 11:32 to 14:43 in the recordings, moves their boots out of
     # the inventory into a place of their own; a basic pair is finished there, out of sight, so
-    # the boots count as a finished pair. 0 where the quest does no such thing.
+    # the boots count as a finished pair. 0 where the quest does no such thing. Two of the four
+    # pairs seen to move were bought 52 and 74 seconds before, so from the first moment the quest
+    # can be done, a pair just bought counts as moved, not as undone.
     quest_boots_gold: float = 1100.0
+    quest_boots_from_seconds: float = 690.0
     # The band, as wide as the spreads above make it, is widened by about the 80th percentile of
     # the error over the band on the 1,179 player-minutes of the owner's five full Rift
     # recordings, three standard and two Swiftplay. Each left out in turn, the others' 1.00 to
@@ -701,6 +704,7 @@ class GoldTracker:
         estimates: dict[PlayerKey, GoldEstimate] = {}
         for player, role_guess in zip(snapshot.players, assign_roles(snapshot), strict=True):
             key = player_key(player)
+            is_you = snapshot.active_player is not None and snapshot.is_active_player(player)
             state = self._players.get(key) or _first_sight(
                 player, game_time_seconds, item_catalog, rules
             )
@@ -714,6 +718,7 @@ class GoldTracker:
                 game_time_seconds=game_time_seconds,
                 item_catalog=item_catalog,
                 are_prices_comparable=are_prices_comparable,
+                is_gold_known=is_you,
                 rules=rules,
             )
             state.observed_at_seconds = game_time_seconds
@@ -732,7 +737,7 @@ class GoldTracker:
                     snapshot.active_player.current_gold,
                     are_prices_comparable=are_prices_comparable,
                 )
-                if snapshot.active_player is not None and snapshot.is_active_player(player)
+                if snapshot.active_player is not None and is_you
                 else _estimate(
                     state,
                     income_gold,
@@ -875,6 +880,7 @@ def _follow_the_inventory(
     game_time_seconds: float,
     item_catalog: ItemCatalog | None,
     are_prices_comparable: bool,
+    is_gold_known: bool,
     rules: GoldRules,
 ) -> None:
     """Count what left the inventory since the last answer, and follow a shopping trip.
@@ -890,6 +896,7 @@ def _follow_the_inventory(
         item_catalog: The patch's items; None while unknown.
         are_prices_comparable: Whether this answer and the last were priced by the same
             catalog, so that a rise in the inventory's worth is a purchase.
+        is_gold_known: Whether they are the player on this machine.
         rules: The gold numbers.
     """
     inventory = _inventory_counts(player.items)
@@ -902,7 +909,11 @@ def _follow_the_inventory(
             state.items_by_id[item_id],
             item_catalog,
             rules,
-            role=role,
+            is_quest_place_possible=(
+                role == "BOTTOM"
+                and not is_gold_known
+                and game_time_seconds >= rules.quest_boots_from_seconds
+            ),
             is_anything_new=bool(arrived),
             held_seconds=game_time_seconds - state.arrived_at_seconds.get(item_id, 0.0),
         )
@@ -933,7 +944,7 @@ def _cost_of_losing(
     item_catalog: ItemCatalog | None,
     rules: GoldRules,
     *,
-    role: str,
+    is_quest_place_possible: bool,
     is_anything_new: bool,
     held_seconds: float,
 ) -> float:
@@ -943,7 +954,9 @@ def _cost_of_losing(
         item: The item.
         item_catalog: The patch's items; None while unknown.
         rules: The gold numbers.
-        role: The role of the player who had it.
+        is_quest_place_possible: Whether boots can have moved to the place the bottom laner's quest
+            gives them. Never asked of the player on this machine: their gold in hand tells what
+            they paid, and `_exact` makes up what is missing here.
         is_anything_new: Whether another item came at the same time, which it went into.
         held_seconds: How long they had it.
 
@@ -958,11 +971,13 @@ def _cost_of_losing(
     if is_anything_new:
         return 0.0
     categories = _categories(item, item_catalog)
-    if role == "BOTTOM" and BOOTS_CATEGORY in categories and rules.quest_boots_gold > 0:
+    if is_quest_place_possible and BOOTS_CATEGORY in categories and rules.quest_boots_gold > 0:
         return max(price, rules.quest_boots_gold)
-    if JUNGLE_PET_CATEGORY in categories or _is_given(item, item_catalog):
+    is_undone = held_seconds <= rules.undo_seconds
+    is_pet_grown_up = JUNGLE_PET_CATEGORY in categories and not is_undone
+    if is_pet_grown_up or _is_given(item, item_catalog):
         return price
-    if held_seconds <= rules.undo_seconds:
+    if is_undone:
         return 0.0
     is_starter_item = LANE_ITEM_CATEGORY in categories and price <= rules.starter_item_max_price
     return (rules.starter_sale_loss_share if is_starter_item else rules.sale_loss_share) * price
