@@ -69,6 +69,7 @@ from leagueasymode.league_client import (
 from leagueasymode.league_settings import DEFAULT_GAME_CONFIG_PATH, read_minimap_layout
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.overlay_state import MinimapLayout
+from leagueasymode.parent_watch import stop_when_reader_is_gone
 from leagueasymode.patch_data import GAME_VERSION_PATH, game_version_of
 from leagueasymode.player_intel import PLAYER_LOOKUP_PATH_PREFIXES
 from leagueasymode.preferences import load_layout, load_preferences
@@ -970,13 +971,25 @@ def _run_and_report_a_crash(settings: Settings) -> int:
     """
     try:
         return asyncio.run(
-            _until_interrupted(
-                lambda stop_requested: run_overlay(settings, stop_requested, _announce_overlay_url)
-            )
+            _until_interrupted(lambda stop_requested: _run_watched(settings, stop_requested))
         )
     except Exception as error:
         ErrorReporter(_crash_reports_directory(settings), None).report("running the engine", error)
         raise
+
+
+async def _run_watched(settings: Settings, stop_requested: asyncio.Event) -> None:
+    """Run the overlay until stopped, or until the app reading its output is gone.
+
+    Args:
+        settings: The settings.
+        stop_requested: Set to stop; set here when the app is gone (`parent_watch.py`).
+    """
+    parent_watch = asyncio.create_task(stop_when_reader_is_gone(stop_requested))
+    try:
+        await run_overlay(settings, stop_requested, _announce_overlay_url)
+    finally:
+        parent_watch.cancel()
 
 
 async def _until_interrupted(
