@@ -2,6 +2,7 @@
 
 import lzma
 from pathlib import Path
+from typing import Final
 
 import pytest
 from pydantic import JsonValue
@@ -13,6 +14,7 @@ from leagueasymode.doctor import (
     SERVER_ADDRESS_KEPT_SIGN,
     examine_recording,
     examine_recordings,
+    payload_signs,
 )
 from leagueasymode.recording.anonymize import anonymize_recording
 from leagueasymode.recording.file_format import ClientResource, SnapshotKeyframe
@@ -29,6 +31,8 @@ from synthetic_recordings import (
     live_snapshot,
     write_raw_recording,
 )
+
+FIXTURES_DIRECTORY: Final = Path(__file__).parent / "fixtures" / "recorded-games"
 
 
 def with_zeros_as(value: JsonValue, stand_in: int) -> JsonValue:
@@ -174,3 +178,24 @@ def test_the_command_succeeds_on_clean_recordings(
     assert capsys.readouterr().out.splitlines()[-1] == (
         "2 recording(s): 0 with damage signs, 2 without"
     )
+
+
+@pytest.mark.parametrize("fixture_path", sorted(FIXTURES_DIRECTORY.glob("*.jsonl.xz")), ids=str)
+def test_no_public_fixture_holds_a_session_secret_or_a_token(fixture_path: Path) -> None:
+    # Review A4: the two public fixtures were committed before the anonymizer blanked the
+    # gameflow session's server address, ports and spectator key, and kept them.
+    kept_secrets = [
+        type(line).__name__
+        for line in iter_recording_lines(fixture_path)
+        if isinstance(line, ClientResource | SnapshotKeyframe)
+        and any(
+            [
+                payload_signs(line.payload, is_champion_data=False).has_session_secret,
+                payload_signs(line.payload, is_champion_data=False).has_token,
+            ]
+        )
+    ]
+    assert kept_secrets == []
+    checkup = examine_recording(fixture_path)
+    assert SERVER_ADDRESS_KEPT_SIGN not in checkup.damage_signs
+    assert JWT_KEPT_SIGN not in checkup.damage_signs
