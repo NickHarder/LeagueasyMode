@@ -76,6 +76,7 @@ from leagueasymode.league_client import (
     game_id_of,
 )
 from leagueasymode.league_settings import DEFAULT_GAME_CONFIG_PATH, read_minimap_layout
+from leagueasymode.missed_games import MISSED_GAMES_TIMINGS, MissedGamesFetcher
 from leagueasymode.objective_rules_check import check_recorded_objectives
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.overlay_state import MinimapLayout
@@ -254,6 +255,9 @@ async def run_overlay(
 ) -> None:
     """Run the engine and the overlay's local server, and record games too, until stopped.
 
+    With recording on, the games played while this did not run are fetched as well, once the
+    League client is found (`missed_games.py`).
+
     Args:
         settings: Where the game is, which port to serve on, and whether to record.
         stop_requested: Set to stop.
@@ -290,7 +294,7 @@ async def run_overlay(
         settings.recordings_directory or default_recordings_directory(),
     )
     if not settings.record_while_running:
-        for part_key in ("recording", "timeline", "scoring"):
+        for part_key in ("recording", "timeline", "missed", "scoring"):
             status.set_part(part_key, "off", "Off: LEAGUEASYMODE_RECORD_WHILE_RUNNING is false")
     async with aiohttp.ClientSession() as session:
         engine = OverlayEngine(
@@ -395,15 +399,59 @@ async def run_overlay(
             asyncio.create_task(_send_until_stopped(game_sender, stop_requested)),
         ]
         if settings.record_while_running:
-            background_tasks.append(
-                asyncio.create_task(
-                    keep_running("the recorder", record_in_background, reporter, stop_requested)
-                )
+            background_tasks.extend(
+                [
+                    asyncio.create_task(
+                        keep_running("the recorder", record_in_background, reporter, stop_requested)
+                    ),
+                    asyncio.create_task(
+                        keep_running(
+                            "the missed games",
+                            _missed_games_fetching(
+                                session, settings, game_sender, status, stop_requested
+                            ),
+                            reporter,
+                            stop_requested,
+                        )
+                    ),
+                ]
             )
         try:
             await asyncio.gather(*background_tasks)
         finally:
             await runner.cleanup()
+
+
+def _missed_games_fetching(
+    session: aiohttp.ClientSession,
+    settings: Settings,
+    game_sender: GameSender,
+    status: StatusBoard,
+    stop_requested: asyncio.Event,
+) -> Callable[[], Awaitable[None]]:
+    """Return what fetches the games played while this did not run, until a stop is requested.
+
+    Its fetcher is made once: started again after an error, it still knows which client it asked.
+
+    Args:
+        session: The HTTP session.
+        settings: Where the recordings, the game and the client are.
+        game_sender: Sends the games once some were fetched.
+        status: Told how the missed games stand.
+        stop_requested: Set to stop.
+
+    Returns:
+        The background task's function.
+    """
+    fetcher = MissedGamesFetcher(
+        settings.recordings_directory or default_recordings_directory(),
+        _client_connector(session, settings, is_absence_logged=False),
+        _game_api(session, settings),
+        send_games=lambda: _send_until_stopped(game_sender, stop_requested),
+        status=status,
+        timings=MISSED_GAMES_TIMINGS,
+    )
+    return lambda: fetcher.run(stop_requested)
 
 
 async def _send_until_stopped(game_sender: GameSender, stop_requested: asyncio.Event) -> None:
@@ -602,8 +650,10 @@ def _client_connector(
     session: aiohttp.ClientSession,
     settings: Settings,
     shared_answers: SharedAnswers | None = None,
+    *,
+    is_absence_logged: bool = True,
 ) -> ClientConnector:
-    """Return what finds the League client when a game starts.
+    """Return what finds the League client when a game starts, or when games were missed.
 
     With `league_client_base_url` set, the client is that address, such as a replay's, reached
     over plain HTTP without a password; otherwise it is the running client, found by its lockfile.
@@ -612,6 +662,8 @@ def _client_connector(
         session: The HTTP session.
         settings: Where the client's lockfile is, or a stand-in's address.
         shared_answers: Answers shared with other clients of the same League client, or None.
+        is_absence_logged: Whether the log says each time that the client is not running; not for
+            whoever looks every minute.
 
     Returns:
         A function returning the client, or None when it is not running.
@@ -639,7 +691,8 @@ def _client_connector(
     async def connect_to_client() -> LeagueClient | None:
         credentials = await find_client_credentials(lockfile_paths)
         if credentials is None:
-            logger.warning("the League client is not running; going on without its data")
+            if is_absence_logged:
+                logger.warning("the League client is not running; going on without its data")
             return None
         return LeagueClient(
             session,
