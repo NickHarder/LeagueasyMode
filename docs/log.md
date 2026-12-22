@@ -6,6 +6,16 @@ skill has the format.
 
 ## 2026-12-22
 
+- The menu has "Open with League", which the owner asked for: a small agent of launchd's looks once
+  a minute whether League's client runs and opens the app in the background. "Open at login", which
+  the owner does not want, stays as it was. An app the player quit stays closed until the client is
+  started anew, one that keeps crashing is opened three times at most, and one turned off in System
+  Settings stays off.
+- Games the client lists no more are asked for by their numbers, which the raw recordings on the Mac
+  hold: 25 of the owner's since 2026-10-28 were never recorded (of 66; the entry below says 23 of
+  64). Each is asked for five times at most, and the status page says how many did not come. Every
+  game the client lists is remembered from now on. That the client answers for them, and that it says
+  who is signed in, is reported by others and not yet seen on the owner's Mac.
 - Build 270, the merged review, was published at 19:40 UTC, and the owner's Mac installed it. On its
   first start with League open it fetched 21 games played without the app, of 2026-12-15 to 12-19,
   and all 21 arrived in the recordings repository. The League client lists only about the latest 21

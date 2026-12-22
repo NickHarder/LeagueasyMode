@@ -20,7 +20,7 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 2237 tests (168 more in Chromium), secrets; about 2 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-22) |
+| Gate | Green: lint, 2363 tests (168 more in Chromium), secrets; about 3 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-22) |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
 | Real game data | 47 games in the recordings repository, the newest of 2026-11-15: 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 2 Practice Tool. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
 | Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |
@@ -32,8 +32,9 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 | Overlay | Quiet at a glance; details and the Tab overview only while Tab or Option is held; grey and dim when the engine has gone; no widget over another or outside the window in the busiest state | `tests/test_overlay_page.py`, `tests/test_pushed_states_page.py` |
 | New, off by default | "Records in this mode" and "Count the ultimates learned" in Settings; and a trends page over every recorded game, linked from "Last game…" | `tests/test_pushed_states_page.py`, `tests/test_trends_page.py` |
 | Recording and sending | Each game recorded and sent to the private repository; a leftover name no longer withholds a game; the server address, the spectator key and any JWT are blanked; two engines never write one recording, and none outlives the app | `tests/test_sender.py`, `tests/test_anonymize.py`, `tests/test_parent_watch.py`, `tests/test_recording_ownership.py` |
-| Games played without the app | Fetched from the League client's match history once the client is open and no game runs, and sent to `missed-games/`: result, stats and timeline, nothing live. On the owner's Mac build 270 fetched 21 games on 2026-12-22 and all arrived. The client lists only about the latest 21 games: older ones are lost unless their numbers are known | `tests/test_missed_games_run.py`; `docs/references/recordings.md` |
+| Games played without the app | Fetched from the League client's match history once the client is open and no game runs, and sent to `missed-games/`: result, stats and timeline, nothing live. On the owner's Mac build 270 fetched 21 games on 2026-12-22 and all arrived. The client lists only about the latest 21 games: older ones are asked for by the numbers the recordings on the Mac hold (25 games), which no real client has yet been asked for | `tests/test_missed_games_run.py`, `tests/test_missed_games_by_id.py`; `docs/references/recordings.md` |
 | A round of sending that failed | Tried again after 1, 5 and 15 minutes, then every 30, never in a game | `tests/test_sending_retries.py` |
+| Opening by itself | "Open with League" in the menu, off until turned on: launchd looks once a minute for the client. "Open at login" beside it. **Not yet seen on the owner's Mac** | `overlay/macos/scripts/try_open_with_league.sh`, in CI's macos-app job; `tests/test_open_with_league_script.py` |
 | Updates | Never installed while League's game app runs, asked again just before the app is replaced | `AutomaticUpdate` in `overlay/macos/Sources/OverlayCore/BuildUpdate.swift` |
 
 ## How to check your work
@@ -59,10 +60,13 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    the first game after the app started. Asking again departs from two approved plans (phase 3,
    decision 3; phase 9, decision 2), left as they are; `3be4884` undoes it. About 70 requests a game,
    as settled below; 40 from a client that refuses, about 90 from one that answers the second time.
-3. **Keep the recordings on the Mac**: they hold the numbers of some 23 games of 2026-10-28 to
-   11-15 which the client lists no more.
+3. **Once the next build runs**: turn on "Open with League" in the menu, and look at "Missed games"
+   on the status page with the client open. More than 21 means that older games came by number;
+   "did not come" that the client refused them; "does not say who is signed in" that they could not
+   be asked for. Keep the recordings on the Mac until then: they hold the numbers.
 4. **Say whose games are fetched.** Whoever is signed in to the League client counts as the player,
-   so a second account's games since the first recording go too, and a guest's.
+   so a second account's games since the first recording go too, and a guest's, now with those the
+   recordings name for them.
 5. **Who may build an update** (M1, S7, M2 in the review): sign it with a key held off GitHub, or
    leave it; and whether a build that does not start should be rolled back.
 6. **Say which mode is the main one.** ARAM: Mayhem is taken as such (38 of 47 games). The Rift's
