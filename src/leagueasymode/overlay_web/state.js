@@ -23,6 +23,7 @@ export const PREFERENCE_NAMES = [
     "details_on_hold",
     "show_experimental_estimates",
     "show_queue_records",
+    "show_ultimate_count",
 ];
 /** The widgets the player can move; the minimap layer stays over League's minimap. */
 export const MOVABLE_WIDGETS = ["objective_strip", "callouts", "enemy_strip", "you_panel", "overview"];
@@ -285,6 +286,7 @@ export function isPlayerCard(value) {
         isNumberOrNull(value["enemy_slot"]) &&
         isArrayOf(value["marked_spell_names"], (name) => typeof name === "string") &&
         isNumberOrNull(value["ultimate_rank"]) &&
+        typeof value["has_learned_ultimate"] === "boolean" &&
         typeof value["is_roaming"] === "boolean");
 }
 /** Return whether a value is each team's item gold as the engine sends it. */

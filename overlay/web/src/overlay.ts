@@ -1383,6 +1383,15 @@ function overviewTags(intel: PlayerIntel): string[] {
 }
 
 /**
+ * Return how many of a team have learned their ultimate, "3 ults learned". "Learned", since their
+ * level says no more: whether one is ready is not known.
+ */
+function learnedUltimatesText(cards: readonly PlayerCard[]): string {
+  const learnedCount = cards.filter((card) => card.has_learned_ultimate).length;
+  return `${String(learnedCount)} ${learnedCount === 1 ? "ult" : "ults"} learned`;
+}
+
+/**
  * Return a player's row in the overview. With `isQueueRecordShown`, the record, the games on the
  * champion and the tags are of this game's queue, for a player whose record there is known.
  */
@@ -1467,7 +1476,10 @@ function renderOverview(): void {
     column.dataset["side"] = side;
     const heading = document.createElement("div");
     heading.className = "overview-heading";
-    heading.textContent = side === "ally" ? "Your team" : "Enemy team";
+    const teamName = side === "ally" ? "Your team" : "Enemy team";
+    heading.textContent = state.preferences.show_ultimate_count
+      ? `${teamName} \u00b7 ${learnedUltimatesText(cards)}`
+      : teamName;
     column.append(heading, ...cards.map((card) => overviewRowElement(card, isQueueRecordShown)));
     return column;
   };

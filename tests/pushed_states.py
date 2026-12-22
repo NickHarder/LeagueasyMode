@@ -81,6 +81,7 @@ EVERY_OPTION: Final = OverlayPreferences(
     detailed_enemy_rows=True,
     show_experimental_estimates=True,
     show_queue_records=True,
+    show_ultimate_count=True,
 )
 ROLES: Final = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
 ALLY_CHAMPIONS: Final = ("Garen", "Lee Sin", "Ahri", "Jinx", "Thresh")
@@ -231,6 +232,7 @@ def quiet_state(
                     enemy_slot=slot + 1,
                     marked_spell_names=["Flash", OTHER_SUMMONER_SPELLS[slot]],
                     ultimate_rank=2,
+                    has_learned_ultimate=True,
                 )
                 for slot in range(5)
             ),
@@ -283,6 +285,7 @@ def aram_card(slot: int, side: Literal["ally", "enemy"]) -> PlayerCard:
         is_you=side == "ally" and slot == 2,
         position="",
         level=level,
+        has_learned_ultimate=level >= 6,
         is_dead=False,
         respawns_at_game_time_seconds=None,
         item_gold=3300 + 450 * slot,
@@ -341,6 +344,7 @@ def ally_card(slot: int) -> PlayerCard:
         role=ROLES[slot],
         role_confidence="given",
         level=16,
+        has_learned_ultimate=True,
         is_dead=False,
         respawns_at_game_time_seconds=None,
         item_gold=14200 + 100 * slot,
@@ -420,6 +424,7 @@ def busiest_enemy_card(slot: int, game_time_seconds: float) -> PlayerCard:
         enemy_slot=slot + 1,
         marked_spell_names=["Flash", OTHER_SUMMONER_SPELLS[slot]],
         ultimate_rank=3,
+        has_learned_ultimate=True,
         is_roaming=True,
     )
 

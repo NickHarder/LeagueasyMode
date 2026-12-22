@@ -1034,6 +1034,11 @@
           "default": false,
           "title": "Show Queue Records",
           "type": "boolean"
+        },
+        "show_ultimate_count": {
+          "default": false,
+          "title": "Show Ultimate Count",
+          "type": "boolean"
         }
       },
       "title": "OverlayPreferences",
@@ -1269,6 +1274,11 @@
           ],
           "default": null,
           "title": "Ultimate Rank"
+        },
+        "has_learned_ultimate": {
+          "default": false,
+          "title": "Has Learned Ultimate",
+          "type": "boolean"
         },
         "is_roaming": {
           "default": false,

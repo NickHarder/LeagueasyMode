@@ -105,6 +105,10 @@ const DESCRIPTIONS: Readonly<Record<PreferenceName, readonly [string, string]>> 
     "Records in this mode",
     "In ARAM and the other modes off Summoner’s Rift, the overview you hold Tab or ⌥ for shows each player’s wins and losses in the mode being played, and their games on this champion in it, from their last 20 games. Off: their games on the Rift, if any. Off unless turned on.",
   ],
+  show_ultimate_count: [
+    "Count the ultimates learned",
+    "Beside each team’s name in the overview you hold Tab or ⌥ for, how many of its players have learned their ultimate, going by their level: 6 for most champions. Not how many are ready: the game does not show anyone’s cooldowns. Off unless turned on.",
+  ],
   click_to_mark: [
     "Click to mark spells",
     "Buttons on each enemy’s row that start their Flash, other summoner spell or ultimate timer in one click, beside the ⌃⌥ shortcuts. The overlay takes the clicks on those buttons only. Off unless turned on.",

@@ -12,6 +12,7 @@ from leagueasymode.inference.build_path import BUILD_RULES, BuildRules, next_ite
 from leagueasymode.inference.combat_stats import combat_stats_of, move_speed_of
 from leagueasymode.inference.cooldowns import (
     enemies_in_role_order,
+    has_learned_ultimate,
     marked_spell_names,
     player_ultimate_rank,
 )
@@ -136,6 +137,7 @@ def player_cards(
             is_seen=_is_seen(player, sightings, game_time_seconds, position_rules),
             enemy_slot=enemy_slots.get(player_key(player)),
             ultimate_rank=player_ultimate_rank(player, patch_stats),
+            has_learned_ultimate=has_learned_ultimate(player.raw_champion_name, player.level),
             marked_spell_names=(marked_spell_names(player) if player.team != ally_team else []),
             location=_location(
                 snapshot,

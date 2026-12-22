@@ -9,6 +9,7 @@ from leagueasymode.engine import compute_overlay_state
 from leagueasymode.game_state import GameSnapshot, SummonerSpell
 from leagueasymode.inference.cooldowns import (
     enemies_in_role_order,
+    has_learned_ultimate,
     marked_cooldown,
     running_cooldowns,
     ultimate_rank,
@@ -148,3 +149,57 @@ def test_each_enemys_card_shows_their_ultimates_rank() -> None:
         compute_overlay_state(all_game_data(600.0, players=players)).players[7].ultimate_rank
         is None
     )
+
+
+@pytest.mark.parametrize(
+    ("raw_champion_name", "first_level_with_an_ultimate"),
+    [
+        ("game_character_displayname_Zed", 6),
+        ("Character_Seraphine_Name", 6),
+        # A form named apart from its champion: Gnar's ultimate is learned as any other.
+        ("game_character_displayname_GnarBig", 6),
+        ("game_character_displayname_Elise", 1),
+        ("game_character_displayname_Jayce", 1),
+        ("game_character_displayname_Karma", 1),
+        ("game_character_displayname_Nidalee", 1),
+        # Four basic abilities and no ultimate, at any level.
+        ("game_character_displayname_Udyr", None),
+    ],
+)
+def test_an_ultimate_is_learned_at_6_but_by_the_champions_who_start_with_it_or_have_none(
+    raw_champion_name: str, first_level_with_an_ultimate: int | None
+) -> None:
+    levels_with_an_ultimate = [
+        level for level in range(1, 19) if has_learned_ultimate(raw_champion_name, level)
+    ]
+    assert levels_with_an_ultimate == (
+        []
+        if first_level_with_an_ultimate is None
+        else list(range(first_level_with_an_ultimate, 19))
+    )
+
+
+def test_every_card_says_whether_the_ultimate_is_learned_without_the_patchs_files() -> None:
+    levels = (5, 6, 11, 1, 18, 6, 5, 3, 18, 7)
+    allies = ("Garen", "LeeSin", "Ahri", "Karma", "Udyr")
+    enemies = ("Darius", "Vi", "Nidalee", "Udyr", "Lux")
+    players = tuple(
+        dataclasses.replace(seed, level=level, champion_name=champion_name)
+        for seed, level, champion_name in zip(
+            DEFAULT_PLAYERS, levels, allies + enemies, strict=True
+        )
+    )
+    cards = compute_overlay_state(all_game_data(600.0, players=players)).players
+    learned = {(card.side, card.champion_name): card.has_learned_ultimate for card in cards}
+    assert learned == {
+        ("ally", "Garen"): False,
+        ("ally", "LeeSin"): True,
+        ("ally", "Ahri"): True,
+        ("ally", "Karma"): True,
+        ("ally", "Udyr"): False,
+        ("enemy", "Darius"): True,
+        ("enemy", "Vi"): False,
+        ("enemy", "Nidalee"): True,
+        ("enemy", "Udyr"): False,
+        ("enemy", "Lux"): True,
+    }

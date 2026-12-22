@@ -238,6 +238,8 @@ export interface PlayerCard {
   readonly marked_spell_names: readonly string[];
   /** Their ultimate's rank from their level: 0 before it is learned; null while not known. */
   readonly ultimate_rank: number | null;
+  /** Whether their level gives them their ultimate; not whether it is ready, which is not known. */
+  readonly has_learned_ultimate: boolean;
   /** A laner likely away from their lane, whom "jungler and roamers only" keeps on the minimap. */
   readonly is_roaming: boolean;
 }
@@ -402,6 +404,7 @@ export interface OverlayPreferences {
   readonly details_on_hold: boolean;
   readonly show_experimental_estimates: boolean;
   readonly show_queue_records: boolean;
+  readonly show_ultimate_count: boolean;
 }
 
 /** The preferences' names, in the settings page's order. */
@@ -423,6 +426,7 @@ export const PREFERENCE_NAMES = [
   "details_on_hold",
   "show_experimental_estimates",
   "show_queue_records",
+  "show_ultimate_count",
 ] as const satisfies readonly (keyof OverlayPreferences)[];
 
 /** The widgets the player can move; the minimap layer stays over League's minimap. */
@@ -800,6 +804,7 @@ export function isPlayerCard(value: unknown): value is PlayerCard {
     isNumberOrNull(value["enemy_slot"]) &&
     isArrayOf(value["marked_spell_names"], (name: unknown): name is string => typeof name === "string") &&
     isNumberOrNull(value["ultimate_rank"]) &&
+    typeof value["has_learned_ultimate"] === "boolean" &&
     typeof value["is_roaming"] === "boolean"
   );
 }

@@ -373,6 +373,9 @@ class PlayerCard(BaseModel):
     # The rank of their ultimate from their level: 0 before it is learned; None while the patch's
     # files are unknown, or for an ultimate that ranks like a basic ability.
     ultimate_rank: int | None = None
+    # Whether their level gives them their ultimate, known without the patch's files; not whether
+    # it is ready, which the game does not say. Always False for a champion without one (Udyr).
+    has_learned_ultimate: bool = False
     # A laner likely away from their lane (`inference/positions.py`), whom the minimap's "jungler
     # and roamers only" setting shows; never the jungler, shown as the jungler.
     is_roaming: bool = False
@@ -685,6 +688,9 @@ class OverlayPreferences(BaseModel):
     # Off the Rift, as in ARAM, the overview's record is of the queue being played and not of
     # their games on the Rift; off until the owner has seen it.
     show_queue_records: bool = False
+    # How many of each team have learned their ultimate, beside the team's name in the overview;
+    # off until the owner has seen it.
+    show_ultimate_count: bool = False
 
 
 # The widgets the player can move; the minimap layer stays over League's minimap.
