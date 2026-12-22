@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T21:02:41Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T21:04:53Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -257,9 +257,12 @@ said here holds for them as for the others. The ids come from two places:[^match
   the app is named there if one of the next 20 or so was recorded, and the client gave the list
   then: 42 of the 47 recordings hold the owner's.
 
-Only lists asked for by the PUUID that the client gives for the player signed in count, never another
-player's; when it gives none, no game is asked for by its id alone, and the engine's log says so. A
-game named by neither is out of reach.
+Only lists asked for by the PUUID that the client gives for the player signed in count, never
+another player's. When it gives none, no game is asked for by its id alone. If its list ends after
+the first recording, so that there may be older ones, the same client is then asked again after 1,
+2, 4 and 8 minutes, for it may be still starting; after the fifth time it is let be until the next
+start of the client or the app. The status page says so, and the engine's log with which HTTP
+status. A game named by neither is out of reach.
 
 The recordings are looked through after the client gave its list, one at a time, each no further than
 the player's list, and not during a game. Each is read once, and again only if its size or time has
@@ -296,15 +299,15 @@ nothing in a copy sent or on the status page says that they are of another accou
 
 **How gently.** One question at a time, at least a second apart: one for each 20 games of the list,
 two for each missed game, those the client lists before the older ones, and of each the latest
-first. What the client does not give is left for a later try, after 10 minutes (a minute when it gave
-no list at all), then twice as long each time, up to an hour; a game that did not come is asked for
-after those that did not less often. After five listed games in a row whose answer does not come it
-asks for no more of these that time, and likewise for the older ones, so that neither kind holds up
-the other; a 404 for a game asked for by its id alone does not count there, for the client answers,
-and only the game is gone. A game is kept without
-its timeline once the client has said twice that it has none, or has not given it five times in all:
-an answer too late, an error of the client's own and a connection broken off do not say that there
-is none.
+first. What the client does not give is left for a later try, after 10 minutes (a minute when it
+gave no list at all, or did not say who is signed in), then twice as long each time, up to an hour;
+a game that did not come is asked for after those that did not less often. After five listed games
+in a row whose answer does not come it asks for no more of these that time, and likewise for the
+older ones, so that neither kind holds up the other; a 404 for a game asked for by its id alone does
+not count there, for the client answers, and only the game is gone. A game is kept without its
+timeline once the client has said twice that it has none, or has not given it five times in all: an
+answer too late, an error of the client's own and a connection broken off do not say that there is
+none.
 
 **What is kept.** A file a game in `missed-games/`, a folder of its own in the recordings' folder:
 `missed-<gameCreation in UTC>.jsonl.xz`, in the format above, written whole or not at all. It has
@@ -334,7 +337,8 @@ prints `?` for the mode, the map and the patch, which it looks for in the live a
 **On the status page** "Missed games" says what it waits for, how many games were fetched and since
 when, or what the client did not give. If the client's list ends after the first recording, it says
 so: "the League client lists no game before 4 November". Of the games before that only those whose
-ids are known can be fetched. "No game was played without the app" means that none is known;
+ids are known can be fetched; "older games are not asked for, as the client does not say who is
+signed in" means that none can. "No game was played without the app" means that none is known;
 "Fetched no game played without the app", that there was one the client did not give by its id, or
 may have been one that could not be read. A listed game whose id, creation or length is not worded
 as in the recordings cannot be fetched: the part is a problem then, "1 game in the League client's

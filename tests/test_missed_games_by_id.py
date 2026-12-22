@@ -22,6 +22,7 @@ from match_history_client import (
     StandInLeagueClient,
     details_path_of,
     history_identities,
+    page_path,
     puuid_of_player,
     time_zone,
     timeline_path_of,
@@ -29,6 +30,7 @@ from match_history_client import (
 from test_match_history import recording_of
 from test_missed_games_catch_up import (
     FIRST_GAME,
+    SUMMONER_PATH,
     Machine,
     a_machine,
     games_since,
@@ -342,6 +344,74 @@ async def test_without_a_puuid_no_game_is_asked_for_by_an_id_known_before(
         assert [asked_count(client, game) for game in older_games] == [0, 0, 0]
         # Nor is what it lists put down to anybody.
         assert known_path.read_text() == known_before
+
+
+async def test_a_client_that_fails_to_say_once_who_is_signed_in_is_asked_again(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    games = played_since_october()
+    client = StandInLeagueClient(list(games), window_game_count=WINDOW)
+    client.failing_paths = {SUMMONER_PATH}
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded_with_lists(machine.recordings, games, 59, 39)
+        with caplog.at_level("INFO", logger="leagueasymode"):
+            # The games it lists are fetched all the same, and it is said that this is not all.
+            await catch_up_once(machine, client)
+        assert "the League client gives no PUUID (HTTP 500)" in caplog.text
+        assert machine.kept_names() == names_of(games[:WINDOW])
+        assert machine.part() == (
+            "waiting",
+            "Fetched 21 games played without the app since 28 October; the League client lists"
+            " no game before 17 November; older games are not asked for, as the client does not"
+            " say who is signed in: asked again later",
+        )
+
+        def know_the_player_the_next_time(path: str) -> None:
+            if path == page_path(0, player="current-summoner"):
+                client.failing_paths.clear()
+
+        client.on_question = know_the_player_the_next_time
+        async with running(machine.fetcher()):
+            await until(lambda: machine.part()[0] == "ok")
+        assert machine.kept_names() == names_of([*games[:WINDOW], *games[40:59]])
+        assert "signed in" not in machine.part()[1]
+
+
+async def test_a_client_that_never_says_who_is_signed_in_is_let_be_after_five(
+    tmp_path: Path,
+) -> None:
+    client = StandInLeagueClient([], window_game_count=WINDOW, is_summoner_known=False)
+    client.games = played_since_october()
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded(machine.recordings, FIRST_GAME)
+        async with running(machine.fetcher()):
+            await until(lambda: machine.part()[0] == "ok")
+            await machine.looks()
+            assert client.asked_paths.count(SUMMONER_PATH) == 5
+            # The page goes on saying so, for nothing older was asked for.
+            assert machine.part() == (
+                "ok",
+                "Fetched 21 games played without the app since 28 October; the League client"
+                " lists no game before 17 November; older games are not asked for, as the client"
+                " does not say who is signed in",
+            )
+            # The next start of the client is asked anew.
+            client.is_summoner_known = True
+            machine.client_password = "second"  # noqa: S105  a stand-in
+            await until(lambda: machine.part()[0] == "ok" and "signed in" not in machine.part()[1])
+
+
+async def test_who_is_signed_in_is_no_matter_when_the_list_holds_every_game(
+    tmp_path: Path,
+) -> None:
+    client = StandInLeagueClient(games_since(FIRST_GAME, 3), is_summoner_known=False)
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded(machine.recordings, FIRST_GAME)
+        async with running(machine.fetcher()):
+            await until(lambda: machine.part()[0] == "ok")
+            await machine.looks()
+        assert client.asked_paths.count(SUMMONER_PATH) == 1
+        assert machine.part()[1] == "Fetched 3 games played without the app since 28 October"
 
 
 async def test_no_line_names_the_player_or_a_game_by_its_id(

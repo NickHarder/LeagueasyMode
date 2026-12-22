@@ -132,6 +132,9 @@ MOST_TRIES_FOR_A_TIMELINE: Final = 5
 # each time that it has no such game. After any other answer five such games end the catch-up, so
 # that many of them take longer: about a catch-up for each.
 MOST_TRIES_BY_ID: Final = 5
+# A client that does not say who is signed in is asked again this often, a minute later and then
+# twice as long each time: it may be still starting. Then its list is all there is to fetch from.
+MOST_TRIES_WITHOUT_A_PUUID: Final = 5
 # Put after a game's name in the catch-up log for the tries made while the list did not hold it.
 # They are counted apart, so that a game refused often while it was listed has all five to come.
 BY_ID_SUFFIX: Final = "-by-id"
@@ -149,7 +152,8 @@ class MissedGamesTimings:
     look_seconds: float = 60.0
     # The pause between two questions, which are asked one at a time.
     question_pause_seconds: float = 1.0
-    # The wait before a client that gave no list of games is asked again, as one still starting.
+    # The wait before a client that gave no list of games, or did not say who is signed in, is
+    # asked again, as one still starting.
     soon_again_seconds: float = 60.0
     # The wait before what the client did not give of some games is asked for again.
     later_again_seconds: float = 600.0
@@ -416,6 +420,8 @@ class _End(enum.Enum):
     NO_HISTORY = enum.auto()
     # The client did not give all of it, or there were more games than are fetched at once.
     INCOMPLETE = enum.auto()
+    # Every game listed is fetched; the client did not say whose older ones to ask for.
+    PLAYER_UNKNOWN = enum.auto()
     # What was fetched could not be written.
     NOT_WRITTEN = enum.auto()
     GAME_STARTED = enum.auto()
@@ -579,6 +585,13 @@ class _CatchUp:
     is_capped: bool = False
     # The missed games that are asked for no more (`_GameToFetch.is_given_up`).
     given_up_count: int = 0
+    # Whether the client did not say who is signed in, so that only the games it lists are known.
+    is_player_unknown: bool = False
+
+    @property
+    def is_older_unasked(self) -> bool:
+        """Whether there may be games older than the list that nobody could ask for by their ids."""
+        return self.is_player_unknown and self.earliest_listed_at is not None
 
 
 class MissedGamesFetcher:
@@ -621,6 +634,8 @@ class MissedGamesFetcher:
         # When that client is asked again, by the event loop's clock, and how long that wait is.
         self._next_try_at_seconds = 0.0
         self._wait_seconds = 0.0
+        # How often that client did not say who is signed in.
+        self._tries_without_a_puuid = 0
         self._is_start_kept = False
         # What was said last: it is said and logged once, however often it is looked again.
         self._last_detail = ""
@@ -659,6 +674,7 @@ class MissedGamesFetcher:
             self._last_end = None
             self._next_try_at_seconds = 0.0
             self._wait_seconds = 0.0
+            self._tries_without_a_puuid = 0
         now_seconds = asyncio.get_running_loop().time()
         if self._last_end is _End.FINISHED or now_seconds < self._next_try_at_seconds:
             return
@@ -715,7 +731,12 @@ class MissedGamesFetcher:
         """
         puuid = await self._own_puuid(questions)
         if puuid is None:
-            logger.info("the League client gives no PUUID: no game is asked for by its id alone")
+            catch_up.is_player_unknown = True
+            self._tries_without_a_puuid += 1
+            logger.info(
+                "the League client gives no PUUID (%s): no game is asked for by its id alone",
+                _last_answer_text(questions.client),
+            )
         self._note("waiting", "Looking through the League client's match history")
         known_games = (
             None
@@ -743,7 +764,11 @@ class MissedGamesFetcher:
             await self._fetch_in_turn(catch_up, questions, games_of_a_kind)
         is_all_there = not (catch_up.is_capped or catch_up.is_page_missing or catch_up.unread_count)
         is_all_fetched = catch_up.fetched_count == catch_up.to_fetch_count
-        return _End.FINISHED if is_all_there and is_all_fetched else _End.INCOMPLETE
+        if not (is_all_there and is_all_fetched):
+            return _End.INCOMPLETE
+        if catch_up.is_older_unasked and self._tries_without_a_puuid < MOST_TRIES_WITHOUT_A_PUUID:
+            return _End.PLAYER_UNKNOWN
+        return _End.FINISHED
 
     async def _fetch_in_turn(
         self, catch_up: _CatchUp, questions: _Questions, games_to_fetch: Sequence[_GameToFetch]
@@ -1040,6 +1065,7 @@ class MissedGamesFetcher:
             self._wait_seconds = 0.0
         first_wait_seconds = {
             _End.NO_HISTORY: self.timings.soon_again_seconds,
+            _End.PLAYER_UNKNOWN: self.timings.soon_again_seconds,
             _End.INCOMPLETE: self.timings.later_again_seconds,
             _End.NOT_WRITTEN: self.timings.later_again_seconds,
         }.get(end)
@@ -1079,14 +1105,15 @@ class MissedGamesFetcher:
         fetched_count = len(catch_up.fetched_before) + catch_up.fetched_count
         left_count = catch_up.to_fetch_count - catch_up.fetched_count
         if catch_up.is_capped:
-            detail = (
+            listed_text = (
                 f"Fetched {games_text(fetched_count)} played without the app; no more than "
                 f"{MOST_GAMES_AT_ONCE} are fetched at once, and the others come later"
             )
         elif left_count:
-            detail = _left_text(fetched_count, left_count, end)
+            listed_text = _left_text(fetched_count, left_count, end)
         else:
-            detail = _caught_up_text(catch_up, fetched_count, self.clock())
+            listed_text = _caught_up_text(catch_up, fetched_count, self.clock())
+        detail = listed_text + _older_games_text(catch_up, end)
         if catch_up.unread_count:
             unread_games = games_text(catch_up.unread_count)
             self._note(
@@ -1198,6 +1225,18 @@ def _is_whole_game(details: JsonValue, game: ListedGame) -> bool:
     )
 
 
+def _last_answer_text(client: LeagueClient) -> str:
+    """Say what kind of answer the client's last was, for the log.
+
+    Args:
+        client: The League client.
+
+    Returns:
+        Its HTTP status, or that there was none; nothing of what it holds.
+    """
+    return "no answer" if client.last_status is None else f"HTTP {client.last_status}"
+
+
 def _left_text(fetched_count: int, left_count: int, end: _End) -> str:
     """Say how many games were fetched, and when the others are.
 
@@ -1224,6 +1263,25 @@ def _left_text(fetched_count: int, left_count: int, end: _End) -> str:
     if fetched_count:
         return f"Fetched {games_text(fetched_count)} played without the app; {left_text}"
     return left_text[0].upper() + left_text[1:]
+
+
+def _older_games_text(catch_up: _CatchUp, end: _End) -> str:
+    """Say what is to be known of the games older than the client's list, if anything is.
+
+    Args:
+        catch_up: The catch-up.
+        end: How it ended; of one cut short nothing is said, for it goes on.
+
+    Returns:
+        What to put after the line for the status page, or nothing.
+    """
+    if end not in {_End.FINISHED, _End.INCOMPLETE, _End.PLAYER_UNKNOWN}:
+        return ""
+    if not catch_up.is_older_unasked:
+        return ""
+    return "; older games are not asked for, as the client does not say who is signed in" + (
+        ": asked again later" if end is _End.PLAYER_UNKNOWN else ""
+    )
 
 
 def _caught_up_text(catch_up: _CatchUp, fetched_count: int, now: datetime.datetime) -> str:
