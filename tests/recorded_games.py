@@ -11,6 +11,7 @@ from game_payloads import (
     CHAMPION_IDS,
     DEFAULT_PLAYERS,
     GAME_ID,
+    JUNGLER_PARTICIPANT_IDS,
     PlayerSeed,
     all_game_data,
     champion_summary,
@@ -230,11 +231,14 @@ def kill(
 def monster_kill(
     game_time_seconds: float, team_id: int, monster_type: str, monster_sub_type: str = ""
 ) -> JsonValue:
+    """The League client's event, which names who took the monster and never their team."""
     pit = (9866, 4414) if monster_type == "DRAGON" else (5007, 10471)
+    blue_jungler_id, red_jungler_id = JUNGLER_PARTICIPANT_IDS
     return {
         "type": "ELITE_MONSTER_KILL",
         "timestamp": round(game_time_seconds * 1000),
-        "killerTeamId": team_id,
+        "killerId": blue_jungler_id if team_id == 100 else red_jungler_id,
+        "teamId": 0,
         "monsterType": monster_type,
         "monsterSubType": monster_sub_type,
         "position": {"x": pit[0], "y": pit[1]},

@@ -150,7 +150,11 @@ CONTEST_AFTER_SECONDS: Final = 10.0
 CONTEST_RADIUS_UNITS: Final = 3000.0
 ELDER_SUB_TYPE: Final = "ELDER_DRAGON"
 SECONDS_PER_MINUTE: Final = 60
-TEAM_BY_ID: Final = {100: "ORDER", 200: "CHAOS"}
+BLUE_TEAM_ID: Final = 100
+RED_TEAM_ID: Final = 200
+TEAM_BY_ID: Final = {BLUE_TEAM_ID: "ORDER", RED_TEAM_ID: "CHAOS"}
+# A game's participants are numbered from 1, the blue team's first.
+LAST_BLUE_PARTICIPANT_ID: Final = 5
 PERCENT: Final = 100.0
 # The stats compared with the game's exact ones; ability power is left out, zero without items.
 SCORED_STATS: Final[tuple[Callable[[CombatStats], float], ...]] = (
@@ -1071,7 +1075,7 @@ def monster_takes(timeline: GameTimeline) -> list[MonsterTake]:
             MonsterTake(
                 seconds=event.timestamp_milliseconds / MILLISECONDS_PER_SECOND,
                 objective=objective,
-                team_id=event.killer_team_id,
+                team_id=_taking_team_id(event),
                 position=event.position,
             )
             for frame in timeline.frames
@@ -1615,6 +1619,23 @@ def _is_near(trip_seconds: float, other_trips_seconds: tuple[float, ...]) -> boo
         Whether one is within 20 seconds of it.
     """
     return any(abs(trip_seconds - other) <= TRIP_MATCH_SECONDS for other in other_trips_seconds)
+
+
+def _taking_team_id(event: TimelineEvent) -> int:
+    """Return the team that took an epic monster, by who killed it.
+
+    The League client's timeline names no team there: `killerTeamId` was in none of the 60,837
+    events of the recordings' past games. Riot's own answer has it.
+
+    Args:
+        event: The monster's kill.
+
+    Returns:
+        100 or 200; 0 when the event names neither a team nor a champion.
+    """
+    if event.killer_team_id != 0 or event.killer_id == 0:
+        return event.killer_team_id
+    return BLUE_TEAM_ID if event.killer_id <= LAST_BLUE_PARTICIPANT_ID else RED_TEAM_ID
 
 
 def _contested_objective(event: TimelineEvent) -> list[ContestedObjective]:
