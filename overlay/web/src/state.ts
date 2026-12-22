@@ -115,16 +115,15 @@ export interface PlayerIntel {
  * What a player's recent games in this game's queue say, off the Rift: in an ARAM: Mayhem, those in
  * ARAM: Mayhem and no other. Counted as `PlayerIntel` counts their games on the Rift.
  */
-export type QueueRecord = Pick<
-  PlayerIntel,
-  | "recent_game_count"
-  | "recent_win_count"
-  | "streak"
-  | "champion_game_count"
-  | "champion_win_count"
-  | "is_main_champion"
-  | "is_one_trick"
->;
+export interface QueueRecord {
+  readonly recent_game_count: number;
+  readonly recent_win_count: number;
+  readonly streak: number;
+  readonly champion_game_count: number;
+  readonly champion_win_count: number;
+  readonly is_main_champion: boolean;
+  readonly is_one_trick: boolean;
+}
 
 /** A spell the player marked an enemy as having used, and when it is back: an estimate. */
 export interface CooldownTimer {

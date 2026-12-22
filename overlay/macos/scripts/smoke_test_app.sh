@@ -32,7 +32,7 @@ PAGE_SECONDS=${SMOKE_TEST_PAGE_SECONDS:-60}
 SETTLE_SECONDS=${SMOKE_TEST_SETTLE_SECONDS:-5}
 # How long the app has to quit once asked, and its engine to stop after it.
 QUIT_SECONDS=30
-PAGES="/ summary.html settings.html how-to-use.html state history preferences"
+PAGES="/ summary.html trends.html settings.html how-to-use.html state history preferences"
 
 [ $# -eq 1 ] || { echo "smoke_test_app: usage: overlay/macos/scripts/smoke_test_app.sh <LeagueasyMode.app>" >&2; exit 64; }
 app=$(cd "$1" && pwd)

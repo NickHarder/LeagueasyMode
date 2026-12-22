@@ -317,6 +317,101 @@ body {
   fill: var(--series-1);
 }
 
+/* The link between the post-game window and the trends page, under either's title. */
+.page-link {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--series-1);
+  font-size: 13px;
+}
+
+.page-link:focus-visible {
+  outline: 2px solid var(--series-1);
+  outline-offset: 2px;
+}
+
+/* The trends page: tables, with a bar beside each game's numbers. */
+.trends-progress {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+}
+
+.trends-progress:empty {
+  display: none;
+}
+
+.trends-scroll {
+  overflow-x: auto;
+}
+
+.trends-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.trends-table td,
+.trends-table th {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--gridline);
+  text-align: left;
+}
+
+.trends-table thead th {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.trends-table tbody th {
+  font-weight: 500;
+}
+
+.trends-day {
+  white-space: nowrap;
+}
+
+.trends-result[data-result="win"] {
+  color: var(--good);
+}
+
+.trends-result[data-result="loss"] {
+  color: var(--bad);
+}
+
+.trends-measure {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.trends-value {
+  min-width: 2.6em;
+}
+
+.trends-track {
+  flex: 1;
+  min-width: 32px;
+  height: 6px;
+}
+
+.trends-bar {
+  display: block;
+  height: 100%;
+  background: var(--series-1);
+  border-radius: 0 3px 3px 0;
+}
+
+.trends-note,
+.trends-left-out {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.trends-left-out {
+  margin-top: 16px;
+}
+
 /* The settings page shares the post-game window's look. */
 .settings-form {
   margin-top: 16px;

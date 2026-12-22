@@ -40,6 +40,7 @@ from leagueasymode.config import (
     default_accuracy_history_path,
     default_claude_take_path,
     default_friends_path,
+    default_game_trends_path,
     default_last_game_summary_path,
     default_layout_path,
     default_model_weights_path,
@@ -60,9 +61,11 @@ from leagueasymode.data_dragon import (
 from leagueasymode.doctor import examine_recordings
 from leagueasymode.engine import OverlayEngine, PatchStatsLoader
 from leagueasymode.engine_status import StatusBoard
+from leagueasymode.finished_games import recordings_in
 from leagueasymode.friends import load_friends
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.game_summary import game_summary
+from leagueasymode.game_trends import TrendsKeeper
 from leagueasymode.league_client import (
     DEFAULT_LOCKFILE_PATHS,
     GAMEFLOW_SESSION_PATH,
@@ -73,6 +76,7 @@ from leagueasymode.league_client import (
     game_id_of,
 )
 from leagueasymode.league_settings import DEFAULT_GAME_CONFIG_PATH, read_minimap_layout
+from leagueasymode.objective_rules_check import check_recorded_objectives
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.overlay_state import MinimapLayout
 from leagueasymode.parent_watch import stop_when_reader_is_gone
@@ -179,6 +183,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         ),
         "doctor": lambda: _doctor(Path(parsed.recordings)),
         "resend": lambda: _resend(settings, is_confirmed=parsed.confirm),
+        "objectives": lambda: _objectives(
+            [Path(file_or_folder) for file_or_folder in parsed.recordings], settings
+        ),
         "record": lambda: asyncio.run(
             _until_interrupted(
                 lambda stop_requested: record_until_stopped(settings, stop_requested)
@@ -303,6 +310,11 @@ async def run_overlay(
                 engine,
                 summary_path=summary_path,
                 history_path=history_path,
+                trends_keeper=await asyncio.to_thread(
+                    TrendsKeeper,
+                    settings.game_trends or default_game_trends_path(),
+                    settings.recordings_directory or default_recordings_directory(),
+                ),
                 preferences_path=preferences_path,
                 layout_path=layout_path,
                 friends_path=_friends_path(settings),
@@ -1257,6 +1269,25 @@ async def _send_again(settings: Settings, plan: ResendPlan, token: str) -> bool:
         )
 
 
+def _objectives(files_and_folders: list[Path], settings: Settings) -> int:
+    """Print every recorded epic monster kill against the overlay's spawn rules, and each rule.
+
+    Args:
+        files_and_folders: Recordings, and folders of them.
+        settings: Where the tuning file is, which holds the dragons' rules.
+
+    Returns:
+        The exit code: a failure when a kill contradicts a rule or a file cannot be read.
+    """
+    report = check_recorded_objectives(
+        [path for file_or_folder in files_and_folders for path in recordings_in(file_or_folder)],
+        _tuning_of(settings).dragon,
+    )
+    for line in report.lines:
+        print(line)  # noqa: T201 - the command's output
+    return EXIT_FAILURE if report.has_contradiction or report.has_unreadable_file else EXIT_SUCCESS
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Return the command line's parser.
 
@@ -1353,5 +1384,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--confirm",
         action="store_true",
         help="anonymize each again and replace its copy, a line a game; run again to go on",
+    )
+    objectives_command = commands.add_parser(
+        "objectives",
+        help="hold the overlay's dragon, Baron, Herald and Voidgrub rules against recorded kills",
+    )
+    objectives_command.add_argument(
+        "recordings", nargs="+", help="recordings (.jsonl.xz), or folders of them"
     )
     return parser
