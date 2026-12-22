@@ -4,6 +4,7 @@ These tests never call Claude: a stand-in `claude` command answers with canned t
 """
 
 import asyncio
+import itertools
 import json
 import stat
 import sys
@@ -22,6 +23,7 @@ from leagueasymode.friends import FriendsList
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.roast.claude_take import (
+    MOST_CLAUDES_AT_ONCE,
     ClaudeTake,
     ClaudeTakeSettings,
     SlottedLine,
@@ -181,6 +183,99 @@ async def test_a_take_is_written_in_the_background_once(tmp_path: Path) -> None:
     assert len(asked(tmp_path)) == 1
 
 
+def slow_claude(tmp_path: Path, *, delay: float = 0.0, waits_to_be_let_go: bool = False) -> Path:
+    """A `claude` that logs its start and its end, and answers with the line it was sent.
+
+    One that waits to be let go ends once `let_go` was called.
+    """
+    script = tmp_path / "claude"
+    log = tmp_path / "claude-runs.log"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys, time\n"
+        "def note(word):\n"
+        f"    with open({str(log)!r}, 'a') as log:\n"
+        "        log.write(word + '\\n')\n"
+        "note('start')\n"
+        "line = sys.stdin.read().split('Line:', 1)[1].strip()\n"
+        f"time.sleep({delay})\n"
+        f"while {waits_to_be_let_go} and not pathlib.Path({str(tmp_path / 'go')!r}).exists():\n"
+        "    time.sleep(0.02)\n"
+        "sys.stdout.write('Yarr! ' + line)\n"
+        "note('end')\n"
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    return script
+
+
+def let_go(tmp_path: Path) -> None:
+    (tmp_path / "go").touch()
+
+
+def runs_noted(tmp_path: Path) -> list[str]:
+    log = tmp_path / "claude-runs.log"
+    return log.read_text().split() if log.exists() else []
+
+
+async def wait_for_runs(tmp_path: Path, noted: str, run_count: int) -> None:
+    for _ in range(500):
+        if runs_noted(tmp_path).count(noted) >= run_count:
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"{run_count} runs did not {noted}: {runs_noted(tmp_path)}")
+
+
+async def test_many_lines_at_once_start_only_a_few_claudes_and_each_gets_its_take(
+    tmp_path: Path,
+) -> None:
+    # A new style asks for every line of the game again, and each pick in the post-game window
+    # for another closing line: the rest wait their turn.
+    take = ClaudeTake(PIRATE_SETTINGS, slow_claude(tmp_path, delay=0.2))
+    lines = [f"gg. {count} deaths in one lane." for count in range(10)]
+    for _ in range(500):
+        answers = [take.take_for(line, CHAMPIONS, 140) for line in lines]
+        if not any(is_pending for _, is_pending in answers):
+            break
+        await asyncio.sleep(0.02)
+    assert [reworded for reworded, _ in answers] == [f"Yarr! {line}" for line in lines]
+    running_counts = list(
+        itertools.accumulate(1 if noted == "start" else -1 for noted in runs_noted(tmp_path))
+    )
+    assert len(running_counts) == 2 * len(lines)
+    assert max(running_counts) <= MOST_CLAUDES_AT_ONCE
+
+
+@pytest.mark.parametrize(
+    "later_settings",
+    [
+        PIRATE_SETTINGS.model_copy(update={"enabled": False}),
+        PIRATE_SETTINGS.model_copy(update={"style": "opera"}),
+    ],
+)
+async def test_a_line_still_waiting_when_the_settings_change_is_not_asked_for(
+    tmp_path: Path, later_settings: ClaudeTakeSettings
+) -> None:
+    take = ClaudeTake(PIRATE_SETTINGS, slow_claude(tmp_path, waits_to_be_let_go=True))
+    for count in range(MOST_CLAUDES_AT_ONCE + 4):
+        take.take_for(f"gg. {count} deaths in one lane.", CHAMPIONS, 140)
+    await wait_for_runs(tmp_path, "start", MOST_CLAUDES_AT_ONCE)
+    take.set_settings(later_settings)
+    let_go(tmp_path)
+    await wait_for_runs(tmp_path, "end", MOST_CLAUDES_AT_ONCE)
+    # Long enough for one that did not wait to start and say so.
+    await asyncio.sleep(0.3)
+    assert runs_noted(tmp_path).count("start") == MOST_CLAUDES_AT_ONCE
+    # Back in the first style, a line that waited is asked for after all.
+    take.set_settings(PIRATE_SETTINGS)
+    last_line = f"gg. {MOST_CLAUDES_AT_ONCE + 3} deaths in one lane."
+    for _ in range(500):
+        reworded, is_pending = take.take_for(last_line, CHAMPIONS, 140)
+        if not is_pending:
+            break
+        await asyncio.sleep(0.02)
+    assert reworded == f"Yarr! {last_line}"
+
+
 def test_off_or_without_the_command_there_is_no_take(tmp_path: Path) -> None:
     command = stand_in_claude(tmp_path, PIRATE)
     assert ClaudeTake(ClaudeTakeSettings(), command).take_for(LINE, CHAMPIONS, 140) == (None, False)
@@ -206,9 +301,9 @@ def test_the_settings_are_kept_and_checked(tmp_path: Path) -> None:
         ClaudeTakeSettings(style="x" * 201)
 
 
-async def test_the_settings_page_turns_it_on_and_the_case_offers_the_take(tmp_path: Path) -> None:
+def keep_a_last_game(tmp_path: Path) -> Path:
+    """Keep the case of a game, and return where its summary would be."""
     summary_path = tmp_path / "last-game.json"
-    settings_path = tmp_path / "claude-take.json"
     last_game = LastGameRoast(
         game=read_client_game(
             details_payload(),
@@ -219,6 +314,70 @@ async def test_the_settings_page_turns_it_on_and_the_case_offers_the_take(tmp_pa
         defendant_participant_id=3,
     )
     roast_path_beside(summary_path).write_text(last_game.model_dump_json())
+    return summary_path
+
+
+@pytest.mark.parametrize(
+    "browser_headers",
+    [
+        # A script's fetch from another site; one from a page with no site of its own; an image or
+        # a script tag, for which a browser sends no Origin; a page on another port of this Mac.
+        {"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
+        {"Origin": "https://evil.example"},
+        {"Origin": "null"},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},
+    ],
+)
+async def test_a_page_of_another_site_starts_no_take_and_changes_no_line(
+    tmp_path: Path, browser_headers: dict[str, str]
+) -> None:
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None),
+            poll_interval_seconds=1,
+            claude_take=ClaudeTake(PIRATE_SETTINGS, slow_claude(tmp_path)),
+        )
+        application = create_overlay_application(engine, summary_path=keep_a_last_game(tmp_path))
+        async with serve(application) as overlay_url:
+            for path in ("/case?take=7", "/closing-line", "/closing-line?next=3"):
+                async with session.get(overlay_url + path, headers=browser_headers) as refused:
+                    assert refused.status == 403, path
+            await asyncio.sleep(0.3)
+            assert runs_noted(tmp_path) == []
+            # The app asks with neither header, and gets the line the window shows, then its take.
+            for _ in range(200):
+                async with session.get(overlay_url + "/closing-line") as copied_response:
+                    copied = await copied_response.json()
+                if copied["text"].startswith("Yarr!"):
+                    break
+                await asyncio.sleep(0.02)
+    assert copied["take"] == 0
+    assert copied["text"].startswith("Yarr!")
+
+
+@pytest.mark.parametrize("site", ["same-origin", "none"])
+async def test_the_post_game_window_and_an_address_typed_in_are_answered(
+    tmp_path: Path, site: str
+) -> None:
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None), poll_interval_seconds=1
+        )
+        application = create_overlay_application(engine, summary_path=keep_a_last_game(tmp_path))
+        async with serve(application) as overlay_url:
+            headers = {"Sec-Fetch-Site": site}
+            for path in ("/case", "/closing-line"):
+                async with session.get(overlay_url + path, headers=headers) as answered:
+                    assert answered.status == 200, path
+            own_origin = {"Origin": overlay_url, "Sec-Fetch-Site": site}
+            async with session.get(overlay_url + "/case", headers=own_origin) as own_response:
+                assert own_response.status == 200
+
+
+async def test_the_settings_page_turns_it_on_and_the_case_offers_the_take(tmp_path: Path) -> None:
+    summary_path = keep_a_last_game(tmp_path)
+    settings_path = tmp_path / "claude-take.json"
     command = echoing_claude(tmp_path, "Yarr! ")
     async with aiohttp.ClientSession() as session:
         engine = OverlayEngine(

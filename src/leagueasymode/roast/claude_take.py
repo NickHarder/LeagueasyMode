@@ -12,9 +12,9 @@ checked like any line, and more: every slot kept once and none added, no digit o
 capitalised name that was not there, one line within the chat limit, the safety floor and the
 moderation list. Any failure, or no answer within the time limit, and the approved line stands.
 
-Rewording takes seconds, so it runs in the background: the approved line is ready at once, and
-Claude's take replaces it for copying when it arrives. The tests never call Claude; a stand-in
-`claude` answers with canned text.
+Rewording takes seconds, so it runs in the background, at most `MOST_CLAUDES_AT_ONCE` lines at a
+time: the approved line is ready at once, and Claude's take replaces it for copying when it
+arrives. The tests never call Claude; a stand-in `claude` answers with canned text.
 """
 
 import asyncio
@@ -44,6 +44,10 @@ EXTRA_COMMAND_DIRECTORIES: Final = (
     "/usr/local/bin",
 )
 ANSWER_TIMEOUT_SECONDS: Final = 30.0
+# A new style asks for every line of the game again, and each pick in the post-game window for
+# another line. Each answer is a program of its own, for seconds, beside a game: a few run at once,
+# and the other lines wait their turn, approved as they stand.
+MOST_CLAUDES_AT_ONCE: Final = 3
 NUMBER_PATTERN: Final = re.compile(r"[-+]?\d[\d,]*(?:[.:]\d+)?%?k?")
 SLOT_PATTERN: Final = re.compile(r"\{\w+\}")
 CAPITALISED_WORD_PATTERN: Final = re.compile(r"[A-Z][\w']*")
@@ -243,7 +247,7 @@ async def ask_claude(
 
 @dataclass
 class ClaudeTake:
-    """Rewords lines in the background, and remembers each answer for this run."""
+    """Rewords lines in the background, a few at once, and remembers each answer for this run."""
 
     settings: ClaudeTakeSettings
     command: Path | None
@@ -251,6 +255,9 @@ class ClaudeTake:
     # Each line's take by (line, style, model): the filled line, or None when it failed.
     _takes: dict[tuple[str, str, str], str | None] = field(default_factory=dict)
     _tasks: set[asyncio.Task[None]] = field(default_factory=set)
+    _turns: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(MOST_CLAUDES_AT_ONCE)
+    )
 
     @property
     def is_available(self) -> bool:
@@ -327,8 +334,16 @@ class ClaudeTake:
     async def _write(
         self, key: tuple[str, str, str], champion_names: frozenset[str], limit_characters: int
     ) -> None:
-        """Write one take and keep it, or keep that there is none."""
-        self._takes[key] = await self.reword(key[0], champion_names, limit_characters)
+        """Write one take when its turn comes and keep it, or keep that there is none.
+
+        A line whose turn comes after the owner turned takes off, or chose another style or model,
+        is left: were it wanted again, it would be asked for again.
+        """
+        text, style, model = key
+        async with self._turns:
+            settings = self.settings
+            if settings.enabled and (settings.style, settings.model) == (style, model):
+                self._takes[key] = await self.reword(text, champion_names, limit_characters)
 
 
 def load_claude_take_settings(settings_path: Path) -> ClaudeTakeSettings:

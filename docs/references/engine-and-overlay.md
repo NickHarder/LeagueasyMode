@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T06:10:43Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T06:47:05Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -316,9 +316,12 @@ name in the line becomes a slot before it is sent, so only the wording and the s
 the answer must keep each slot once, add no digit and no capitalised name mid-sentence, be one line
 within the chat limit, and pass the safety floor and the moderation list (LDNOOBW's English list,
 kept as SHA-256 hashes in `roast/moderation_terms.sha256`); otherwise, or with no answer in 30
-seconds, the approved line stands. Takes are written in the background and kept for the run: the
+seconds, the approved line stands. Takes are written in the background, at most three at a time
+(`MOST_CLAUDES_AT_ONCE`), the other lines waiting their turn, and kept for the run: the
 post-game window shows Claude's take under the closing line, marked as not approved, and `/case`
-says while one is being written; ⌃⌥C copies Claude's take once it is ready. Two parts of the plan
+says while one is being written; ⌃⌥C copies Claude's take once it is ready. Asking `/case` or
+`/closing-line` starts a take, so both refuse a request that a browser says comes from another
+site's page (its `Origin`, or `Sec-Fetch-Site`). Two parts of the plan
 are not built yet: the per-friend running jokes, and naming a model, which is left to the `claude`
 command's default unless the owner types one in.
 
