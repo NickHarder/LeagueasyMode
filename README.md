@@ -41,6 +41,7 @@ name replaced, which is the only kind that goes into this repository.
 ## Develop
 
 ```bash
+make tools        # on Linux: gitleaks, which the gate needs; on a Mac, brew install gitleaks
 make bootstrap    # once per clone
 make gate         # everything a push must pass
 uv run leagueasymode replay <recording> --speed 10    # a recorded game, served as a stand-in game API
