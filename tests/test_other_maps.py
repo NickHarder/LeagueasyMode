@@ -131,8 +131,8 @@ def test_on_the_rift_an_inhibitors_timer_is_confirmed() -> None:
 
 def test_in_aram_an_inhibitor_comes_back_after_four_minutes_ten() -> None:
     # The owner, 2026-10-29: "no ARAM timers except inhib". The Rift's 5:00 stood in, unconfirmed,
-    # until recorded ARAMs set it: in the owner's games of 2026-10-29 every one of 9 inhibitors
-    # came back 250 seconds after it fell, to the second. Now confirmed.
+    # until recorded ARAMs set it: in the owner's 38 games of ARAM: Mayhem each of the 32
+    # inhibitors that came back did so 250 seconds after it fell, to the second. Now confirmed.
     (timer,) = state_of(HOWLING_ABYSS, "ARAM").inhibitors
     assert timer.side == "ally"
     assert timer.lane == "mid"

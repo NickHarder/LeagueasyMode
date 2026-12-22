@@ -8,8 +8,7 @@ is asked about again, since that game's result, at the least, is new. A player t
 answer for is left out; when it answers for nobody, each is asked about once more, and then not
 again until the next game.
 
-The shapes read here are the client's as other tools describe them; the recorder keeps each answer
-so the first recorded game confirms them.
+The shapes read here are those of the client's answers in the recorded games.
 """
 
 import asyncio

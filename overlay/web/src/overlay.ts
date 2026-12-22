@@ -1450,7 +1450,7 @@ function overviewRowElement(card: PlayerCard, isQueueRecordShown: boolean): HTML
       ? ""
       : `${String(intel.recent_win_count)}\u2013${String(intel.recent_game_count - intel.recent_win_count)}`;
   // In a queue's record one game on the champion is the usual count, and none is not news: ARAM
-  // deals the champions, and two in three players of the recorded ones had not had theirs lately.
+  // deals the champions, and three in four players of the recorded ones had not had theirs lately.
   const gamesWord = queueRecord?.champion_game_count === 1 ? "game" : "games";
   const championRecordText =
     intel === null
