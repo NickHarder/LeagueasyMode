@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T14:54:37Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T14:55:50Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -265,7 +265,8 @@ start anew after it. None is started this way while a game is running, since mak
 seconds of one core: one that is due then starts once the game is over. Where the status page's line
 says that the games are sent again later, it says when: "trying again in 5 minutes", "trying again
 once the game is over". A Mac that wakes up starts the pauses anew: the first round comes a minute
-later, once its network is likely back, and not at the moment of waking, when it is not.
+later, once its network is likely back, and not at the moment of waking, when it is not. While a
+round sends, the line counts: "Sending games to …: 12 of 47 sent".
 
 A recording stays open after its game
 until the client gives the match timeline, up to ten minutes; an app quit or updated in that

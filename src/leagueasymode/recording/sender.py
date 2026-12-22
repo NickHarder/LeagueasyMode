@@ -430,6 +430,10 @@ class GameSender:
         try:
             for recording_path in unsent:
                 stem = recording_stem(recording_path)
+                self._say_on_the_page(
+                    "waiting",
+                    f"Sending games to {self.repository}: {sent_count} of {len(unsent)} sent",
+                )
                 try:
                     await self._send_one(recording_path, token)
                 except WithheldError as reason:
@@ -745,6 +749,15 @@ class GameSender:
         """
         logger.info("sending games: %s", detail)
         self.last_round = FinishedRound(state, detail, waits_for)
+        self._say_on_the_page(state, detail)
+
+    def _say_on_the_page(self, state: PartState, detail: str) -> None:
+        """Say how sending stands, on the status page only.
+
+        Args:
+            state: The part's state.
+            detail: What to say.
+        """
         if self.status is not None:
             self.status.set_part("sending", state, detail)
 

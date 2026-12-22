@@ -67,6 +67,8 @@ class GitHubThatRefuses:
         self.may_answer.set()
         self.is_asked = asyncio.Event()
         self.has_taken_one = asyncio.Event()
+        # What a test does as each put arrives.
+        self.on_asked: Callable[[], None] = lambda: None
 
     def application(self) -> web.Application:
         application = web.Application()
@@ -74,6 +76,7 @@ class GitHubThatRefuses:
         async def put_contents(request: web.Request) -> web.Response:
             self.asked_at_minutes.append(self.clock.now_seconds / 60)
             self.is_asked.set()
+            self.on_asked()
             await self.may_answer.wait()
             if self.refusals_left > 0:
                 self.refusals_left -= 1
@@ -256,6 +259,25 @@ async def test_a_round_that_takes_minutes_is_not_taken_for_a_sleep(tmp_path: Pat
         github.may_answer.set()
         await retries.clock.pass_minutes(0)
         assert sending_part(retries.board)[1] == "GitHub answered 503: trying again in 5 minutes"
+
+
+async def test_the_status_page_counts_the_games_while_a_round_sends_them(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-1", "game-2", "game-3"])
+    github = GitHubThatRefuses(HandClock(), refusal_count=1)
+    said_when_asked: list[tuple[str, str]] = []
+    async with retrying(github, recordings) as retries:
+        github.on_asked = lambda: said_when_asked.append(sending_part(retries.board))
+        await retries.round_from_elsewhere()
+        await retries.clock.pass_minutes(1)
+        assert sending_part(retries.board) == (
+            "ok",
+            f"Sent 3 games to {REPOSITORY}; 3 sent in all",
+        )
+    assert said_when_asked == [
+        ("waiting", f"Sending games to {REPOSITORY}: {sent_count} of 3 sent")
+        for sent_count in (0, 0, 1, 2)
+    ]
 
 
 async def test_a_refused_token_is_tried_again_and_its_line_stays_as_it_is(tmp_path: Path) -> None:
@@ -545,7 +567,11 @@ async def test_no_round_starts_while_another_is_on_its_way(tmp_path: Path) -> No
         await asyncio.wait_for(github.is_asked.wait(), timeout=20)
         await retries.clock.pass_minutes(10)
         assert retries.started_at_minutes == []
-        assert sending_part(retries.board) == ("problem", "GitHub answered 503: trying again now")
+        # What the last round ran into may be over: the line says what this one does.
+        assert sending_part(retries.board) == (
+            "waiting",
+            f"Sending games to {REPOSITORY}: 0 of 1 sent",
+        )
         github.may_answer.set()
         await pressed_round
         await retries.clock.pass_minutes(0)

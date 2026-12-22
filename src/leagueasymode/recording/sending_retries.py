@@ -97,7 +97,8 @@ async def retry_failed_rounds(
         has_slept = now_seconds - last_look_at_seconds > timings.sleep_gap_seconds
         last_look_at_seconds = now_seconds
         last_round = game_sender.last_round
-        if last_round is None or last_round.waits_for is None:
+        if game_sender.is_sending or last_round is None or last_round.waits_for is None:
+            # A round on its way says itself how it stands.
             continue
         # Not for a token, which is looked for in the Keychain; and once only after each round, or
         # a Mac that never wakes for more than a moment would never send.
@@ -121,16 +122,14 @@ async def retry_failed_rounds(
             said_when = ""
             logger.info("sending games: another round in %s", _minutes_text(pause_seconds))
         seconds_left = due_at_seconds - now_seconds
-        if game_sender.is_sending:
-            when = "now"
-        elif seconds_left > 0:
+        if seconds_left > 0:
             when = f"in {_minutes_text(seconds_left)}"
         else:
             when = "once the game is over" if is_game_running() else "now"
         if when != said_when:
             _say_when(game_sender, when)
             said_when = when
-        if when == "now" and not game_sender.is_sending:
+        if when == "now":
             await send_round()
             round_started_here = game_sender.last_round
             # The round may have taken minutes, and the Mac was awake for it.
