@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T18:02:03Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T19:39:40Z }
 ---
 
 # Users, moments and use cases
@@ -220,7 +220,7 @@ is scored from the post-game timeline, so it has no value until the owner's game
   it is their main or a one-trick, a streak; where their jungler usually starts and is at 4:00;
   which lane is ahead in item gold.
 - **Data and where it lives:** the League client's match history and ranked stats (phase 9).
-- **Required latency:** on screen before the camps spawn (1:30).
+- **Required latency:** on screen before the camps spawn (0:55).
 - **What a wrong answer costs:** a lane played too safe or too greedy; the player's.
 - **Why this and not the alternative:** a lookup site needs a browser, the names typed, and
   minutes; League's scoreboard has no rank or record; an Overwolf app's overview does not run on a

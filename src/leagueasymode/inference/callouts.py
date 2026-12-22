@@ -80,8 +80,9 @@ class CalloutRules(BaseModel):
     fight_quiet_seconds: float = 8.0
     held_callout_seconds: float = 15.0
     numbers_window_min_enemies: int = 2
-    # Scouting (a jungler's usual start, an enemy one-trick) is called out before this: the camps
-    # spawn at 1:30.
+    # Scouting (a jungler's usual start, an enemy one-trick) is called out before this. The camps
+    # first spawn at 0:55 (`jungle_path.py`) and the first is done by about 1:15; the records and
+    # past timelines it is read from can take the League client until 1:10.
     scouting_until_seconds: float = 90.0
     # A jungler's habit is called out when at least this share of at least this many of their
     # recent jungle games had it.
@@ -622,7 +623,7 @@ def _levels_soon(
 def _jungle_starts(
     state: OverlayState, game_time_seconds: float, rules: CalloutRules
 ) -> list[Callout]:
-    """Return where the enemy jungler usually starts, before the camps spawn.
+    """Return where the enemy jungler usually starts, for the first camps.
 
     Args:
         state: The new state.
@@ -631,7 +632,7 @@ def _jungle_starts(
 
     Returns:
         A callout for each enemy in the jungle whose recent jungle games mostly started on one
-        side; none from 1:30 on.
+        side; none from `scouting_until_seconds` on.
     """
     if game_time_seconds >= rules.scouting_until_seconds:
         return []
@@ -657,7 +658,7 @@ def _jungle_starts(
 def _one_tricks(
     state: OverlayState, game_time_seconds: float, rules: CalloutRules
 ) -> list[Callout]:
-    """Return each enemy who plays little but this game's champion, before the camps spawn.
+    """Return each enemy who plays little but this game's champion, at the start of the game.
 
     Args:
         state: The new state.
@@ -665,7 +666,7 @@ def _one_tricks(
         rules: The hand-set thresholds.
 
     Returns:
-        A callout for each enemy one-trick; none from 1:30 on.
+        A callout for each enemy one-trick; none from `scouting_until_seconds` on.
     """
     if game_time_seconds >= rules.scouting_until_seconds:
         return []
