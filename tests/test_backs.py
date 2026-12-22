@@ -19,12 +19,19 @@ from leagueasymode.patch_data import CatalogItem, ItemCatalog
 ZED: Final = ("CHAOS", "zed")
 CAITLYN: Final = ("CHAOS", "caitlyn")
 VI_JUNGLER: Final = ("CHAOS", "vi")
+LUX: Final = ("CHAOS", "lux")
 LONG_SWORD: Final = (1036, "Long Sword", 350)
 BF_SWORD: Final = (1038, "B. F. Sword", 1300)
 HEALTH_POTION: Final = (2003, "Health Potion", 50)
 # What runes give, wherever the player is: the store does not sell them, but the patch prices them.
 BISCUIT: Final = (2010, "Total Biscuit", 50)
 MAGICAL_FOOTWEAR: Final = (2422, "Magical Footwear", 300)
+# The support item and what its quest makes of it: the store sells the first, and the last, for no
+# gold, to whoever holds the one before.
+WORLD_ATLAS: Final = (3865, "World Atlas", 400)
+RUNIC_COMPASS: Final = (3866, "Runic Compass", 400)
+BOUNTY_OF_WORLDS: Final = (3867, "Bounty of Worlds", 400)
+BLOODSONG: Final = (3877, "Bloodsong", 0)
 # The patch's items: a trip to base is read from a rise in an inventory's worth at its prices.
 CATALOG: Final = ItemCatalog(
     [
@@ -37,6 +44,10 @@ CATALOG: Final = ItemCatalog(
                 {"id": 3031, "name": "Infinity Edge", "priceTotal": 3400, "from": [1038, 1036]},
                 {"id": 2010, "name": "Total Biscuit", "priceTotal": 50, "inStore": False},
                 {"id": 2422, "name": "Magical Footwear", "priceTotal": 300, "inStore": False},
+                {"id": 3865, "name": "World Atlas", "priceTotal": 400},
+                {"id": 3866, "name": "Runic Compass", "priceTotal": 400, "inStore": False},
+                {"id": 3867, "name": "Bounty of Worlds", "priceTotal": 400, "inStore": False},
+                {"id": 3877, "name": "Bloodsong", "priceTotal": 400, "from": [3867]},
             ]
         )
     ]
@@ -101,6 +112,19 @@ def test_what_a_rune_gives_is_no_trip_to_base() -> None:
     # A purchase beside them is one.
     bought = observe(tracker, 700.0, Zed={"items": (LONG_SWORD, MAGICAL_FOOTWEAR, BF_SWORD)})
     assert bought[ZED].shopped_at_game_time_seconds == 700.0
+
+
+def test_the_support_items_free_upgrades_are_no_trip_to_base() -> None:
+    tracker = BackTracker()
+    for game_time_seconds, support_item in (
+        (300.0, WORLD_ATLAS),
+        (400.0, RUNIC_COMPASS),
+        (548.0, BOUNTY_OF_WORLDS),
+        (555.0, BLOODSONG),
+    ):
+        assert observe(tracker, game_time_seconds, Lux={"items": (support_item,)}) == {}
+    # What they buy beside it is one.
+    assert set(observe(tracker, 700.0, Lux={"items": (BLOODSONG, LONG_SWORD)})) == {LUX}
 
 
 def test_a_purchase_while_alive_is_a_back() -> None:
