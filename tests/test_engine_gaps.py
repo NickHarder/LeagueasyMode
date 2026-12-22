@@ -376,6 +376,41 @@ async def test_a_bot_added_or_a_form_taken_in_the_practice_tool_is_no_new_game()
     assert engine.current_state.game_time_seconds == 62.0
 
 
+async def test_many_bots_added_at_once_in_the_practice_tool_are_no_new_game() -> None:
+    # Ahri against a Zed bot, whose Flash is marked; then eight more bots between two answers.
+    ahri_and_zed = (DEFAULT_PLAYERS[2], DEFAULT_PLAYERS[7])
+    engine = await engine_on(
+        ScriptedGame(
+            [
+                all_game_data(60.0, players=ahri_and_zed, active_player_index=0),
+                game_at(60.5),
+                game_at(61.0),
+            ]
+        )
+    )
+    trackers = engine._trackers
+    # The only enemy there is.
+    assert engine.mark_cooldown(1, "flash") is not None
+    for _ in range(2):
+        await engine._take_one_answer()
+        assert engine._trackers is trackers
+        assert [timer.champion_name for timer in engine.current_state.cooldowns] == ["Zed"]
+    assert len(engine.current_state.players) == len(DEFAULT_PLAYERS)
+
+
+async def test_a_real_game_after_the_practice_tool_is_a_new_game() -> None:
+    # The same person on the same champion, first seen later than the Practice Tool was left:
+    # nobody known before is missing, but after a silence that says too little.
+    silence: list[JsonValue | None] = [None] * MISSES_BEFORE_NO_GAME
+    alone = all_game_data(60.0, players=(DEFAULT_PLAYERS[2],), active_player_index=0)
+    engine = await engine_on(ScriptedGame([alone, *silence, game_at(80.0)]))
+    trackers = engine._trackers
+    for _ in range(len(silence) + 1):
+        await engine._take_one_answer()
+    assert is_game_running(engine)
+    assert engine._trackers is not trackers
+
+
 async def test_the_same_people_on_other_champions_after_a_silence_are_a_new_game() -> None:
     # A custom game played again by the same ten, first seen later than the last one ended.
     on_other_champions = tuple(

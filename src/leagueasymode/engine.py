@@ -382,9 +382,11 @@ class GameSeen:
         Another game's clock starts over, or, when the overlay first sees it later than it saw
         the last, fewer than half of its players were in the last. Half, because one game's
         players change a little: a bot added in the Practice Tool is one more, and a champion in
-        another form (`player_forms.py`) is a player on another champion. A champion says nothing
-        while the game keeps answering, since no other game can start then; after a silence it
-        tells a game from the same people's next one.
+        another form (`player_forms.py`) is a player on another champion. While the game keeps
+        answering no other game can start: a champion says nothing then, and a list that still
+        holds everyone known before is the same game, however many bots the Practice Tool added
+        at once. After a silence both count: the champion tells a game from the same people's
+        next one, and the list tells the Practice Tool from the real game played after it.
 
         Args:
             snapshot: The answer.
@@ -404,8 +406,11 @@ class GameSeen:
             if player in self.champion_by_player
             and (not is_after_a_silence or self.champion_by_player[player] == champion)
         )
-        has_other_players = bool(self.champion_by_player) and known_player_count * 2 < len(
-            champions_now
+        is_everyone_still_here = known_player_count == len(self.champion_by_player)
+        has_other_players = (
+            bool(self.champion_by_player)
+            and known_player_count * 2 < len(champions_now)
+            and (is_after_a_silence or not is_everyone_still_here)
         )
         return has_clock_started_over or has_other_players
 

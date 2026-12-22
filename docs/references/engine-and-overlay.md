@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:42:04Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:43:29Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -113,7 +113,8 @@ game API ─▶ GameApiClient ─▶ GameSnapshot ─▶ estimators ─▶ Overl
   in a row without one (`polling.unanswered_polls_before_no_game` in `tuning.json`, 3 seconds). A
   game that comes back after a silence keeps its marks, moments and team calls. It is another game
   when its clock has started over, or when fewer than half of its players were in the last one;
-  every tracker then starts over with it.[^engine]
+  every tracker then starts over with it. While the game keeps answering, a list that still holds
+  everyone known before is the same game, however many bots the Practice Tool adds at once.[^engine]
 - **Every player stays on the champion they play** (`PlayerFormTracker`). The game gives a form as
   the player's champion (Viego's possessed champion, "GnarBig", what Neeko looks like), and the
   estimators follow players by champion; so each is given back their own, by team and name, before
