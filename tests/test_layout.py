@@ -168,7 +168,8 @@ async def test_a_move_that_would_put_a_widget_off_the_screen_is_pulled_back(
 ) -> None:
     # The review of 2026-12-22, W8: the Settings sliders run a whole screen each way, and the
     # enemy strip sent 95% left and 69% down was kept, wholly below a 720-point window. A place
-    # a drag can reach is kept as it is.
+    # a drag can reach is kept as it is, on a window up to 2160 points high; the You panel's limit
+    # was 0.86, which pulled back a drop at the bottom edge of a window from about 700 points.
     layout_path = tmp_path / "layout.json"
     off_the_screen = OverlayLayout(
         offsets={
@@ -193,8 +194,8 @@ async def test_a_move_that_would_put_a_widget_off_the_screen_is_pulled_back(
                 served = OverlayLayout.model_validate(await response.json())
     assert accepted == 200
     assert served.offsets == {
-        "enemy_strip": WidgetOffset(x_share=-0.95, y_share=0.67),
-        "you_panel": WidgetOffset(x_share=-0.02, y_share=0.86),
+        "enemy_strip": WidgetOffset(x_share=-0.95, y_share=0.68),
+        "you_panel": WidgetOffset(x_share=-0.02, y_share=0.99),
         "objective_strip": WidgetOffset(x_share=0.5, y_share=-0.02),
         "overview": WidgetOffset(x_share=0.4, y_share=0.3),
     }

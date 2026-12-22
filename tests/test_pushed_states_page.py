@@ -12,8 +12,15 @@ from typing import Final
 import pytest
 from playwright.async_api import Page, Route, expect
 
-from leagueasymode.overlay_state import OverlayPreferences, TeamGold, TeamItemGold
+from leagueasymode.overlay_state import (
+    MovableWidget,
+    OverlayLayout,
+    OverlayPreferences,
+    TeamGold,
+    TeamItemGold,
+)
 from pushed_states import (
+    everyday_state,
     hold_details,
     open_pushed_page,
     push_sign_of_life,
@@ -440,3 +447,56 @@ async def test_in_the_busiest_state_no_widget_leaves_the_window_and_no_two_overl
             and boxes[second][1] < boxes[first][3]
         ]
         assert overlapping == []
+
+
+# Where the first element of a selector is drawn, as [left, top, right, bottom].
+DRAWN_BOX: Final = """(selector) => {
+    const box = document.querySelector(selector).getBoundingClientRect();
+    return [box.left, box.top, box.right, box.bottom];
+}"""
+
+
+@pytest.mark.parametrize(
+    ("widget", "drawn_part"),
+    [
+        ("objective_strip", "#dragon-widget"),
+        ("callouts", "#callouts .callout"),
+        ("enemy_strip", "#enemy-strip"),
+        ("you_panel", "#you-panel"),
+        ("overview", "#overview"),
+    ],
+)
+async def test_a_widget_dropped_at_the_bottom_edge_of_a_large_window_stays_there(
+    tmp_path: Path, widget: MovableWidget, drawn_part: str
+) -> None:
+    # The server pulled the place of a drag back: a two-line You panel dropped at the bottom of a
+    # 1440-point window jumped 92 points up with the next state. The smallest size reaches lowest.
+    busiest = worst_case_state(900.0)
+    assert busiest.you is not None
+    creep_pace_only = busiest.you.model_copy(
+        update={"defenses": [], "holding_gold_seconds": None, "lane_opponent": None}
+    )
+    state = everyday_state().model_copy(
+        update={
+            "you": creep_pace_only,
+            "callouts": busiest.callouts[:1],
+            "layout": OverlayLayout(scales={widget: 0.6}),
+        }
+    )
+    async with open_pushed_page(tmp_path, 2560, 1440) as (page, engine):
+        await page.evaluate("window.leagueasymodeSetEditing(true)")
+        await push_state(page, state)
+        start_box = await page.evaluate(DRAWN_BOX, drawn_part)
+        await page.mouse.move(start_box[0] + 12, start_box[1] + 8)
+        await page.mouse.down()
+        # Left of the champion bar and under the chat: the bottom edge there is clear of the HUD.
+        await page.mouse.move(120, 1500, steps=3)
+        async with page.expect_response("**/layout") as answer:
+            await page.mouse.up()
+        dropped = OverlayLayout.model_validate_json((await answer.value).request.post_data or "")
+        assert engine.layout == dropped
+        dropped_box = await page.evaluate(DRAWN_BOX, drawn_part)
+        assert dropped_box[3] == pytest.approx(1440, abs=1)
+        await push_state(page, state.model_copy(update={"layout": engine.layout}))
+        kept_box = await page.evaluate(DRAWN_BOX, drawn_part)
+        assert kept_box == pytest.approx(dropped_box, abs=1)
