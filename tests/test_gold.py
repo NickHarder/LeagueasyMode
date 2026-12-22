@@ -126,6 +126,7 @@ CHAOS_TEAM: Final = (DARIUS, VI_JUNGLER, ZED, ("CHAOS", "caitlyn"), LUX)
 class SeedChanges(TypedDict, total=False):
     items: tuple[tuple[int, str, int], ...]
     creep_score: int
+    level: int
     summoner_spells: tuple[str, str]
 
 
@@ -882,6 +883,34 @@ def test_swiftplay_raises_every_price_with_the_clock() -> None:
     assert gold[AHRI].champion_gold == pytest.approx(150 * 1.40)
     assert gold_per_creep("lane", 1680.0, SWIFTPLAY_GOLD_RULES) == pytest.approx(25.0 * 1.61)
     assert gold_per_creep("lane", 1680.0) == pytest.approx(25.0)
+
+
+def test_a_swiftplay_kill_pays_the_same_whatever_the_victims_level_or_the_games_first() -> None:
+    kill = champion_kill_event(1, 480.0, "Garen Main", "Top Dog", ["Ahri"])
+    players = players_with(Darius={"level": 18})
+    events = [game_start_event(), kill]
+    swiftplay = feed_gold(swiftplay_at(490.0, players=players, events=events), SWIFTPLAY_GOLD_RULES)
+    assert swiftplay[GAREN].champion_gold == pytest.approx(300 * 1.40)
+    assert swiftplay[AHRI].champion_gold == pytest.approx(150 * 1.40)
+    # Standard Rift pays 420 at level 18, and 100 for the game's first.
+    standard = feed_gold(snapshot_at(490.0, players=players, events=events))
+    assert standard[GAREN].champion_gold == pytest.approx(520.0)
+    assert standard[AHRI].champion_gold == pytest.approx(210.0)
+
+
+def test_swiftplays_baron_and_elder_pay_standards_gold_raised_with_the_clock() -> None:
+    events = [
+        game_start_event(),
+        baron_kill_event(1, 1680.0, "Jungle Diff"),
+        dragon_kill_event(2, 1690.0, "Jungle Diff", "Elder"),
+    ]
+    gold = feed_gold(swiftplay_at(1700.0, events=events), SWIFTPLAY_GOLD_RULES)
+    assert gold[GAREN].objective_gold == pytest.approx(2 * 150 * 1.61)
+
+
+def test_a_swiftplay_jungle_creep_pays_less_than_standards() -> None:
+    assert gold_per_creep("jungle", 480.0, SWIFTPLAY_GOLD_RULES) == pytest.approx(20.5 * 1.40)
+    assert gold_per_creep("jungle", 480.0) == pytest.approx(23.6)
 
 
 def test_swiftplay_pays_those_behind() -> None:

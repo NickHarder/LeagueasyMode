@@ -234,8 +234,19 @@ class SwiftplayGoldRules(GoldRules):
 
     starting_gold: float = 1400.0
     quest_boots_gold: float = 0.0
+    # A kill pays 300 whatever the victim's level: six assists on victims of level 18 paid the
+    # player half of 300, raised with the clock, to within 1%, and over the past games a level adds
+    # 0.4 gold give or take 0.6, where standard Rift's adds 7 to 9. The game's first pays no more:
+    # 309 at the median of 92, against 400.
+    base_bounty_gold_per_level: float = 0.0
+    first_blood_gold: float = 0.0
+    # The bounty above that is standard Rift's, not yet confirmed here: the killer gets about half
+    # of it in the past games, and their team-mates some of the rest. Halved for the killer alone,
+    # it brought each player's error down by 1% and put the teams' lead off by up to a fifth more.
     # A melee creep's 20 gold is 27 at 4:00 and 32 at 28:00; an assist and a turret grow as much.
     price_multipliers: Curve = ((65.0, 1.05), (240.0, 1.36), (480.0, 1.40), (1680.0, 1.61))
+    # A jungle camp pays 0.87 of standard Rift's, before 8:00 and after.
+    jungle_gold_per_creep: GoldRates = ((0.0, 19.8), (480.0, 20.5), (900.0, 21.4), (1500.0, 22.6))
     catch_up_gold_per_second: float = 0.0033
     turret_gold: tuple[tuple[str, float, float], ...] = (
         ("outer", 80.0, 350.0),
@@ -245,8 +256,6 @@ class SwiftplayGoldRules(GoldRules):
     )
     outer_turret_shared_gold_without_plates: float = 400.0
     inhibitor_gold: float = 0.0
-    baron_gold: float = 100.0
-    elder_dragon_gold: float = 100.0
     jungle_creeps_by_level: Curve = (
         (3, 0.0),
         (4, 4.6),
@@ -258,43 +267,45 @@ class SwiftplayGoldRules(GoldRules):
     )
     # Unlike standard Rift's, these are not yet explained: lumps of up to 530 gold come to the
     # player's own gold with no kill, creep or turret beside them, most between 5:00 and 11:00.
+    # Fitted on the past games with every other price here in place.
     top_unseen_rates: GoldRates = (
-        (75.0, 1.3),
-        (300.0, 4.2),
-        (480.0, 2.8),
-        (660.0, 1.8),
-        (900.0, 1.1),
-        (1200.0, 0.2),
+        (75.0, 1.55),
+        (300.0, 4.4),
+        (480.0, 3.45),
+        (660.0, 2.75),
+        (900.0, 2.5),
+        (1200.0, 1.65),
     )
     jungle_unseen_rates: GoldRates = (
-        (75.0, 0.15),
-        (300.0, 2.3),
-        (660.0, 1.7),
-        (900.0, 1.3),
-        (1200.0, 0.6),
+        (75.0, 0.75),
+        (300.0, 2.0),
+        (660.0, 1.6),
+        (900.0, 1.4),
+        (1200.0, 1.75),
     )
     middle_unseen_rates: GoldRates = (
-        (75.0, 1.25),
-        (300.0, 3.75),
-        (480.0, 2.8),
-        (660.0, 1.6),
-        (900.0, 0.3),
+        (75.0, 1.55),
+        (300.0, 3.7),
+        (480.0, 3.25),
+        (660.0, 2.25),
+        (900.0, 1.1),
+        (1200.0, 1.4),
     )
     bottom_unseen_rates: GoldRates = (
-        (75.0, 1.2),
-        (300.0, 3.4),
-        (480.0, 2.7),
-        (660.0, 1.8),
-        (900.0, 1.1),
-        (1200.0, 0.2),
+        (75.0, 1.45),
+        (300.0, 3.15),
+        (480.0, 2.9),
+        (660.0, 2.2),
+        (900.0, 1.95),
+        (1200.0, 2.15),
     )
     support_unseen_rates: GoldRates = (
-        (75.0, 2.05),
-        (300.0, 3.4),
-        (480.0, 2.9),
-        (660.0, 1.6),
-        (900.0, 1.1),
-        (1200.0, 0.1),
+        (75.0, 2.35),
+        (300.0, 3.8),
+        (480.0, 3.7),
+        (660.0, 2.3),
+        (900.0, 1.95),
+        (1200.0, 0.85),
     )
     spread_starts_at_seconds: float = 75.0
     spread_gold_per_second: float = 0.7
