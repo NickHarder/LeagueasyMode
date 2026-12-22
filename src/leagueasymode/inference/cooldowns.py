@@ -149,7 +149,8 @@ def marked_cooldown(
         if snowballs is not None and summoner_spell.spell_id() == SNOWBALL_SPELL_ID
         else None
     )
-    # Until a snowball dashed with can be back, a mark can only mean that one.
+    # Until a snowball dashed with can be back, a mark can only mean that one, unless a new hit is
+    # open: haste nobody sees can bring it back sooner.
     is_dash_of_this_mark = (
         last_dash_seconds is not None
         and marked_at_seconds - last_dash_seconds < dashed_cooldown_seconds

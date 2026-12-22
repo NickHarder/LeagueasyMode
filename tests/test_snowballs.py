@@ -137,6 +137,37 @@ async def test_a_snowball_marked_after_its_dash_is_back_as_soon() -> None:
         await take_answers(engine, 1)
 
 
+async def test_a_snowball_marked_as_it_hits_anew_is_not_the_last_ones_dash() -> None:
+    # Hit again 33 seconds after a dash, as 6 of 735 recorded hits were, and marked at once: the
+    # blank name says that a new one is open, whose own dash is still to come, or not.
+    def hit_again(open_seconds: float) -> list[JsonValue | None]:
+        return [
+            *hit_and(open_seconds=1.0),
+            aram_answer(633.5),
+            *(
+                aram_answer(634.0 + place * 0.5, zed_snowball="")
+                for place in range(int(open_seconds * 2))
+            ),
+            aram_answer(634.0 + open_seconds),
+        ]
+
+    not_dashed_with = await engine_on(ScriptedGame(hit_again(open_seconds=3.0)))
+    await take_answers(not_dashed_with, 6)
+    assert not_dashed_with.current_state.game_time_seconds == 634.0
+    marked = not_dashed_with.mark_cooldown(ZED_SLOT, "summoner")
+    assert marked is not None
+    await take_answers(not_dashed_with, 6)
+    assert ready_at(not_dashed_with) == [pytest.approx(634.0 + SNOWBALL_COOLDOWN_SECONDS)]
+
+    dashed_with = await engine_on(ScriptedGame(hit_again(open_seconds=1.0)))
+    await take_answers(dashed_with, 6)
+    dashed_with.mark_cooldown(ZED_SLOT, "summoner")
+    await take_answers(dashed_with, 2)
+    assert ready_at(dashed_with) == [
+        pytest.approx(635.0 + 0.75 * (SNOWBALL_COOLDOWN_SECONDS - 1.0))
+    ]
+
+
 async def test_an_allys_dash_shortens_no_mark_of_an_enemy() -> None:
     engine = await engine_on(
         ScriptedGame(

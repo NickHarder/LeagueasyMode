@@ -70,15 +70,20 @@ class SnowballTracker:
         return snapshot.with_players(named_players)
 
     def last_dash_seconds(self, enemy: ScoreboardPlayer) -> float | None:
-        """Return when an enemy last dashed to what their snowball hit.
+        """Return when an enemy dashed to what the snowball they last hit with had hit.
 
         Args:
             enemy: The enemy.
 
         Returns:
-            The game time of the first answer after the dash; None when none was seen.
+            The game time of the first answer after the dash; None when none was seen, or while the
+            name is blank: they have hit anew, and the last dash was another snowball's.
         """
-        return self._last_dash_seconds.get(player_key(enemy))
+        enemy_key = player_key(enemy)
+        is_dash_open = any(
+            snowball.is_blank for (key, _), snowball in self._snowballs.items() if key == enemy_key
+        )
+        return None if is_dash_open else self._last_dash_seconds.get(enemy_key)
 
     def shortened(
         self, timers: list[CooldownTimer], game_time_seconds: float
