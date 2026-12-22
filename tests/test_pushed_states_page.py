@@ -116,3 +116,38 @@ async def test_with_room_for_it_the_enemy_strip_leaves_no_line_out(tmp_path: Pat
             ("enemy-unspent", 5),
         ):
             await expect(strip.locator(f".{line_class}")).to_have_count(count)
+
+
+# How a camp's timer on the minimap layer is drawn: its letters' height in the page's points (the
+# drawing's units scaled to the layer's size), and the outline around them.
+CAMP_TIMER_LOOK = """() => {
+    const timer = document.querySelector('#minimap .minimap-camp');
+    const drawing = document.querySelector('#minimap svg');
+    const style = getComputedStyle(timer);
+    const pointsPerUnit = drawing.getBoundingClientRect().width / drawing.viewBox.baseVal.width;
+    return {
+        fontPoints: parseFloat(style.fontSize) * pointsPerUnit,
+        outline: style.stroke,
+        outlinePoints: parseFloat(style.strokeWidth) * pointsPerUnit,
+        paintOrder: style.paintOrder,
+    };
+}"""
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "font_points"), [(1280, 720, 10.0), (1920, 1080, 10.0), (2560, 1440, 12.8)]
+)
+async def test_a_camps_timer_on_the_minimap_is_large_enough_to_read_and_outlined(
+    tmp_path: Path, width: int, height: int, font_points: float
+) -> None:
+    # The review of 2026-12-22, W5: 6.4 points high in a 720-point window and 9.6 in a 1080-point
+    # one, yellow on whatever the map shows under it.
+    async with open_pushed_page(tmp_path, width, height) as (page, _engine):
+        await push_state(page, worst_case_state())
+        await expect(page.locator("#minimap .minimap-camp")).to_have_count(6)
+        look = await page.evaluate(CAMP_TIMER_LOOK)
+        assert look["fontPoints"] == pytest.approx(font_points, abs=0.05)
+        assert look["outline"] == "rgb(0, 0, 0)"
+        assert look["outlinePoints"] >= 1.5
+        # The outline is drawn under the letters, so it does not thin them.
+        assert look["paintOrder"].startswith("stroke")

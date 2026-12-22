@@ -1213,6 +1213,11 @@ const MARK_BASE_RADIUS_UNITS = 600;
 const MARK_CHANCE_RADIUS_UNITS = 900;
 const MARK_LABEL_LENGTH = 3;
 const WARD_HALF_SIZE_UNITS = 260;
+// A camp's timer on the minimap: its letters' height in map units, and the least they are drawn
+// at in the page's points, the size of the smallest text elsewhere on the overlay. At League's
+// usual minimap size the map units alone give 6.4 points in a 720-point window.
+const CAMP_TIMER_FONT_UNITS = 600;
+const SMALLEST_CAMP_TIMER_FONT_POINTS = 10;
 
 /** Return an element of the minimap's drawing. */
 function svgElement(name: string, attributes: Readonly<Record<string, string>>): SVGElement {
@@ -1308,6 +1313,13 @@ function renderMinimap(nowMilliseconds: number): void {
   drawing.replaceChildren(...camps, ...wards, ...unseenEnemyCards.flatMap(enemyMarks));
   minimap.hidden = drawing.childElementCount === 0;
   minimap.replaceChildren(drawing);
+  // Measured once the layer shows: hidden, it has no size.
+  const pointsPerUnit = minimap.getBoundingClientRect().width / MAP_SIZE_UNITS;
+  const campTimerFontUnits =
+    pointsPerUnit > 0
+      ? Math.max(CAMP_TIMER_FONT_UNITS, SMALLEST_CAMP_TIMER_FONT_POINTS / pointsPerUnit)
+      : CAMP_TIMER_FONT_UNITS;
+  drawing.style.setProperty("--minimap-camp-font-size", `${String(campTimerFontUnits)}px`);
 }
 
 // A streak this long is a tag in the overview.

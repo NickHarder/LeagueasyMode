@@ -461,9 +461,16 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
   dominant-baseline: central;
 }
 
+/* A camp's timer: never smaller than 10 points on the page, which overlay.ts works out from the
+   layer's size, and outlined in black under its letters, for the map under it is any color. */
 .minimap-camp {
   fill: var(--widget-alive);
   font: 600 600px -apple-system, "SF Pro Text", system-ui, sans-serif;
+  font-size: var(--minimap-camp-font-size, 600px);
+  stroke: #000;
+  stroke-width: 0.18em;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
   text-anchor: middle;
   dominant-baseline: central;
 }
