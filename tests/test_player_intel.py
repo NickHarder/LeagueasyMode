@@ -581,7 +581,7 @@ def fake_league_client(
     return application
 
 
-async def test_each_player_is_looked_up_once_and_kept_for_the_next_game() -> None:
+async def test_each_player_is_looked_up_once_and_not_again_while_known() -> None:
     requested_paths: list[str] = []
     cache: dict[str, PlayerRecord] = {}
     async with (

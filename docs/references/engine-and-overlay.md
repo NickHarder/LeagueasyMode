@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:14:41Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:31:27Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -135,12 +135,12 @@ game API ─▶ GameApiClient ─▶ GameSnapshot ─▶ estimators ─▶ Overl
 | Baron and Elder buffs | exact | to the team of the player who took the monster: Baron 3:00, Elder 2:30 |
 | Players and death timers | exact | each player's side, role as the game names it, level, and, while dead, when they respawn (`respawnTimer` added to the clock) |
 | Numbers window | exact | open while more enemies than allies are dead; it closes at the first respawn after which no more enemies than allies are dead; a death to come cannot be known, so it is never counted |
-| Callouts | exact: each states a fact at the moment it becomes true | "Zed is level 6" when an enemy crosses 6, 11 or 16 between two answers (not for levels already reached when the overlay starts); "2 enemies down for 0:24" when a numbers window opens or widens; "Baron in 1:00" (with "~" when the spawn time is provisional) when an objective comes within a minute; an objective's callout states the time really left; each once per game, shown for six game seconds. The page never shows a level ("Zed is level 6") or an item likely bought as a callout, nor a moment or a team call (the owner, 2026-10-29: "I don't want the extra clutter"): the enemy's row shows the rank of their ultimate and their gold, and the item is a guess, not a build seen |
+| Callouts | exact: each states a fact at the moment it becomes true | "Zed is level 6" when an enemy crosses 6, 11 or 16 between two answers (not for levels already reached when the overlay starts); "2 enemies down for 0:24" when a numbers window opens or widens; "Baron in 1:00" (with "~" when the spawn time is provisional) when an objective comes within a minute; an objective's callout states the time really left; each once per game, shown for six game seconds; what changed while the game was silent for more than 20 seconds, as in a reconnect, is old news and not called out. The page never shows a level ("Zed is level 6") or an item likely bought as a callout, nor a moment or a team call (the owner, 2026-10-29: "I don't want the extra clutter"): the enemy's row shows the rank of their ultimate and their gold, and the item is a guess, not a build seen |
 | Callouts in a fight | a rule over the callouts | a fight is on until 8 seconds after the last death on either side (`callouts.fight_quiet_seconds`). Meanwhile, news about an enemy's level, items, trip to base or absence waits, and is shown when the fight ends if it waited no more than 15 seconds (`held_callout_seconds`); an objective, an inhibitor open, a marked spell back and a suggestion are shown at once. A numbers window is called out once, when the fight ends, and only with at least 2 enemies down (`numbers_window_min_enemies`). The owner, after a game: each death made a callout, "its like i know" |
 | Focused enemy rows | a rule over the strip | by default each enemy's row is one line of facts; a second line shows only what may change a decision now: rank and record before 3:00 and never a bare "Unranked", the next item when it is likely and they can likely afford it, the likely place of the jungler or a roaming laner, a power level soon, a jungle path, a recent clue, a trip to base. "Detailed enemy rows" in Settings shows every line there is room for ("The widgets", below), their health, armor, magic resist and unspent gold on one line. The fight chance shows only with at least 2 alive on each side; the You panel's creep score pace only on the Rift |
 | Item gold, finished items, each team's item gold | exact, at the patch's prices | each player's inventory priced at the catalog's total price (the scoreboard's price for an item the catalog lacks); a finished item is built from parts and into nothing, is not boots or a consumable, and costs at least 2000 gold, a floor to check on real data; a team's item gold is gold earned and spent, not gold in hand |
 | Item callouts | exact | "Caitlyn finished Infinity Edge" when a finished item appears in an enemy's inventory between two answers whose items were both known |
-| Roles (estimator 1) | given where the game assigns them; otherwise likely or a guess | each player gets a cost for each role from Smite, a support item, the other summoner spells and, after 3:00, the least CS on the team; each team's open roles go to its open players in the assignment of least total cost, found by trying all of them (120 for five); a player's role is "likely" when every assignment that changes it costs at least 2 more, otherwise a "guess". The costs are a hand-set prior, to be fitted on the roles the post-game timeline records |
+| Roles (estimator 1) | given where the game assigns them; otherwise likely or a guess | each player gets a cost for each role from Smite, a support item, the other summoner spells and, after 3:00, the least CS on the team; each team's open roles go to its open players in the assignment of least total cost, found by trying all of them (120 for five); a player's role is "likely" when every assignment that changes it costs at least 2 more, otherwise a "guess". A team with more players without a position than roles left to give, as Arena may list, gives them no role. The costs are a hand-set prior, to be fitted on the roles the post-game timeline records |
 | Combat stats (estimator 2) | exact for the player on this machine; an estimate for the others | the game gives the player on this machine's stats in full (`activePlayer.championStats`). For the others: the champion's base stats from the patch's Data Dragon files, each grown to the level by the game's formula, base + per-level × (level − 1) × (0.7025 + 0.0175 × (level − 1)), plus each item's stats; bonus attack speed adds up before it multiplies the base, up to 2.5; move speed slows above 415 and 490. Runes, passives, stacks and buffs are not counted, so an estimate runs low for a champion that has them; the recordings, which hold the exact stats of the player on this machine all game, are to measure by how much[^combat-stats] |
 | Loading-screen intel (phase 3.1) | exact: restates the League client's answers | each player's solo rank (flex when solo has none); wins and losses over their last 20 games on Summoner's Rift, remakes (under 5:00) left out; the streak from the latest game; games and wins on this game's champion; the position at least 60% of at least five recent games were in, and "off-role" when this game's position, given or likely, differs. Off the Rift, "Records in this mode" in Settings, off unless turned on, shows in the Tab overview each player's record, streak and champion games in this game's own queue instead: in an ARAM: Mayhem, those in ARAM: Mayhem and no other (`QueueRecord`)[^intel] |
 | Where the enemy jungler starts (phase 9.1) | exact count of past games: restates where their recent jungle games' timelines placed them | for a likely jungler (at least half of their newest five games, and at least two, in the jungle), the side of their own jungle each of those games found them on at 2:00 (the timeline's frame nearest it, within 0:30): blue buff's half or red buff's; anywhere else counts for neither. The row says "starts red (top) 3/4": the side more games started on, the half of the map that side is for their team this game (the blue team's blue buff is in its top jungle, the red team's in its bottom), and the count. A callout before the camps spawn at 1:30, "Vi usually starts red, top side (3 of 4)", when at least 70% of at least two games started there[^jungle-starts] |
@@ -227,14 +227,20 @@ and champion, and asks the client for each player's ranked stats
 (`/lol-match-history/v1/products/lol/<puuid>/matches`), then the timelines
 (`/lol-match-history/v1/game-timelines/<gameId>`) of each player's newest five games and, for a
 likely jungler, of up to five of their recent jungle games, the same games for the most part. That
-is about 70 requests a game at most. The client asks Riot with its own session, so no developer
-key is involved; at the usual pause of a quarter of a second, even a developer key's limits (20 a
-second, 100 in two minutes) would hold. Each player is asked about once, one request at a time,
-and kept for the engine's lifetime; a player the client does not answer for is asked again at the next
-game. The answers are matched to the scoreboard by team and champion, through the champion
-summary's aliases. The last game's players are forgotten as soon as a new game starts. The shapes
-read are the client's as other tools describe them, and the recorder keeps each answer so that the
-first recorded game confirms them.[^player-intel]
+is about 70 requests a game at most. The client asks Riot with its own session, so no developer key
+is involved; at the usual pause of a quarter of a second, even a developer key's limits (20 a
+second, 100 in two minutes) would hold. Each player is asked about once a game, one request at a
+time; one met again in a later game is asked about again, since their rank, record and streak have
+moved since. While a game is recorded too, that costs the client no request: the recorder asks about
+every player of every game, and the two share the answers for three minutes. A player the client
+does not answer for is asked again at the next game. The answers are matched to the scoreboard by
+team and champion, through the champion summary's aliases. The last game's players are forgotten as
+soon as a new game starts, and lookups still running for them are stopped, so that the new game's
+start at once. While the client gives no record at all, as when it lists no game yet, it is found
+and asked again every 20 seconds for as long as the game answers; the records a game has already
+stay on screen meanwhile, as after a reconnect. The shapes read are the client's as other tools
+describe them, and the recorder keeps each answer so that the first recorded game confirms
+them.[^player-intel]
 
 # The local server
 
@@ -278,13 +284,16 @@ always show. A change is sent
 with `PUT /preferences`, only with the header `X-LeagueasyMode-Request: preferences`, which a page
 elsewhere cannot send; the engine sends it with its next state, so the overlay changes at once,
 and keeps it in `preferences.json` in the application's directory (`LEAGUEASYMODE_PREFERENCES`
-moves it). A file that cannot be read leaves everything showing.[^preferences]
+moves it). A file that cannot be read leaves everything showing; a name this build does not know, as
+after going back to an older one, or a value it refuses costs that preference alone, with a line in
+the log.[^preferences]
 
 Where the player moved the widgets (the macOS app's "Edit layout") travels the same way: each
 movable widget's offset from its usual place, as shares of the overlay's width and height, sent
 with `PUT /layout` only with the header `X-LeagueasyMode-Request: layout`, sent back with every
 state, and kept in `layout.json` (`LEAGUEASYMODE_LAYOUT` moves it). A file that cannot be read
-puts every widget in its usual place. The server pulls back an offset past
+puts every widget in its usual place, and one widget or value this build does not take costs that
+one alone. The server pulls back an offset past
 every place a drag can reach, which only the sliders can send (`WIDGET_OFFSET_LIMITS`), and answers
 with the layout it kept, which the sliders then show.
 

@@ -167,6 +167,34 @@ async def test_a_game_that_comes_back_after_a_long_silence_keeps_its_marks_and_c
     assert [timer.label for timer in engine.current_state.cooldowns] == ["F"]
 
 
+async def test_a_reconnect_brings_no_callouts_of_what_happened_meanwhile() -> None:
+    # Every enemy reached 11 and the marked Flash came back in the three minutes of a reconnect.
+    def at_level(level: int) -> tuple[PlayerSeed, ...]:
+        return tuple(dataclasses.replace(seed, level=level) for seed in DEFAULT_PLAYERS)
+
+    silence: list[JsonValue | None] = [None] * MISSES_BEFORE_NO_GAME
+    engine = await engine_on(
+        ScriptedGame(
+            [
+                game_at(1100.0, at_level(10)),
+                game_at(1100.5, at_level(10)),
+                *silence,
+                game_at(1500.0, at_level(11)),
+                game_at(1500.5, at_level(11)),
+                game_at(1501.0, at_level(16)),
+            ]
+        )
+    )
+    assert engine.mark_cooldown(ZED_SLOT, "flash") is not None
+    await new_callout_texts(engine, 1 + len(silence))
+    assert not is_game_running(engine)
+    assert await new_callout_texts(engine, 2) == []
+    assert is_game_running(engine)
+    assert engine.current_state.cooldowns == []
+    # What happens from then on is news again.
+    assert len(await new_callout_texts(engine, 1)) == 5
+
+
 async def test_a_new_game_after_the_silence_starts_without_the_last_games_marks() -> None:
     silence: list[JsonValue | None] = [None] * MISSES_BEFORE_NO_GAME
     for next_game in (
