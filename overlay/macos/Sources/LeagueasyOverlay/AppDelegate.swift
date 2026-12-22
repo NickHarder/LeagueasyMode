@@ -735,7 +735,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         NSLog("LeagueasyMode: Open with League: %@", newState.statusText)
-        if change == .turnOn && newState == .needsApproval {
+        if change == .turnOn && newState.isDecidedInSystemSettings {
             SMAppService.openSystemSettingsLoginItems()
         }
         statusItem?.menu = makeMenu()

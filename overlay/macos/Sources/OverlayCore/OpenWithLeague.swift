@@ -185,8 +185,11 @@ public enum OpenWithLeagueState: Equatable, Sendable {
     case off
     /// The agent is there, and the player is to allow it in System Settings, Login Items.
     case needsApproval
-    /// macOS did not take the agent, with what is known of the reason.
-    case notTaken(reason: String?)
+    /// The agent's file is there and launchd does not have it: as far as can be told, the player
+    /// turned it off in System Settings, Login Items. With why launchd refused it, if it was tried.
+    case notLoaded(reason: String?)
+    /// macOS did not take the agent, whose files are gone again, and why.
+    case notTaken(reason: String)
     /// The app runs from the read-only copy macOS made of it, whose place is gone once it quits.
     case needsApplications
     /// The app is not a bundle, as when run from a clone, so there is nothing to open: the menu
@@ -216,7 +219,9 @@ public enum OpenWithLeagueState: Equatable, Sendable {
             self = .on
         } else if isTranslocated {
             self = .needsApplications
-        } else if hasAgentFile || refusal != nil {
+        } else if hasAgentFile {
+            self = .notLoaded(reason: refusal)
+        } else if let refusal {
             self = .notTaken(reason: refusal)
         } else {
             self = .off
@@ -227,13 +232,13 @@ public enum OpenWithLeagueState: Equatable, Sendable {
     ///
     /// - Parameter previousState: What it showed before.
     /// - Returns: This state; but why macOS did not take the agent is known only when it is tried,
-    ///   and an agent it did not take is removed again, so where a look finds the switch off or
-    ///   the agent not taken, the menu goes on saying why until the switch is tried again.
+    ///   and an agent it did not take is removed again, so where a look finds no more than that the
+    ///   switch is off, what was known before stays until the switch is tried again.
     public func shown(after previousState: OpenWithLeagueState) -> OpenWithLeagueState {
-        if case .notTaken = previousState, self == .off || self == .notTaken(reason: nil) {
-            return previousState
+        switch (previousState, self) {
+        case (.notTaken, .off), (.notLoaded, .notLoaded(reason: .none)): previousState
+        default: self
         }
-        return self
     }
 
     /// The menu item's title.
@@ -241,8 +246,8 @@ public enum OpenWithLeagueState: Equatable, Sendable {
         switch self {
         case .on, .off, .unavailable: "Open with League"
         case .needsApproval: "Open with League (allow in System Settings\u{2026})"
-        case .notTaken(.none): "Open with League (macOS did not take it)"
-        case .notTaken(.some(let reason)): "Open with League (macOS did not take it: \(reason))"
+        case .notLoaded: "Open with League (off: see System Settings, Login Items)"
+        case .notTaken(let reason): "Open with League (macOS did not take it: \(reason))"
         case .needsApplications: "Open with League (move the app to Applications first)"
         }
     }
@@ -256,8 +261,17 @@ public enum OpenWithLeagueState: Equatable, Sendable {
     public var changeWhenChosen: OpenWithLeagueChange? {
         switch self {
         case .on, .needsApproval: .turnOff
-        case .off, .notTaken: .turnOn
+        case .off, .notLoaded, .notTaken: .turnOn
         case .needsApplications, .unavailable: nil
+        }
+    }
+
+    /// Whether it is the switch in System Settings, Login Items, that keeps the agent from running,
+    /// as far as can be told: there the app takes a player who has just asked for it.
+    public var isDecidedInSystemSettings: Bool {
+        switch self {
+        case .needsApproval, .notLoaded: true
+        case .on, .off, .notTaken, .needsApplications, .unavailable: false
         }
     }
 
@@ -267,7 +281,9 @@ public enum OpenWithLeagueState: Equatable, Sendable {
         case .on: "on"
         case .off: "off"
         case .needsApproval: "to be allowed in System Settings"
-        case .notTaken(let reason): "not taken by macOS (\(reason ?? "launchd does not have it"))"
+        case .notLoaded(.none): "not loaded by launchd"
+        case .notLoaded(.some(let reason)): "not loaded by launchd (\(reason))"
+        case .notTaken(let reason): "not taken by macOS (\(reason))"
         case .needsApplications: "the app is to be moved to Applications first"
         case .unavailable: "only in the packaged app"
         }
@@ -386,12 +402,22 @@ public struct OpenWithLeagueSwitch: Sendable {
         guard canBeOpened else {
             return currentState(refusal: nil)
         }
+        let hadAgentFile = hasAgentFile
         let newState = currentState(refusal: install())
-        if case .notTaken = newState {
+        switch newState {
+        case .notLoaded(let reason) where !hadAgentFile:
             // Left there, launchd would load it at the next login, against what the menu says.
             removeFiles()
+            return .notTaken(reason: reason ?? "launchd does not have it")
+        case .notTaken:
+            // The script may have been written before the agent could not be.
+            removeFiles()
+            return newState
+        default:
+            // One that was there before stays, even if launchd refuses it now: the player may have
+            // turned it off in System Settings, and could not turn it on there without its file.
+            return newState
         }
-        return newState
     }
 
     private func turnOff() -> OpenWithLeagueState {
@@ -403,19 +429,22 @@ public struct OpenWithLeagueSwitch: Sendable {
         return currentState(refusal: nil)
     }
 
-    /// Puts an agent that is there in order: this build's script, this app's place, and launchd has
-    /// it. The copy of the app that was opened last is the one the agent opens. One the player is
-    /// still to allow is left alone.
+    /// Puts the files of an agent that is there in order: this build's script and this app's place.
+    /// The copy of the app that was opened last is the one the agent opens.
+    ///
+    /// launchd is to read them anew only if it has the agent. One it does not have was turned off in
+    /// System Settings, or is still to be allowed there, and macOS does not reliably say so of an
+    /// agent written by hand; were it loaded here, the app would undo that at each start. If launchd
+    /// lost it for another reason, it reads the file itself at the next login.
     private func repair() -> OpenWithLeagueState {
         let foundState = currentState(refusal: nil)
         guard
-            canBeOpened, hasAgentFile, foundState != .needsApproval,
-            let installation = try? installationOfThisApp()
+            canBeOpened, hasAgentFile, let installation = try? installationOfThisApp(),
+            installation != OpenWithLeagueInstallation(files: files)
         else {
             return foundState
         }
-        let isInOrder = foundState == .on && OpenWithLeagueInstallation(files: files) == installation
-        return isInOrder ? foundState : currentState(refusal: install())
+        return currentState(refusal: foundState == .on ? install() : writeFiles())
     }
 
     private func installationOfThisApp() throws -> OpenWithLeagueInstallation {
@@ -430,17 +459,26 @@ public struct OpenWithLeagueSwitch: Sendable {
     ///
     /// - Returns: Why it could not be done; nil when launchd says it was.
     private func install() -> String? {
-        do {
-            let installation = try installationOfThisApp()
-            // First, for launchd keeps what it has read, and a script that runs while the agent's
-            // file is missing takes the other files away.
-            unload()
-            try installation.write(to: files)
-        } catch {
-            return "its files could not be written: \(error.localizedDescription)"
+        // First, for launchd keeps what it has read, and a script that runs while the agent's file is
+        // missing takes the other files away.
+        unload()
+        if let writeFailure = writeFiles() {
+            return writeFailure
         }
         let exitStatus = launchctl(["bootstrap", sessionTarget, files.agentURL.path])
         return exitStatus == 0 ? nil : "launchctl \(exitStatus)"
+    }
+
+    /// Writes this build's script and the agent that opens this app.
+    ///
+    /// - Returns: Why it could not be done; nil when it was.
+    private func writeFiles() -> String? {
+        do {
+            try installationOfThisApp().write(to: files)
+            return nil
+        } catch {
+            return "its files could not be written: \(error.localizedDescription)"
+        }
     }
 
     /// Has launchd let the agent go, and waits until it has: it takes none of the same name before.

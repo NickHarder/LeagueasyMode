@@ -130,7 +130,7 @@ final class OpenWithLeagueSwitchTests: XCTestCase {
         guard case .notTaken(let reason) = makeSwitch().state(after: .turnOn) else {
             return XCTFail("the agent cannot have been taken")
         }
-        XCTAssertEqual(reason?.hasPrefix("its files could not be written"), true)
+        XCTAssertTrue(reason.hasPrefix("its files could not be written"))
         XCTAssertEqual(launchd.commands, [])
     }
 
@@ -159,18 +159,60 @@ final class OpenWithLeagueSwitchTests: XCTestCase {
         )
     }
 
-    func testAnAgentLaunchdHasLostIsLoadedAgainAtTheNextStart() {
+    func testAnAgentTurnedOffInSystemSettingsStaysOffWhenTheAppStarts() {
+        // All there is to go by is that launchd does not have the agent: asked whether the player
+        // turned it off, macOS may answer that it knows of none. One that launchd lost for another
+        // reason looks the same, and is back at the next login, when launchd reads the file again.
         _ = makeSwitch().state(after: .turnOn)
         launchd.isLoaded = false
-        XCTAssertEqual(makeSwitch().state(after: .look), .notTaken(reason: nil))
-        XCTAssertEqual(makeSwitch().state(after: .repair), .on)
+        for approval in [SMAppService.Status.notFound, .notRegistered, .enabled] {
+            launchd.approval = approval
+            XCTAssertEqual(makeSwitch().state(after: .look), .notLoaded(reason: nil))
+            XCTAssertEqual(makeSwitch().state(after: .repair), .notLoaded(reason: nil))
+        }
+        XCTAssertEqual(launchd.commands.map(\.first), ["bootstrap"])
+        XCTAssertEqual(filesThere, [true, true, false])
     }
 
-    func testAnAgentTheRepairCannotLoadIsKeptForTheNextLogin() {
+    func testAnUpdateOrAMovePutsTheFilesOfAnAgentThatIsOffInOrderAndLeavesItOff() throws {
         _ = makeSwitch().state(after: .turnOn)
         launchd.isLoaded = false
+        launchd.approval = .notFound
+        try Data("#!/bin/sh\n# an older script\n".utf8).write(to: files.programURL)
+        try makeApp("Games/LeagueasyMode.app")
+        XCTAssertEqual(
+            makeSwitch(app: "Games/LeagueasyMode.app").state(after: .repair), .notLoaded(reason: nil)
+        )
+        XCTAssertEqual(launchd.commands.map(\.first), ["bootstrap"])
+        let installed = try XCTUnwrap(OpenWithLeagueInstallation(files: files))
+        XCTAssertFalse(installed.script.contains("an older script"))
+        XCTAssertEqual(
+            installed.agent.programArguments[1], folder.appendingPathComponent("Games/LeagueasyMode.app").path
+        )
+    }
+
+    func testAnAgentThatIsOffIsTurnedOnFromTheMenu() {
+        _ = makeSwitch().state(after: .turnOn)
+        launchd.isLoaded = false
+        XCTAssertEqual(makeSwitch().state(after: .turnOn), .on)
+    }
+
+    func testAnAgentKeptOutBySystemSettingsStaysListedThere() {
+        // launchd took it before, so what keeps it out is most likely the player's switch in System
+        // Settings. Without its file it would be gone from there, and could not be turned on again.
+        _ = makeSwitch().state(after: .turnOn)
+        launchd.isLoaded = false
+        launchd.approval = .notFound
         launchd.bootstrapStatus = 5
-        XCTAssertEqual(makeSwitch().state(after: .repair), .notTaken(reason: "launchctl 5"))
+        XCTAssertEqual(makeSwitch().state(after: .turnOn), .notLoaded(reason: "launchctl 5"))
+        XCTAssertEqual(filesThere, [true, true, false])
+    }
+
+    func testAnAgentTheRepairCannotLoadAgainIsKeptForTheNextLogin() throws {
+        _ = makeSwitch().state(after: .turnOn)
+        try Data("#!/bin/sh\n# an older script\n".utf8).write(to: files.programURL)
+        launchd.bootstrapStatus = 5
+        XCTAssertEqual(makeSwitch().state(after: .repair), .notLoaded(reason: "launchctl 5"))
         XCTAssertEqual(filesThere, [true, true, false])
     }
 
@@ -262,11 +304,15 @@ final class OpenWithLeagueStateTests: XCTestCase {
 
         let refused = OpenWithLeagueState.notTaken(reason: "launchctl 5")
         XCTAssertEqual(refused.menuTitle, "Open with League (macOS did not take it: launchctl 5)")
-        XCTAssertEqual(
-            OpenWithLeagueState.notTaken(reason: nil).menuTitle, "Open with League (macOS did not take it)"
-        )
         XCTAssertFalse(refused.isChecked)
         XCTAssertEqual(refused.changeWhenChosen, .turnOn)
+
+        for reason in [nil, "launchctl 5"] {
+            let notLoaded = OpenWithLeagueState.notLoaded(reason: reason)
+            XCTAssertEqual(notLoaded.menuTitle, "Open with League (off: see System Settings, Login Items)")
+            XCTAssertFalse(notLoaded.isChecked)
+            XCTAssertEqual(notLoaded.changeWhenChosen, .turnOn)
+        }
 
         XCTAssertEqual(
             OpenWithLeagueState.needsApplications.menuTitle, "Open with League (move the app to Applications first)"
@@ -279,9 +325,23 @@ final class OpenWithLeagueStateTests: XCTestCase {
         // What macOS refused was taken away, so a look at what is there finds the switch off.
         let refused = OpenWithLeagueState.notTaken(reason: "launchctl 5")
         XCTAssertEqual(OpenWithLeagueState.off.shown(after: refused), refused)
-        XCTAssertEqual(OpenWithLeagueState.notTaken(reason: nil).shown(after: refused), refused)
         XCTAssertEqual(OpenWithLeagueState.on.shown(after: refused), .on)
         XCTAssertEqual(OpenWithLeagueState.off.shown(after: .on), .off)
+        // One that was kept is found again, without the reason, which a problem report is to tell.
+        let keptOut = OpenWithLeagueState.notLoaded(reason: "launchctl 5")
+        XCTAssertEqual(OpenWithLeagueState.notLoaded(reason: nil).shown(after: keptOut), keptOut)
+        XCTAssertEqual(keptOut.statusText, "not loaded by launchd (launchctl 5)")
+        XCTAssertEqual(OpenWithLeagueState.notLoaded(reason: nil).shown(after: .on), .notLoaded(reason: nil))
+        XCTAssertEqual(OpenWithLeagueState.on.shown(after: keptOut), .on)
+    }
+
+    func testThePlayerIsTakenToSystemSettingsWhereTheSwitchThereDecides() {
+        for state in [OpenWithLeagueState.needsApproval, .notLoaded(reason: "launchctl 5")] {
+            XCTAssertTrue(state.isDecidedInSystemSettings)
+        }
+        for state in [OpenWithLeagueState.on, .off, .notTaken(reason: "launchctl 5"), .needsApplications] {
+            XCTAssertFalse(state.isDecidedInSystemSettings)
+        }
     }
 
     func testTheCommandLineAsksForTheSwitchByName() {

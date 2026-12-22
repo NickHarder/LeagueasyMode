@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check, how it opens at login or with League's client, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T20:51:18Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T20:54:11Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -45,6 +45,9 @@ sources:
   - id: apple-background-items
     title: Apple, Updating helper executables from earlier versions of macOS
     resource: https://developer.apple.com/documentation/servicemanagement/updating-helper-executables-from-earlier-versions-of-macos
+  - id: apple-forums-status
+    title: Apple Developer Forums, SMAppService.statusForLegacyPlist() stops working in macOS Sonoma 14.5 beta
+    resource: https://developer.apple.com/forums/thread/750685
   - id: game-window
     resource: ../../overlay/macos/Sources/OverlayCore/GameWindow.swift
   - id: layout-editing
@@ -380,20 +383,33 @@ of this holds:[^open-with-league-look]
   whenever it starts is left closed after that, until the client is started anew: the script counts
   its openings in the note, and the app leaves such a note as it is when it starts.
 
-The menu shows what is there, looked at each time the menu opens, not what was once chosen: a check
-mark while the agent's file is there and launchd has it, "allow in System Settings…" while the
-player is to allow it, and "macOS did not take it", with launchd's reason, when it was refused, whose
-files are then removed again. An app that runs from macOS's read-only copy (above) says "move the app
-to Applications first", for that copy's place is gone once it quits. A problem report says how the
-switch stands.
+The menu shows what is there, looked at each time the menu opens, not what was once chosen:
+
+| The menu's item | What is there |
+|---|---|
+| "Open with League", with a check mark | The agent's file is there and launchd has it |
+| "Open with League", without one | There is no agent |
+| "allow in System Settings…" | macOS says that the player is to allow the agent |
+| "off: see System Settings, Login Items" | The file is there and launchd does not have it, as when the player turned it off there |
+| "macOS did not take it", with launchd's reason | launchd refused it when it was turned on; its files are removed again |
+| "move the app to Applications first" | The app runs from macOS's read-only copy (above), whose place is gone once it quits |
+
+A problem report says how the switch stands, with launchd's reason where there is one.
 
 macOS shows a notice that a background item was added, and lists it in System Settings → General →
 Login Items, where it can be turned off too. It should be named there after the script, "Open
 LeagueasyMode with League", as Apple says an unsigned program is; it cannot be named after the app
 while that is signed ad hoc.[^apple-background-items]
 
+- **Turned off in System Settings**, it stays off until the player turns it on again, there or in the
+  menu: the app never has launchd load an agent by itself that launchd does not have. Nor can it tell
+  for certain why launchd does not have it. macOS can be asked, but developers report that it answers
+  "not found" for an agent that was turned off, and for one that runs.[^apple-forums-status] If
+  launchd lost it for another reason, it reads the file again at the next login. Choosing the menu's
+  item tries it at once; if launchd refuses, the app opens System Settings and leaves the agent's file,
+  without which it would not be listed there.
 - **An update** leaves the switch as it is; each start of the app puts its own script and place in
-  the agent, if they differ.
+  the agent's files, if they differ, and has launchd read them anew if it has the agent.
 - **A moved app** is not found, and the script ends quietly each time. Opened once from its new
   place, the app is in the agent again. Of two copies, the one opened last is the one it opens.
 - **A deleted app** is waited for a week, since it may only have been moved or be on a disk that is
@@ -421,8 +437,9 @@ for a pull request or a manual run it fails the job.
 switch on. The owner's Mac alone can say what the client's processes are named there (the names are
 from the lockfile and the client's own arguments, and `LeagueClient` going on while the client closes
 its window during a game is assumed); what the notice and System Settings call the item, and what the
-menu says once it is turned off there; that League keeps the keyboard when the app opens in a game;
-and whether the script finds an app kept in Downloads, Documents or on the Desktop, which macOS guards.
+menu says once it is turned off there, for which launchd has to let the agent go; that League keeps
+the keyboard when the app opens in a game; and whether the script finds an app kept in Downloads,
+Documents or on the Desktop, which macOS guards.
 
 # The tracer bullet's test on a Mac
 
@@ -476,3 +493,4 @@ certificate verifies both the game and the client, the event names, that the cli
 [^open-with-league-look]: `overlay/macos/Resources/open_with_league.sh`
 [^open-with-league-try]: `overlay/macos/scripts/try_open_with_league.sh`
 [^apple-background-items]: Apple, "Updating helper executables from earlier versions of macOS", "Connect services to app names in System Settings"
+[^apple-forums-status]: Apple Developer Forums, thread 750685, and other posts on the same call, read only as search results; not tried on a Mac
