@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check, how it opens at login or with League's client, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T20:24:20Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T20:29:39Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -409,7 +409,7 @@ menu item.
 switch without the menu. With it, CI's `macos-app` job tries it for real: launchd must open the app
 when a program named as the client is started, in the background, leave it closed once it was quit,
 open it again with a client started anew, and have nothing left once it is off.[^open-with-league-try]
-It takes about a minute and a half and stops by itself before three. As it hangs on launchd's
+It should take about a minute and a half, and stops by itself before three. As it hangs on launchd's
 timing, on a push it only reports a failure, so that it never keeps a build from being published;
 for a pull request or a manual run it fails the job.
 
