@@ -196,15 +196,15 @@ async def test_the_missed_games_are_fetched_once_kept_and_sent(tmp_path: Path) -
             "Fetched 2 games played without the app since 28 October",
         )
     # Who plays, the list and a page that brings nothing new; then two questions a game, the
-    # earliest first.
+    # latest first.
     assert asked_paths == [
         SUMMONER_PATH,
         page_path(0),
         page_path(3),
-        details_path_of(second),
-        timeline_path_of(second),
         details_path_of(third),
         timeline_path_of(third),
+        details_path_of(second),
+        timeline_path_of(second),
     ]
     kept_path = machine.recordings / MISSED_GAMES_FOLDER / names_of([second])[0]
     assert answered_paths(kept_path) == [details_path_of(second), timeline_path_of(second)]
@@ -387,7 +387,7 @@ async def test_nothing_is_asked_during_a_game_and_it_goes_on_afterwards(
         note_recorded(machine.recordings, first)
 
         def start_a_game(path: str) -> None:
-            if path == timeline_path_of(second):
+            if path == timeline_path_of(third):
                 machine.game.is_loading = is_loading
                 machine.game.is_running = not is_loading
 
@@ -396,8 +396,8 @@ async def test_nothing_is_asked_during_a_game_and_it_goes_on_afterwards(
             await until(lambda: machine.game.is_loading or machine.game.is_running)
             await machine.looks()
             # The question the game came upon was seen out, and its game kept.
-            assert client.asked_paths[-1] == timeline_path_of(second)
-            assert machine.kept_names() == names_of([second])
+            assert client.asked_paths[-1] == timeline_path_of(third)
+            assert machine.kept_names() == names_of([third])
             assert machine.part() == (
                 "waiting",
                 "Fetched 1 game played without the app; 1 more is fetched after this game",
@@ -409,7 +409,7 @@ async def test_nothing_is_asked_during_a_game_and_it_goes_on_afterwards(
             await until(lambda: machine.part()[0] == "ok")
         assert machine.kept_names() == names_of([second, third])
         assert machine.sent_rounds == [names_of([second, third])]
-    assert client.asked_paths.count(details_path_of(second)) == 1
+    assert client.asked_paths.count(details_path_of(third)) == 1
 
 
 async def test_with_a_game_running_from_the_start_it_waits_for_its_end(tmp_path: Path) -> None:
@@ -433,16 +433,16 @@ async def test_a_client_that_quits_in_the_middle_is_gone_on_with_when_it_is_back
         async with running(machine.fetcher()):
             has_quit = asyncio.Event()
 
-            def quit_after_the_second(path: str) -> None:
-                if path == timeline_path_of(second):
+            def quit_after_the_first_game(path: str) -> None:
+                if path == timeline_path_of(third):
                     has_quit.set()
 
-            client.on_question = quit_after_the_second
+            client.on_question = quit_after_the_first_game
             async with serve(client.application()) as machine.client_url:
                 await has_quit.wait()
             # The lockfile of a client that crashed stays: the same address, and nobody there.
             await until(lambda: "once the League client" in machine.part()[1])
-            assert machine.kept_names() in ([], names_of([second]))
+            assert machine.kept_names() in ([], names_of([third]))
             await machine.looks()
             client.on_question = lambda _path: None
             async with serve(client.application()) as machine.client_url:
@@ -606,6 +606,40 @@ async def test_a_client_that_gives_no_games_details_is_asked_for_a_few_and_let_b
     assert len([path for path in client.asked_paths if "/v1/games/" in path]) == 5
 
 
+async def test_old_games_whose_details_are_gone_do_not_hold_up_the_newer_ones(
+    tmp_path: Path,
+) -> None:
+    games = games_since(FIRST_GAME, 12)
+    # The client lists all twelve, and gives the details of the latest four alone.
+    client = StandInLeagueClient(
+        games, answers_instead={details_path_of(game): None for game in games[4:]}
+    )
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded(machine.recordings, FIRST_GAME)
+        one_try = MissedGamesTimings(look_seconds=0.01, question_pause_seconds=0.0)
+        async with running(machine.fetcher(one_try)):
+            await until(lambda: "did not give 8 more" in machine.part()[1])
+        assert machine.kept_names() == names_of(games[:4])
+
+
+async def test_the_next_start_of_the_app_asks_first_for_the_games_not_refused_yet(
+    tmp_path: Path,
+) -> None:
+    games = games_since(FIRST_GAME, 7)
+    client = StandInLeagueClient(
+        games, answers_instead={details_path_of(game): None for game in games[:5]}
+    )
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded(machine.recordings, FIRST_GAME)
+        one_try = MissedGamesTimings(look_seconds=0.01, question_pause_seconds=0.0)
+        async with running(machine.fetcher(one_try)):
+            await until(lambda: "did not give 7" in machine.part()[1])
+        assert machine.kept_names() == []
+        async with running(machine.fetcher(one_try)):
+            await until(lambda: "did not give 5 more" in machine.part()[1])
+        assert machine.kept_names() == names_of(games[5:7])
+
+
 async def test_a_timeline_refused_twice_is_done_without(tmp_path: Path) -> None:
     [second, first] = games_since(FIRST_GAME, 1)
     client = StandInLeagueClient(
@@ -693,7 +727,7 @@ async def test_a_disk_that_fills_up_part_way_sends_what_was_kept_and_waits(
     client = StandInLeagueClient([third, second, first])
 
     def room_for_one(file_path: Path, contents: str | bytes) -> None:
-        if file_path.name in names_of([third]):
+        if file_path.name in names_of([second]):
             raise OSError(errno.ENOSPC, "No space left on device")
         write_whole(file_path, contents)
 
@@ -704,7 +738,7 @@ async def test_a_disk_that_fills_up_part_way_sends_what_was_kept_and_waits(
         async with running(machine.fetcher(one_try)):
             await until(lambda: bool(machine.sent_rounds))
             await machine.looks()
-        assert machine.sent_rounds == [names_of([second])]
+        assert machine.sent_rounds == [names_of([third])]
         assert machine.part()[0] == "problem"
     assert client.asked_paths.count(SUMMONER_PATH) == 1
 

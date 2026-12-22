@@ -238,12 +238,12 @@ too. And the history lists every mode, so Practice Tool games, custom games and 
 as well: their `gameType`, `gameMode` and length say so.
 
 **How gently.** One question at a time, at least a second apart: one for each 20 games of the list,
-two for each missed game. What the client does not give is left for a later try, after 10 minutes
-(a minute when it gave no list at all), then twice as long each time, up to an hour. After five
-games in a row whose answer does not come it stops asking for that time. A game is kept without its
-timeline once the client has said twice that it has none, or has not given it five times in all: an
-answer too late, an error of the client's own and a connection broken off do not say that there is
-none.
+two for each missed game, the latest game first. What the client does not give is left for a later
+try, after 10 minutes (a minute when it gave no list at all), then twice as long each time, up to an
+hour; a game that did not come is asked for after those that did not less often. After five games in
+a row whose answer does not come it stops asking for that time. A game is kept without its timeline
+once the client has said twice that it has none, or has not given it five times in all: an answer
+too late, an error of the client's own and a connection broken off do not say that there is none.
 
 **What is kept.** A file a game in `missed-games/`, a folder of its own in the recordings' folder:
 `missed-<gameCreation in UTC>.jsonl.xz`, in the format above, written whole or not at all. It has

@@ -30,7 +30,6 @@ import lzma
 import re
 import urllib.parse
 from bisect import bisect_right
-from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import islice
@@ -395,7 +394,9 @@ class GameNotGiven(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    # Its timeline did not come, for whatever reason,
+    # Its own answer did not come.
+    without_details: int = 0
+    # Its own answer came and its timeline did not, for whatever reason,
     without_timeline: int = 0
     # and, of those, because the client said that it has none.
     timeline_refused: int = 0
@@ -564,8 +565,6 @@ class MissedGamesFetcher:
         # When that client is asked again, by the event loop's clock, and how long that wait is.
         self._next_try_at_seconds = 0.0
         self._wait_seconds = 0.0
-        # How often each game, by name, did not come: those that never do are asked for last.
-        self._refusal_counts: Final[Counter[str]] = Counter()
         self._is_start_kept = False
         # What was said last: it is said and logged once, however often it is looked again.
         self._last_detail = ""
@@ -663,10 +662,10 @@ class MissedGamesFetcher:
         missed = await self._missed_in_history(catch_up, questions, player_name)
         if missed is None:
             return _End.NO_HISTORY
-        games_to_fetch = sorted(
-            missed,
-            key=lambda game: (self._refusal_counts[missed_game_stem(game)], game.created_at),
-        )[:MOST_GAMES_AT_ONCE]
+        catch_up_log = await asyncio.to_thread(
+            _read_catch_up_log, self.missed_directory / CATCH_UP_LOG_NAME
+        )
+        games_to_fetch = _in_the_order_to_ask(missed, catch_up_log)[:MOST_GAMES_AT_ONCE]
         catch_up.is_capped = len(missed) > len(games_to_fetch)
         catch_up.to_fetch_count = len(games_to_fetch)
         refused_in_a_row = 0
@@ -679,7 +678,9 @@ class MissedGamesFetcher:
             details_path = GAME_DETAILS_PATH_TEMPLATE.format(game_id=game.game_id)
             details = await questions.ask(details_path)
             if not _is_whole_game(details, game):
-                self._refusal_counts[missed_game_stem(game)] += 1
+                await asyncio.to_thread(
+                    self._note_not_given, missed_game_stem(game), GameNotGiven(without_details=1)
+                )
                 refused_in_a_row += 1
                 if refused_in_a_row >= MOST_REFUSALS_IN_A_ROW:
                     break
@@ -782,12 +783,15 @@ class MissedGamesFetcher:
         has_timeline = isinstance(timeline, dict) and isinstance(timeline.get("frames"), list)
         if not has_timeline:
             is_refused = questions.client.last_status in NO_TIMELINE_STATUSES
-            not_given = await asyncio.to_thread(self._note_no_timeline, stem, is_refused=is_refused)
+            not_given = await asyncio.to_thread(
+                self._note_not_given,
+                stem,
+                GameNotGiven(without_timeline=1, timeline_refused=int(is_refused)),
+            )
             if (
                 not_given.timeline_refused < REFUSALS_OF_A_TIMELINE
                 and not_given.without_timeline < MOST_TRIES_FOR_A_TIMELINE
             ):
-                self._refusal_counts[stem] += 1
                 return False
         answers = [details, (timeline_path, timeline)] if has_timeline else [details]
         await asyncio.to_thread(
@@ -825,15 +829,15 @@ class MissedGamesFetcher:
         )
         return first_look_at
 
-    def _note_no_timeline(self, stem: str, *, is_refused: bool) -> GameNotGiven:
-        """Count that a game's timeline did not come, for the next start of the app too.
+    def _note_not_given(self, stem: str, not_given_now: GameNotGiven) -> GameNotGiven:
+        """Count what the client did not give of a game, for the next start of the app too.
 
         Args:
             stem: The game's name.
-            is_refused: Whether the client said that it has none.
+            not_given_now: What it did not give this time.
 
         Returns:
-            How often it did not come, by this start of the app or an earlier one, now included.
+            How often it did not, by this start of the app or an earlier one, now included.
 
         Raises:
             OSError: It could not be written down.
@@ -842,8 +846,9 @@ class MissedGamesFetcher:
         catch_up_log = _read_catch_up_log(log_path)
         before = catch_up_log.not_given.get(stem, GameNotGiven())
         not_given = GameNotGiven(
-            without_timeline=before.without_timeline + 1,
-            timeline_refused=before.timeline_refused + is_refused,
+            without_details=before.without_details + not_given_now.without_details,
+            without_timeline=before.without_timeline + not_given_now.without_timeline,
+            timeline_refused=before.timeline_refused + not_given_now.timeline_refused,
         )
         _write_catch_up_log(
             log_path,
@@ -941,6 +946,41 @@ class MissedGamesFetcher:
         self._last_detail = detail
         logger.info("missed games: %s", detail)
         self.status.set_part("missed", state, detail)
+
+
+def _in_the_order_to_ask(
+    missed: Sequence[ListedGame], catch_up_log: CatchUpLog
+) -> list[ListedGame]:
+    """Return the missed games in the order to ask for them.
+
+    The latest comes first: were the client to give the details of old games no more, though it
+    lists them, the old ones would be refused in a row and hold up the others. One that did not
+    come before is asked for after those that did so less often, so that each has its turn.
+
+    Args:
+        missed: The missed games.
+        catch_up_log: Says how often each did not come.
+
+    Returns:
+        The games.
+    """
+
+    def turn_of(game: ListedGame) -> tuple[int, int]:
+        """Return what puts a game before another: the smaller goes first.
+
+        Args:
+            game: The game.
+
+        Returns:
+            How often it did not come, then its creation, the latest smallest.
+        """
+        not_given = catch_up_log.not_given.get(missed_game_stem(game), GameNotGiven())
+        return (
+            not_given.without_details + not_given.without_timeline,
+            -game.created_milliseconds,
+        )
+
+    return sorted(missed, key=turn_of)
 
 
 def _is_whole_game(details: JsonValue, game: ListedGame) -> bool:
