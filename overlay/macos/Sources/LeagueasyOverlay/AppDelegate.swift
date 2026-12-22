@@ -94,6 +94,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // When the running engine was started, until it announces its address; nil otherwise.
     private var engineStartedAt: Date?
     private var isTerminating = false
+    // Hears SIGTERM, to quit as from the menu; kept so that it goes on hearing.
+    private var terminateSignalSource: (any DispatchSourceSignal)?
     // What became of the last problem report, for the menu; nil before the first.
     private var reportStatusText: String?
 
@@ -154,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSApplication.didChangeScreenParametersNotification,
             object: nil
         )
+        quitOnTerminateSignal()
         startEngine()
         UserDefaults.standard.register(defaults: [Self.checksForUpdatesKey: true, Self.installsUpdatesKey: true])
         sayWhetherAnUpdateWasInstalled()
@@ -199,6 +202,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         isTerminating = true
         engineProcess?.stop()
+    }
+
+    /// Quits as from the menu when the app is sent SIGTERM (`kill`, a shutdown, the smoke test),
+    /// so that its engine is asked to stop too. The signal alone ends the app at once, without
+    /// `applicationWillTerminate`, and left the engine running with no app.
+    private func quitOnTerminateSignal() {
+        // Ignored as a signal, so that only the source below hears it.
+        _ = signal(SIGTERM, SIG_IGN)
+        let signalSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        signalSource.setEventHandler {
+            // The main queue runs on the main thread, where AppKit's calls belong.
+            MainActor.assumeIsolated {
+                NSApp.terminate(nil)
+            }
+        }
+        signalSource.resume()
+        terminateSignalSource = signalSource
     }
 
     // MARK: - The engine
