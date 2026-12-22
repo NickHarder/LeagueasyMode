@@ -4,7 +4,7 @@ title: "Security"
 description: What the overlay's local server, its TLS to League, its GitHub token, its anonymization, its auto-update, its Claude call and its web view expose, each probe run against the code as it stands.
 tags: [audit, security]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-10-29T06:44:11Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T06:47:50Z }
 ---
 
 # Security audit
@@ -87,7 +87,8 @@ gameplay line, with every champion name and number taken out into `{c1}`/`{n1}` 
 `model` is passed as a separate argument after `--model` and can be set only from the
 header-guarded settings page. Residual risk: a model value that begins with `--` reaches the CLI's
 own option parser. Passing it as `--model=<value>` would close that. No finding was raised,
-because only the local owner can set the value.
+because only the local owner can set the value. Closed 2026-12-22: the setting refuses a model that
+begins with `-` (`ClaudeTakeSettings`; `tests/test_claude_take.py`).
 
 **7. WKWebView.** The page gets exactly two message handlers: speech
 (`SpeechBridge.swift:7`, which speaks a validated string) and click regions

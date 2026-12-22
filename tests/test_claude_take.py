@@ -375,6 +375,29 @@ async def test_the_post_game_window_and_an_address_typed_in_are_answered(
                 assert own_response.status == 200
 
 
+@pytest.mark.parametrize("model", ["-p", "--dangerously-skip-permissions", "--mcp-config=/x.json"])
+async def test_a_model_that_reads_as_an_option_is_refused(tmp_path: Path, model: str) -> None:
+    # The model is a word of the claude command's line, where one that begins with "-" is an option.
+    settings_path = tmp_path / "claude-take.json"
+    asked_settings = {"enabled": True, "style": "pirate", "model": model}
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None), poll_interval_seconds=1
+        )
+        async with (
+            serve(create_overlay_application(engine, claude_take_path=settings_path)) as url,
+            session.put(
+                url + "/claude-take", json=asked_settings, headers=CLAUDE_HEADERS
+            ) as refused,
+        ):
+            assert refused.status == 400
+    assert engine.claude_take.settings == ClaudeTakeSettings()
+    assert not settings_path.exists()
+    # One written into the file by hand turns takes off, as any file that cannot be read does.
+    settings_path.write_text(json.dumps(asked_settings))
+    assert load_claude_take_settings(settings_path) == ClaudeTakeSettings()
+
+
 async def test_the_settings_page_turns_it_on_and_the_case_offers_the_take(tmp_path: Path) -> None:
     summary_path = keep_a_last_game(tmp_path)
     settings_path = tmp_path / "claude-take.json"

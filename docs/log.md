@@ -16,6 +16,9 @@ skill has the format.
   once, and with the setting on any site that knew the port could start one a line. The refusal
   goes by what the browser says (`Origin`, `Sec-Fetch-Site`), not by a header of the app's own as
   for a change, so that the Mac app's plain request for the line to copy goes on working.
+- A model for Claude's take that begins with "-" is refused, by the settings page and in the file:
+  it is a word of the `claude` command's line, where that is an option (the review's S2, and the
+  risk `docs/audit/security.md` had left).
 
 ## 2026-11-04
 

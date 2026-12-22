@@ -54,6 +54,8 @@ CAPITALISED_WORD_PATTERN: Final = re.compile(r"[A-Z][\w']*")
 SENTENCE_ENDS: Final = ".!?"
 LONGEST_STYLE_CHARACTERS: Final = 200
 LONGEST_MODEL_CHARACTERS: Final = 80
+# The model goes on the `claude` command's line, where a word that begins with "-" is an option.
+EMPTY_OR_NO_OPTION_PATTERN: Final = r"^([^-]|$)"
 PROMPT: Final = """\
 Reword this one line from a League of Legends overlay, to be pasted in game chat, in this style: \
 {style}
@@ -79,7 +81,9 @@ class ClaudeTakeSettings(BaseModel):
     # The style, in the owner's words, such as "pirate" or "sports commentator".
     style: str = Field(default="", max_length=LONGEST_STYLE_CHARACTERS)
     # The model the `claude` command uses; empty for the command's own default.
-    model: str = Field(default="", max_length=LONGEST_MODEL_CHARACTERS)
+    model: str = Field(
+        default="", max_length=LONGEST_MODEL_CHARACTERS, pattern=EMPTY_OR_NO_OPTION_PATTERN
+    )
 
 
 @dataclass(frozen=True)
