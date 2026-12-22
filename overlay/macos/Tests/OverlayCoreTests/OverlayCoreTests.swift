@@ -1287,3 +1287,50 @@ final class UpdateChannelTests: XCTestCase {
         XCTAssertEqual(AvailableBuild.channel, .mainBuilds)
     }
 }
+
+final class FailedInstallsTests: XCTestCase {
+    private let failedAt = Date(timeIntervalSince1970: 9_000)
+
+    func testANetworkErrorAndAServersOwnErrorPass() {
+        XCTAssertTrue(FailedInstalls.isPassing(isNetworkError: true, downloadStatusCode: nil))
+        for statusCode in [408, 429, 500, 502, 503, 599] {
+            XCTAssertTrue(FailedInstalls.isPassing(isNetworkError: false, downloadStatusCode: statusCode))
+        }
+    }
+
+    func testAFailureOfTheBuildItselfDoesNotPass() {
+        // A wrong checksum, a broken signature, a folder that cannot be written: no status at all.
+        XCTAssertFalse(FailedInstalls.isPassing(isNetworkError: false, downloadStatusCode: nil))
+        for statusCode in [0, 403, 404, 600] {
+            XCTAssertFalse(FailedInstalls.isPassing(isNetworkError: false, downloadStatusCode: statusCode))
+        }
+    }
+
+    func testABuildWhoseDownloadFailedForAMomentIsTriedAgainAfterAQuarterOfAnHour() {
+        var failedInstalls = FailedInstalls()
+        XCTAssertTrue(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt))
+        failedInstalls.installDidFail(buildNumber: 230, isPassing: true, at: failedAt)
+        // Not at once: the game window's timer asks every two seconds.
+        XCTAssertFalse(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(2)))
+        XCTAssertFalse(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(15 * 60 - 1)))
+        XCTAssertTrue(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(15 * 60)))
+        // Another build is not held back by it.
+        XCTAssertTrue(failedInstalls.mayInstallByItself(buildNumber: 231, at: failedAt.addingTimeInterval(2)))
+    }
+
+    func testABuildThatFailedForGoodIsNotTriedAgainByItself() {
+        var failedInstalls = FailedInstalls()
+        failedInstalls.installDidFail(buildNumber: 230, isPassing: false, at: failedAt)
+        XCTAssertFalse(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(24 * 60 * 60)))
+        XCTAssertTrue(failedInstalls.mayInstallByItself(buildNumber: 231, at: failedAt))
+        // A passing failure later does not make it tryable again.
+        failedInstalls.installDidFail(buildNumber: 230, isPassing: true, at: failedAt)
+        XCTAssertFalse(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(60 * 60)))
+    }
+
+    func testAClockSetBackDoesNotHoldABuildForever() {
+        var failedInstalls = FailedInstalls()
+        failedInstalls.installDidFail(buildNumber: 230, isPassing: true, at: failedAt)
+        XCTAssertTrue(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(-60)))
+    }
+}

@@ -82,8 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isInstallingUpdate = false
     // Whether an install was allowed to put its build in place of the app; a second one is refused.
     private var isReplacingApp = false
-    // A build whose automatic install failed is not tried again by itself; the menu still offers it.
-    private var failedBuildNumber: Int?
+    // A build whose automatic install failed is not tried again by itself, or only after a while
+    // when the failure was the network's (`FailedInstalls`); the menu still offers it.
+    private var failedInstalls = FailedInstalls()
     private var updateTimer: Timer?
     private var gamePlacement: GamePlacement?
     // The level that clears League's window when League raised it (borderless can); else nil.
@@ -448,7 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard
             let build = availableBuild,
             buildInfo.updateChannel.installsAutomatically(buildOf: AvailableBuild.channel),
-            build.buildNumber != failedBuildNumber,
+            failedInstalls.mayInstallByItself(buildNumber: build.buildNumber, at: Date()),
             AutomaticUpdate.canInstallNow(
                 isOn: installsUpdatesAutomatically,
                 placement: gamePlacement,
@@ -597,7 +598,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateDidFail(_ error: any Error, buildNumber: Int) {
         isInstallingUpdate = false
         isReplacingApp = false
-        failedBuildNumber = buildNumber
+        let isPassingFailure = FailedInstalls.isPassing(
+            isNetworkError: error is URLError,
+            downloadStatusCode: (error as? UpdateInstaller.InstallError)?.downloadStatusCode
+        )
+        failedInstalls.installDidFail(buildNumber: buildNumber, isPassing: isPassingFailure, at: Date())
         updateStatusText = "Update: not installed (\(error.localizedDescription))"
         NSLog("LeagueasyMode: the update was not installed: %@", error.localizedDescription)
         statusItem?.menu = makeMenu()

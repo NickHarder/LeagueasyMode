@@ -22,6 +22,14 @@ enum UpdateInstaller {
         /// Another install already has the app; nothing was replaced.
         case anotherInstall
 
+        /// The HTTP status of a download that was answered with an error; nil for any other case.
+        var downloadStatusCode: Int? {
+            if case let .download(statusCode) = self {
+                return statusCode
+            }
+            return nil
+        }
+
         var errorDescription: String? {
             switch self {
             case let .download(statusCode): "the download failed (HTTP \(statusCode))"

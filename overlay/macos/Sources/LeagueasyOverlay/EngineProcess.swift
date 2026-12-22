@@ -33,6 +33,9 @@ final class EngineProcess {
         outputPipe.fileHandleForReading.readabilityHandler = { outputHandle in
             let newBytes = outputHandle.availableData
             guard !newBytes.isEmpty else {
+                // The end of the engine's output: without this the handler is called again and
+                // again with nothing to read, for as long as the pipe lives.
+                outputHandle.readabilityHandler = nil
                 return
             }
             logWriter.write(newBytes)
