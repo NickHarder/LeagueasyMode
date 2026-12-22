@@ -20,6 +20,7 @@ from pydantic import JsonValue
 from leagueasymode import __version__
 from leagueasymode.engine_status import PartKey, PartState, StatusBoard, duration_text
 from leagueasymode.game_api import GameApiClient
+from leagueasymode.game_state import champion_alias_of
 from leagueasymode.league_client import (
     GAMEFLOW_SESSION_PATH,
     ClientConnector,
@@ -54,7 +55,6 @@ TIMELINE_PATH_TEMPLATE: Final = "/lol-match-history/v1/game-timelines/{game_id}"
 GAME_DETAILS_PATH_TEMPLATE: Final = "/lol-match-history/v1/games/{game_id}"
 END_OF_GAME_STATS_PATH: Final = "/lol-end-of-game/v1/eog-stats-block"
 GAME_END_EVENT_NAME: Final = "GameEnd"
-RAW_CHAMPION_NAME_PREFIX: Final = "game_character_displayname_"
 # The game keeps answering on the victory screen; this is long enough to see it out.
 POST_GAME_RECORDING_SECONDS: Final = 30.0
 
@@ -747,9 +747,7 @@ def _champion_ids_in_game(
         if isinstance(player, dict)
     ]
     aliases = [
-        raw_name.removeprefix(RAW_CHAMPION_NAME_PREFIX).lower()
-        for raw_name in raw_names
-        if isinstance(raw_name, str)
+        champion_alias_of(raw_name).lower() for raw_name in raw_names if isinstance(raw_name, str)
     ]
     champion_ids = [
         *(id_by_alias[alias] for alias in aliases if alias in id_by_alias),
