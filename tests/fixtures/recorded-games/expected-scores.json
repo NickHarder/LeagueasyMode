@@ -9,13 +9,13 @@
   [
    "gold earned",
    180,
-   206.5611111111111,
+   201.64444444444445,
    "mean_absolute_error_gold"
   ],
   [
    "gold unspent",
    180,
-   323.48333333333335,
+   325.30555555555554,
    "mean_absolute_error_gold"
   ],
   [
@@ -33,7 +33,7 @@
   [
    "gold lead lean",
    20,
-   -243.35,
+   -217.0,
    "mean_signed_error_gold"
   ],
   [
@@ -87,7 +87,7 @@
   [
    "win chance",
    21,
-   0.22146980690448673,
+   0.22187316583519467,
    "brier_score"
   ]
  ],

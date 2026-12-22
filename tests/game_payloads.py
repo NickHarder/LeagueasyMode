@@ -104,6 +104,11 @@ def raw_summoner_spell_name(display_name: str) -> str:
     return f"GeneratedTip_SummonerSpell_{spell_id}_DisplayName"
 
 
+# What the game calls consumable: a Health Potion, a biscuit, a Control Ward, an elixir. A
+# Refillable Potion (2031) is not, as it fills up again.
+CONSUMABLE_ITEM_IDS: Final = frozenset({2003, 2010, 2055, 2138})
+
+
 def player_payload(seed: PlayerSeed) -> dict[str, JsonValue]:
     return {
         "championName": seed.champion_name,
@@ -112,7 +117,7 @@ def player_payload(seed: PlayerSeed) -> dict[str, JsonValue]:
         "items": [
             {
                 "canUse": False,
-                "consumable": False,
+                "consumable": item_id in CONSUMABLE_ITEM_IDS,
                 "count": 1,
                 "displayName": display_name,
                 "itemID": item_id,

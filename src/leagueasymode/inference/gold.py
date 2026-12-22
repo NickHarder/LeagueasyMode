@@ -57,7 +57,7 @@ from leagueasymode.inference.objectives import (
 from leagueasymode.inference.roles import assign_roles
 from leagueasymode.inference.structure_names import read_inhibitor_name, read_turret_name
 from leagueasymode.overlay_state import GoldEstimate, PlayerCard, TeamGold
-from leagueasymode.patch_data import CONSUMABLE_CATEGORY, ItemCatalog
+from leagueasymode.patch_data import ItemCatalog
 
 # A player by team and champion alias, lower-cased, as the players' records are keyed; the
 # second and later players of a champion a team has twice by "<alias>#<place>" (`player_key`).
@@ -446,8 +446,10 @@ class _PlayerGold:
     last_purchase_seconds: float = 0.0
     # When each item of the inventory last came into it, by its id.
     arrived_at_seconds: dict[int, float] = field(default_factory=dict)
-    # What the player on this machine has earned, by their own gold; None for the others.
+    # What the player on this machine has earned, by their own gold, and what they held at the last
+    # answer; None for the others.
     exact_total_gold: float | None = None
+    gold_in_hand: float | None = None
 
 
 def passive_gold(game_time_seconds: float, rules: GoldRules = GOLD_RULES) -> float:
@@ -736,7 +738,11 @@ class GoldTracker:
         estimates: dict[PlayerKey, GoldEstimate] = {}
         for player, role_guess in zip(snapshot.players, assign_roles(snapshot), strict=True):
             key = player_key(player)
-            is_you = snapshot.active_player is not None and snapshot.is_active_player(player)
+            your_gold_in_hand = (
+                snapshot.active_player.current_gold
+                if snapshot.active_player is not None and snapshot.is_active_player(player)
+                else None
+            )
             state = self._players.get(key) or _first_sight(
                 player, game_time_seconds, item_catalog, rules
             )
@@ -750,7 +756,7 @@ class GoldTracker:
                 game_time_seconds=game_time_seconds,
                 item_catalog=item_catalog,
                 are_prices_comparable=are_prices_comparable,
-                is_gold_known=is_you,
+                gold_in_hand=your_gold_in_hand,
                 rules=rules,
             )
             state.observed_at_seconds = game_time_seconds
@@ -764,12 +770,8 @@ class GoldTracker:
                 + state.catch_up_gold
             )
             estimates[key] = (
-                _exact(
-                    state,
-                    snapshot.active_player.current_gold,
-                    are_prices_comparable=are_prices_comparable,
-                )
-                if snapshot.active_player is not None and is_you
+                _exact(state, your_gold_in_hand, are_prices_comparable=are_prices_comparable)
+                if your_gold_in_hand is not None
                 else _estimate(
                     state,
                     income_gold,
@@ -912,7 +914,7 @@ def _follow_the_inventory(
     game_time_seconds: float,
     item_catalog: ItemCatalog | None,
     are_prices_comparable: bool,
-    is_gold_known: bool,
+    gold_in_hand: float | None,
     rules: GoldRules,
 ) -> None:
     """Count what left the inventory since the last answer, and follow a shopping trip.
@@ -928,7 +930,7 @@ def _follow_the_inventory(
         item_catalog: The patch's items; None while unknown.
         are_prices_comparable: Whether this answer and the last were priced by the same
             catalog, so that a rise in the inventory's worth is a purchase.
-        is_gold_known: Whether they are the player on this machine.
+        gold_in_hand: What the player on this machine holds; None for the others.
         rules: The gold numbers.
     """
     inventory = _inventory_counts(player.items)
@@ -936,6 +938,11 @@ def _follow_the_inventory(
     vanished = state.inventory - inventory
     arrived = inventory - state.inventory
     items_by_id = {item.item_id: item for item in player.items}
+    gold_rise = (
+        gold_in_hand - state.gold_in_hand
+        if gold_in_hand is not None and state.gold_in_hand is not None
+        else None
+    )
     state.spent_beyond_inventory_gold += sum(
         _cost_of_losing(
             state.items_by_id[item_id],
@@ -943,11 +950,12 @@ def _follow_the_inventory(
             rules,
             is_quest_place_possible=(
                 role == "BOTTOM"
-                and not is_gold_known
+                and gold_in_hand is None
                 and game_time_seconds >= rules.quest_boots_from_seconds
             ),
             is_anything_new=bool(arrived),
             held_seconds=game_time_seconds - state.arrived_at_seconds.get(item_id, 0.0),
+            gold_back=gold_rise / count if gold_rise is not None else None,
         )
         * count
         for item_id, count in vanished.items()
@@ -969,6 +977,7 @@ def _follow_the_inventory(
     state.inventory = inventory
     state.items_by_id = items_by_id
     state.inventory_worth = worth
+    state.gold_in_hand = gold_in_hand
 
 
 def _cost_of_losing(
@@ -979,6 +988,7 @@ def _cost_of_losing(
     is_quest_place_possible: bool,
     is_anything_new: bool,
     held_seconds: float,
+    gold_back: float | None,
 ) -> float:
     """Return what an item that left the inventory cost beyond its worth there.
 
@@ -991,6 +1001,8 @@ def _cost_of_losing(
             they paid, and `_exact` makes up what is missing here.
         is_anything_new: Whether another item came at the same time, which it went into.
         held_seconds: How long they had it.
+        gold_back: How much more the player on this machine holds than before it left, at most what
+            it gave back; None for the others, whose gold in hand is not known.
 
     Returns:
         Its whole price when used up, as a grown jungle pet is; nothing when it went into a new
@@ -998,19 +1010,29 @@ def _cost_of_losing(
         quest moved out of the inventory; the share a sale does not give back otherwise.
     """
     price = _item_price(item, item_catalog, rules)
-    if _is_consumable(item, item_catalog):
+    is_given = _is_given(item, item_catalog)
+    is_soon_gone = held_seconds <= rules.undo_seconds
+    is_price_back = gold_back is not None and gold_back >= price
+    # Someone else's potion or ward gone so soon was used, as the player's own were; and with a
+    # potion drunk later the gold can be a kill's.
+    is_undone = not is_given and (
+        (is_soon_gone and is_price_back) if item.is_consumable else (is_soon_gone or is_price_back)
+    )
+    if is_undone:
+        return 0.0
+    if item.is_consumable:
         return price
     if is_anything_new:
-        return 0.0
-    is_given = _is_given(item, item_catalog)
-    if held_seconds <= rules.undo_seconds and not is_given:
         return 0.0
     categories = _categories(item, item_catalog)
     if is_quest_place_possible and BOOTS_CATEGORY in categories and rules.quest_boots_gold > 0:
         return max(price, rules.quest_boots_gold)
-    if is_given or JUNGLE_PET_CATEGORY in categories:
+    is_lane_item = LANE_ITEM_CATEGORY in categories
+    # The catalog calls what laners and junglers both start with, a Refillable Potion, "Jungle" too.
+    is_pet_grown_up = JUNGLE_PET_CATEGORY in categories and not is_lane_item
+    if is_given or is_pet_grown_up:
         return price
-    is_starter_item = LANE_ITEM_CATEGORY in categories and price <= rules.starter_item_max_price
+    is_starter_item = is_lane_item and price <= rules.starter_item_max_price
     return (rules.starter_sale_loss_share if is_starter_item else rules.sale_loss_share) * price
 
 
@@ -1445,19 +1467,3 @@ def _is_given(item: ScoreboardItem, item_catalog: ItemCatalog | None) -> bool:
         and not catalog_item.is_in_store
         and not _is_support_item(item.item_id, item_catalog)
     )
-
-
-def _is_consumable(item: ScoreboardItem, item_catalog: ItemCatalog | None) -> bool:
-    """Return whether an item is used up when used.
-
-    Args:
-        item: The item.
-        item_catalog: The patch's items; None while unknown.
-
-    Returns:
-        Whether it is, by the catalog's categories or else the scoreboard's word.
-    """
-    catalog_item = item_catalog.items_by_id.get(item.item_id) if item_catalog is not None else None
-    if catalog_item is not None:
-        return CONSUMABLE_CATEGORY in catalog_item.categories
-    return item.is_consumable

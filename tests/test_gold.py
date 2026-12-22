@@ -46,6 +46,9 @@ BF_SWORD: Final = (1038, "B. F. Sword", 1300)
 INFINITY_EDGE: Final = (3031, "Infinity Edge", 3400)
 DORANS_BLADE: Final = (1055, "Doran's Blade", 450)
 HEALTH_POTION: Final = (2003, "Health Potion", 50)
+REFILLABLE_POTION: Final = (2031, "Refillable Potion", 150)
+CONTROL_WARD: Final = (2055, "Control Ward", 75)
+ELIXIR_OF_IRON: Final = (2138, "Elixir of Iron", 500)
 JUNGLE_PET: Final = (1101, "Scorchclaw Pup", 450)
 GIVEN_BOOTS: Final = (2422, "Slightly Magical Footwear", 300)
 PLAIN_BOOTS: Final = (1001, "Boots", 300)
@@ -100,6 +103,26 @@ CATALOG: Final = ItemCatalog(
                     "id": 2003,
                     "name": "Health Potion",
                     "priceTotal": 50,
+                    "categories": ["Consumable"],
+                },
+                # The catalog calls it a consumable, the scoreboard does not; and a jungler may
+                # start with it, but it is no pet.
+                {
+                    "id": 2031,
+                    "name": "Refillable Potion",
+                    "priceTotal": 150,
+                    "categories": ["HealthRegen", "Consumable", "Active", "Lane", "Jungle"],
+                },
+                {
+                    "id": 2055,
+                    "name": "Control Ward",
+                    "priceTotal": 75,
+                    "categories": ["Consumable", "Lane", "Stealth", "Vision"],
+                },
+                {
+                    "id": 2138,
+                    "name": "Elixir of Iron",
+                    "priceTotal": 500,
                     "categories": ["Consumable"],
                 },
                 {"id": 3004, "name": "Manamune", "priceTotal": 2900, "to": [3042]},
@@ -632,6 +655,65 @@ def test_a_drunk_potion_stays_spent() -> None:
     tracker.update(snapshot_at(100.0, players=two_potions, current_gold=0.0), CATALOG)
     ahri = tracker.update(snapshot_at(101.0, players=one_potion, current_gold=0.0), CATALOG)[AHRI]
     assert ahri.total_gold == 100
+
+
+def own_total_after_losing(
+    item: tuple[int, str, int], *, held_seconds: float, gold_back: float
+) -> int:
+    """Your total once an item bought from 2,000 gold is gone, with some of its price back."""
+    tracker = GoldTracker()
+    left_in_hand = 2000.0 - item[2]
+    holding = players_with(Ahri={"items": (item,)})
+    gone_at_seconds = 701.0 + held_seconds
+    for snapshot in (
+        snapshot_at(700.0, current_gold=2000.0),
+        snapshot_at(701.0, players=holding, current_gold=left_in_hand),
+        snapshot_at(gone_at_seconds, current_gold=left_in_hand + gold_back),
+    ):
+        tracker.update(snapshot, CATALOG)
+    last = snapshot_at(gone_at_seconds + 1.0, current_gold=left_in_hand + gold_back)
+    return tracker.update(last, CATALOG)[AHRI].total_gold
+
+
+@pytest.mark.parametrize("item", [HEALTH_POTION, CONTROL_WARD, ELIXIR_OF_IRON, LONG_SWORD])
+def test_your_own_undone_purchase_earned_you_nothing(item: tuple[int, str, int]) -> None:
+    # Two potions undone in a recorded game were booked as drunk, though their price came back.
+    assert own_total_after_losing(item, held_seconds=11.5, gold_back=item[2]) == 2000
+
+
+@pytest.mark.parametrize("item", [HEALTH_POTION, CONTROL_WARD, ELIXIR_OF_IRON])
+def test_what_you_used_up_soon_after_you_bought_it_stays_earned(item: tuple[int, str, int]) -> None:
+    # A recorded control ward was placed 8 seconds after it was bought.
+    assert own_total_after_losing(item, held_seconds=8.0, gold_back=0.0) == 2000
+
+
+def test_your_own_gold_tells_an_undone_purchase_however_long_you_held_it() -> None:
+    assert own_total_after_losing(LONG_SWORD, held_seconds=45.0, gold_back=350.0) == 2000
+    assert own_total_after_losing(LONG_SWORD, held_seconds=45.0, gold_back=0.7 * 350) == 2000
+
+
+def test_a_kill_as_you_drink_a_potion_is_no_undone_purchase() -> None:
+    assert own_total_after_losing(HEALTH_POTION, held_seconds=60.0, gold_back=300.0) == 2300
+
+
+def test_a_refillable_potion_is_sold_not_drunk() -> None:
+    # In the recordings it leaves the inventory only when it is sold, for 60 of its 150.
+    assert own_total_after_losing(REFILLABLE_POTION, held_seconds=600.0, gold_back=60.0) == 2000
+    tracker = GoldTracker()
+    with_potion = players_with(Garen={"items": (REFILLABLE_POTION,)})
+    before = tracker.update(snapshot_at(900.0, players=with_potion), CATALOG)[GAREN]
+    after = tracker.update(snapshot_at(901.0), CATALOG)[GAREN]
+    assert after.unspent_gold - before.unspent_gold == pytest.approx(60, abs=5)
+
+
+def test_a_teammates_potion_gone_soon_after_they_bought_it_was_drunk() -> None:
+    # Your own on the recorded Rift: four consumables left within 30 seconds, all used.
+    tracker = GoldTracker()
+    with_ward = players_with(Garen={"items": (CONTROL_WARD,)})
+    before = tracker.update(snapshot_at(900.0), CATALOG)[GAREN]
+    tracker.update(snapshot_at(901.0, players=with_ward), CATALOG)
+    after = tracker.update(snapshot_at(911.0), CATALOG)[GAREN]
+    assert before.unspent_gold - after.unspent_gold == pytest.approx(75 - 25, abs=8)
 
 
 def test_a_sale_gives_back_seventy_percent() -> None:
