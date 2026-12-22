@@ -2,8 +2,11 @@
 
 The answers have every field the client gave in the recorded games of 2026-10-29 to 2026-11-15:
 the whole game with ten participants, and the page of the history that names one of them alone.
-Every name, number and id is made up. That the client answers for the player here without a PUUID,
-and beyond the first page, is not from a recording: the stand-in does what other tools report.
+Every name, number and id is made up. That the client answers for the player here without a PUUID
+is not from a recording: the stand-in does what other tools report. Unless told of a window, it
+answers any page of the history; the owner's client gave the latest 21 games whatever page was
+asked for (2026-12-22), and is reported to answer for an older game by its id: so does a stand-in
+with a window.
 """
 
 import contextlib
@@ -237,6 +240,9 @@ class StandInLeagueClient:
 
     # Newest first, as the client lists them.
     games: list[PlayedGame]
+    # The client ignores the indices of a page and lists the latest games alone, this many; None for
+    # one that answers any page.
+    window_game_count: int | None = None
     is_summoner_known: bool = True
     # Answered in place of a page, a game or a timeline of the history, by path; None is a 404.
     answers_instead: dict[str, JsonValue] = field(default_factory=dict)
@@ -287,24 +293,36 @@ class StandInLeagueClient:
         return None
 
     def _page(self, first_index: int, last_index: int) -> JsonValue:
+        listed_games = (
+            self.games[first_index : last_index + 1]
+            if self.window_game_count is None
+            else self.games[: self.window_game_count]
+        )
         page_games: list[JsonValue] = [
             {**game.listed(), "gameDuration": self.lengths_instead[game.game_id]}
             if game.game_id in self.lengths_instead
             else game.listed()
-            for game in self.games[first_index : last_index + 1]
+            for game in listed_games
         ]
-        return {
-            "accountId": OWN_ACCOUNT_NUMBER,
-            "platformId": "NA1",
-            "games": {
-                "gameBeginDate": "",
-                "gameCount": len(page_games),
-                "gameEndDate": "",
-                "gameIndexBegin": first_index,
-                "gameIndexEnd": last_index,
-                "games": page_games,
-            },
-        }
+        return history_page(page_games, first_index, last_index)
+
+
+def history_page(
+    page_games: list[JsonValue], first_index: int = 0, last_index: int = GAMES_A_PAGE
+) -> JsonValue:
+    """One answer of the match history, with the games given."""
+    return {
+        "accountId": OWN_ACCOUNT_NUMBER,
+        "platformId": "NA1",
+        "games": {
+            "gameBeginDate": "",
+            "gameCount": len(page_games),
+            "gameEndDate": "",
+            "gameIndexBegin": first_index,
+            "gameIndexEnd": last_index,
+            "games": page_games,
+        },
+    }
 
 
 def own_summoner() -> JsonValue:

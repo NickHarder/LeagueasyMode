@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T20:11:48Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T20:12:19Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -22,6 +22,8 @@ sources:
     resource: ../../src/leagueasymode/recording/resend.py
   - id: missed-games
     resource: ../../src/leagueasymode/missed_games.py
+  - id: match-history
+    resource: ../../src/leagueasymode/match_history.py
   - id: writer
     resource: ../../src/leagueasymode/recording/writer.py
   - id: doctor
@@ -243,6 +245,23 @@ first recording is fetched; for a player without a recording, none older than th
 looked. The list is read 20 games at a time until a page brings nothing new or is older than that,
 and at most 200 games are fetched at once.
 
+**Games the client lists no more.** Each game the client lists is written down before anything else
+is asked: its id, its creation and its length, in `known-games.json`.[^match-history] One that was
+not fetched while it was listed (the app was closed or a game began in the middle, more were missed
+than are fetched at once, or the client refused it) is asked for by its id once the list holds it no
+more, and all that is said here holds for it as for the others. The games are kept for each player
+apart, and only those of the player signed in are asked for; when the client gives no PUUID, none is,
+and the engine's log says so.
+
+How far back the client answers by id is not known, so such a game is given up once it has not come
+five times, whatever the reason: some two hours of the same client running, or five starts of it. The
+tries are counted in `catch-up.json` and so over any number of starts, apart from those made while
+the game was listed, so that one refused often then has all five to come. Fewer could lose a game to
+one bad evening of Riot's servers; asking without end would leave the status page waiting for good.
+`MOST_TRIES_BY_ID` in the code changes it. Giving up is in the engine's log and not on the status
+page, whose line stays true: it says how many games were fetched, and how far back the client's list
+goes.
+
 Held on 2026-12-22 against the 47 recordings, the 45 with their own game's answer were all taken for
 recorded, and with its own recording left out exactly that game was missed in 44 of the 45 (the other
 was recorded in two parts). The id matters when the list does not hold the next game, not yet or
@@ -259,7 +278,8 @@ nothing in a copy sent or on the status page says that they are of another accou
 two for each missed game, the latest game first. What the client does not give is left for a later
 try, after 10 minutes (a minute when it gave no list at all), then twice as long each time, up to an
 hour; a game that did not come is asked for after those that did not less often. After five games in
-a row whose answer does not come it stops asking for that time. A game is kept without its timeline
+a row whose answer does not come it stops asking for that time; a 404 for a game asked for by its id
+alone does not count there, for the client answers, and only the game is gone. A game is kept without its timeline
 once the client has said twice that it has none, or has not given it five times in all: an answer
 too late, an error of the client's own and a connection broken off do not say that there is none.
 
@@ -267,9 +287,13 @@ too late, an error of the client's own and a connection broken off do not say th
 `missed-<gameCreation in UTC>.jsonl.xz`, in the format above, written whole or not at all. It has
 four lines: the start, which is the game's `gameCreation`; the game's answer
 (`/lol-match-history/v1/games/<id>`); its timeline (`/lol-match-history/v1/game-timelines/<id>`);
-and the end, which says it was fetched. Two small files lie beside them: `sent-games.json`, what was
-sent of these, and `catch-up.json`, since when a player without recordings is looked after and what
-the client did not give of which game.
+and the end, which says it was fetched. Three small files lie beside them: `sent-games.json`, what was
+sent of these; `catch-up.json`, since when a player without recordings is looked after and what the
+client did not give of which game; and `known-games.json`, the games seen in a list of the player's,
+who is named there by a digest of the PUUID alone. The last is a file of its own because a build that
+does not know a field of `catch-up.json` takes the whole of it for empty. An older build leaves
+`known-games.json` alone, and this one keeps in it what a newer build adds. None of the three leaves
+the Mac.
 
 | A fetched game has | It does not have |
 |---|---|
@@ -286,8 +310,9 @@ prints `?` for the mode, the map and the patch, which it looks for in the live a
 
 **On the status page** "Missed games" says what it waits for, how many games were fetched and since
 when, or what the client did not give. If the client's list ends after the first recording, it says
-so: "the League client lists no game before 4 November". The games before that are out of reach. A
-listed game whose id, creation or length is not worded as in the recordings cannot be fetched: the
+so: "the League client lists no game before 4 November". Of the games before that only those whose
+ids are known can be fetched. "Fetched no game played without the app" means that there were some,
+and none could be had; "No game was played without the app", that none is known. A listed game whose id, creation or length is not worded as in the recordings cannot be fetched: the
 part is a problem then, "1 game in the League client's list could not be read", until it can be.
 
 # Anonymized copies
@@ -488,6 +513,7 @@ in the middle.
 [^sending-retries]: `src/leagueasymode/recording/sending_retries.py`
 [^resend]: `src/leagueasymode/recording/resend.py`
 [^missed-games]: `src/leagueasymode/missed_games.py`
+[^match-history]: `src/leagueasymode/match_history.py`
 [^writer]: `src/leagueasymode/recording/writer.py`
 [^doctor]: `src/leagueasymode/doctor.py`
 [^objective-rules-check]: `src/leagueasymode/objective_rules_check.py`

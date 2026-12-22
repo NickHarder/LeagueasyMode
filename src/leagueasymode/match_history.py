@@ -1,16 +1,33 @@
-"""The player's match history: the games that one answer of the League client lists."""
+"""The player's match history: the games the League client lists, and those it listed before.
+
+The client's list is short: on the owner's Mac it held the player's latest 21 games, whatever part
+of it was asked for (2026-12-22). For an older game the client is reported to answer by the game's
+id. So every game seen in a list of the player's is remembered here, in `known-games.json` beside
+the fetched games: which it is, when it was created and how long it lasted.
+
+That is a file of its own, and no field of the catch-up log beside it, because a build that does
+not know a field of that log takes the whole log for empty. This file such a build leaves alone,
+and what a newer build adds to it is kept.
+"""
 
 import datetime
+import hashlib
+import json
 import logging
-from typing import Final
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Final, Self
 
-from pydantic import Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
+from leagueasymode.atomic_write import write_whole
 from leagueasymode.game_state import RiotPayloadModel
 
 # The year 3000 and a day: a number past either is no time of creation, or no duration in seconds.
 LATEST_CREATION_MILLISECONDS: Final = 32_503_680_000_000
 LONGEST_GAME_SECONDS: Final = 86_400
+# In the fetched games' folder: the games seen in the lists of each player who was signed in.
+KNOWN_GAMES_NAME: Final = "known-games.json"
 
 logger = logging.getLogger(__name__)
 
@@ -98,3 +115,121 @@ def _listed_game(entry: JsonValue) -> ListedGame | None:
         return ListedGame.model_validate(entry)
     except ValidationError:
         return None
+
+
+class _KnownPlayer(BaseModel):
+    """What the file holds of one player."""
+
+    # Not "forbid", as elsewhere: what a newer build adds is written back, not lost.
+    model_config = ConfigDict(extra="allow", frozen=True)
+
+    # Each worded as the client words a game, and read one by one: an odd one hides no other.
+    games: list[JsonValue] = Field(default_factory=list)
+
+
+class _KnownGamesFile(BaseModel):
+    """The whole file: each player by a digest of their PUUID, so that it names nobody."""
+
+    model_config = ConfigDict(extra="allow", frozen=True)
+
+    players: dict[str, _KnownPlayer] = Field(default_factory=dict)
+
+
+class KnownGames:
+    """The games of one player that were seen in a list of theirs, by this start or an earlier."""
+
+    def __init__(self, file_path: Path, puuid: str, known_player: _KnownPlayer) -> None:
+        """Keep what the file holds of the player; `read` is how to get one.
+
+        Args:
+            file_path: The file.
+            puuid: The player's PUUID.
+            known_player: What the file holds of them.
+        """
+        self.file_path: Final = file_path
+        self.puuid: Final = puuid
+        self._games_by_id: Final = {
+            game.game_id: game for game in map(_listed_game, known_player.games) if game is not None
+        }
+
+    @classmethod
+    def read(cls, file_path: Path, puuid: str) -> Self:
+        """Return what is known of a player's games.
+
+        Args:
+            file_path: The file; one that is missing or cannot be read holds no game.
+            puuid: The player's PUUID.
+
+        Returns:
+            The games known.
+        """
+        players = _read_known_games_file(file_path).players
+        return cls(file_path, puuid, players.get(_player_key(puuid), _KnownPlayer()))
+
+    @property
+    def games(self) -> list[ListedGame]:
+        """The games, in no order."""
+        return list(self._games_by_id.values())
+
+    def remember(self, games: Iterable[ListedGame]) -> None:
+        """Add games to those known, and write them down when that changed anything.
+
+        Args:
+            games: Games that a list of this player's holds.
+
+        Raises:
+            OSError: The file cannot be written.
+        """
+        self._games_by_id.update((game.game_id, game) for game in games)
+        self._save()
+
+    def _save(self) -> None:
+        """Write what is known of the player, unless the file says so already.
+
+        The file is read again first: it holds other players too, and a second engine may write it.
+
+        Raises:
+            OSError: The file cannot be written.
+        """
+        known_file = _read_known_games_file(self.file_path)
+        player_key = _player_key(self.puuid)
+        player_before = known_file.players.get(player_key, _KnownPlayer())
+        games_by_creation = sorted(self.games, key=lambda game: game.created_milliseconds)
+        player_now = player_before.model_copy(
+            update={
+                "games": [game.model_dump(mode="json", by_alias=True) for game in games_by_creation]
+            }
+        )
+        if player_now == player_before:
+            return
+        file_now = known_file.model_copy(
+            update={"players": {**known_file.players, player_key: player_now}}
+        )
+        write_whole(self.file_path, json.dumps(file_now.model_dump(mode="json")) + "\n")
+
+
+def _player_key(puuid: str) -> str:
+    """Return what stands for a player in the file.
+
+    Args:
+        puuid: The player's PUUID.
+
+    Returns:
+        A digest of it, which is the same at each start and does not say whose it is.
+    """
+    return hashlib.sha256(puuid.encode()).hexdigest()
+
+
+def _read_known_games_file(file_path: Path) -> _KnownGamesFile:
+    """Return what the file holds, nothing when there is none or it cannot be read.
+
+    Args:
+        file_path: The file.
+
+    Returns:
+        Its contents.
+    """
+    try:
+        return _KnownGamesFile.model_validate_json(file_path.read_text())
+    except (OSError, ValueError):
+        return _KnownGamesFile()
