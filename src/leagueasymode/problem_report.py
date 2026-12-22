@@ -14,11 +14,14 @@ in the app's menu, or its shortcut, asks the engine for a report, which goes to
 - `game-so-far.jsonl.xz`: the newest recording, anonymized as every sent game is.
 
 Every name the engine has seen in a game's answer, and the player's home folder, are scrubbed from
-the note and the logs; the game is anonymized or left out, never sent as it is.
+the note and the logs; the game is anonymized or left out, never sent as it is. The names of the
+run before are gone with it, so its log goes without what may hold one: of each error it keeps the
+kind and the lines of code it passed through, as a crash report does, not the message.
 """
 
 import datetime
 import logging
+import re
 import tempfile
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -39,8 +42,23 @@ from leagueasymode.recording.file_format import COMPRESSED_SUFFIX, PLAIN_SUFFIX
 REPORTS_FOLDER: Final = "reports"
 LOG_TAIL_LINES: Final = 500
 SCRUBBED_NAME: Final = "[player]"
-# A name this short is a part of too many words to be replaced safely.
-SHORTEST_SCRUBBED_NAME: Final = 3
+# A name shorter than this is a part of too many words, or one itself ("in", "at"), to be replaced
+# wherever it stands.
+SHORTEST_NAME_NO_WORD_HOLDS: Final = 3
+LEFT_OUT: Final = "[left out: may hold a name]"
+# How a line the engine logs begins (`logging.basicConfig` in `cli.py`): its time and level.
+LOGGED_LINE_PATTERN: Final = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} [A-Z]+ ")
+TRACEBACK_START: Final = "Traceback (most recent call last):"
+# The line under a traceback's code: the error's kind, and its message when it has one.
+ERROR_LINE_PATTERN: Final = re.compile(r"([\w.]+)(: .*)?")
+# What Python writes between an error and the one it led to.
+BETWEEN_TRACEBACKS: Final = frozenset(
+    {
+        "",
+        "The above exception was the direct cause of the following exception:",
+        "During handling of the above exception, another exception occurred:",
+    }
+)
 NAME_FIELDS: Final = ("summonerName", "riotId", "riotIdGameName")
 RIOT_ID_SEPARATOR: Final = "#"
 
@@ -96,6 +114,9 @@ def player_identities(payload: JsonValue | None) -> set[str]:
 def scrub(text: str, identities: Iterable[str], home_directory: Path) -> str:
     """Return a text without the players' names and the player's home folder.
 
+    A name of one or two letters may be a word of the text's own, so it goes only where it stands
+    as a value: alone in quotes, as errors write what they were given, or before a Riot ID's tag.
+
     Args:
         text: The text.
         identities: The names to take out.
@@ -106,9 +127,81 @@ def scrub(text: str, identities: Iterable[str], home_directory: Path) -> str:
     """
     scrubbed = text.replace(str(home_directory), "~")
     for identity in sorted(identities, key=len, reverse=True):
-        if len(identity) >= SHORTEST_SCRUBBED_NAME:
+        if len(identity) >= SHORTEST_NAME_NO_WORD_HOLDS or not identity.isascii():
             scrubbed = scrubbed.replace(identity, SCRUBBED_NAME)
+        elif identity:
+            name = re.escape(identity)
+            value_pattern = rf"""(?<=['"]){name}(?=\\?['"])|(?<!\w){name}(?=#\w)"""
+            scrubbed = re.sub(value_pattern, SCRUBBED_NAME, scrubbed)
     return scrubbed
+
+
+def without_possible_names(log_text: str) -> str:
+    """Return a log without what may hold a player's name, for a run whose names are not known.
+
+    What stays is the engine's own words, which name no player: the lines it logs, and of an error
+    its kind and the code it passed through. An error's message goes, whole. In any other line,
+    such as one of `uv`'s or a traceback's note, what is from the first quote on goes, since a value
+    is written in quotes. A line that still holds a "#" may hold a Riot ID, and goes.
+
+    Args:
+        log_text: The log, from its start: a line's place says whether it is an error's message.
+
+    Returns:
+        The log, `LEFT_OUT` in the place of what was left out.
+    """
+    kept_lines: list[str] = []
+    is_in_code = False
+    is_in_message = False
+    for line in log_text.splitlines():
+        logged_start = LOGGED_LINE_PATTERN.match(line)
+        if logged_start is not None or line == TRACEBACK_START:
+            is_in_code = line == TRACEBACK_START
+            is_in_message = False
+            start = logged_start.group() if logged_start is not None else ""
+            kept_lines.append(f"{start}{LEFT_OUT}" if "#" in line else line)
+        elif is_in_code and line.startswith(" "):
+            kept_lines.append(line)
+        elif is_in_code:
+            is_in_code = False
+            is_in_message = True
+            kept_lines.append(_error_kind(line))
+        elif not is_in_message:
+            kept_lines.append(_before_a_value(line))
+        elif line in BETWEEN_TRACEBACKS:
+            kept_lines.append(line)
+    return "".join(f"{line}\n" for line in kept_lines)
+
+
+def _error_kind(error_line: str) -> str:
+    """Return the line under a traceback's code without the error's message.
+
+    Args:
+        error_line: The line, such as `ValueError: no such player`.
+
+    Returns:
+        The error's kind, and that its message was left out when it has one.
+    """
+    error_match = ERROR_LINE_PATTERN.fullmatch(error_line)
+    if error_match is None:
+        return LEFT_OUT
+    kind, message = error_match.groups()
+    return kind if message is None else f"{kind}: {LEFT_OUT}"
+
+
+def _before_a_value(line: str) -> str:
+    """Return a line that is not the engine's own up to the first value it may hold.
+
+    Args:
+        line: The line.
+
+    Returns:
+        The line up to its first quote; nothing of it when a Riot ID may stand before that.
+    """
+    before_quote = re.split(r"['\"]", line, maxsplit=1)[0]
+    if "#" in before_quote:
+        return LEFT_OUT
+    return line if before_quote == line else f"{before_quote}{LEFT_OUT}"
 
 
 def make_problem_report(
@@ -158,14 +251,7 @@ def make_problem_report(
     )
     (report_directory / "report.json").write_text(report.model_dump_json(indent=2) + "\n")
     if engine_log is not None:
-        for log_path, copy_name in (
-            (engine_log, "engine-log.txt"),
-            (engine_log.with_name("engine.1.log"), "previous-engine-log.txt"),
-        ):
-            if log_path.is_file():
-                (report_directory / copy_name).write_text(
-                    scrub(_tail(log_path), identities, home_directory)
-                )
+        _copy_the_logs(engine_log, report_directory, identities, home_directory)
     _copy_the_game_so_far(recordings_directory, report_directory, is_stop_requested)
     return report_directory
 
@@ -194,16 +280,38 @@ def _recording_files(recordings_directory: Path) -> list[RecordingFile]:
     return files
 
 
-def _tail(log_path: Path) -> str:
+def _copy_the_logs(
+    engine_log: Path, report_directory: Path, identities: set[str], home_directory: Path
+) -> None:
+    """Put the end of this run's engine log, and of the run before's, into the report.
+
+    Args:
+        engine_log: This run's engine log; the run before's is beside it.
+        report_directory: The report's folder.
+        identities: Every name seen in a game's answer this run.
+        home_directory: The home folder, scrubbed from both.
+    """
+    if engine_log.is_file():
+        log_end = _tail(engine_log.read_text(errors="replace"))
+        (report_directory / "engine-log.txt").write_text(scrub(log_end, identities, home_directory))
+    previous_log = engine_log.with_name("engine.1.log")
+    if previous_log.is_file():
+        scrubbed_log = scrub(previous_log.read_text(errors="replace"), identities, home_directory)
+        (report_directory / "previous-engine-log.txt").write_text(
+            _tail(without_possible_names(scrubbed_log))
+        )
+
+
+def _tail(log_text: str) -> str:
     """Return the last lines of a log.
 
     Args:
-        log_path: The log.
+        log_text: The log.
 
     Returns:
         Its last `LOG_TAIL_LINES` lines.
     """
-    lines = log_path.read_text(errors="replace").splitlines(keepends=True)
+    lines = log_text.splitlines(keepends=True)
     return "".join(lines[-LOG_TAIL_LINES:])
 
 

@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, and how a copy is anonymized before it may enter the repository.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-10-29T18:47:15Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T06:50:10Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -201,7 +201,10 @@ cut it off. The engine's crash reports, in `crash-reports/` beside the recording
 repository's `crash-reports/` (`crash_reports.py`), and each problem report the app asks for, in
 `reports/report-<time>/`, to its `reports/` (`problem_report.py`; `macos-app.md`): `report.json`,
 the end of the engine's log and the last run's, and the game so far, anonymized. A name the engine
-saw in a game's answer, and the home folder, are taken out of the note and the logs.
+saw in a game's answer, and the home folder, are taken out of the note and the logs. The names of
+the run before are not known any more, so the last run's log goes without what may hold one: its
+errors keep their kind and the code they passed through, not their message. The whole of it stays
+on the Mac, as `engine.1.log` (`macos-app.md`, "Which build, and the engine's log").
 
 The token is read from the Keychain for each round (`LEAGUEASYMODE_GITHUB_TOKEN` is read instead,
 off a Mac), and is never written anywhere, shown or logged. Sending is the app's only request

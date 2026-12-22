@@ -19,6 +19,10 @@ skill has the format.
 - A model for Claude's take that begins with "-" is refused, by the settings page and in the file:
   it is a word of the `claude` command's line, where that is an option (the review's S2, and the
   risk `docs/audit/security.md` had left).
+- A problem report's logs no longer hold the last run's names, nor a two-letter one (the review's
+  S6, SEC-02). The last run's errors go without their messages, as crash reports always have:
+  keeping that run's names in a file of their own was the alternative, and would have missed the
+  names only the League client gives. This run's errors keep their messages, scrubbed.
 
 ## 2026-11-04
 

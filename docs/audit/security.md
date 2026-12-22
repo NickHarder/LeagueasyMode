@@ -4,7 +4,7 @@ title: "Security"
 description: What the overlay's local server, its TLS to League, its GitHub token, its anonymization, its auto-update, its Claude call and its web view expose, each probe run against the code as it stands.
 tags: [audit, security]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T06:47:50Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T06:50:10Z }
 ---
 
 # Security audit
@@ -183,6 +183,13 @@ bridge.
   - Or treat log tails like games: put a log in a report only if no `Name#TAG`-shaped string
     remains, and otherwise leave it out and say so in `report.json`.
   - Add a test with a previous-run name.
+- **Status:** fixed 2026-12-22 for both of the reproduction's names. The previous run's log goes
+  without what may hold a name (`without_possible_names`): an error keeps its kind and the code it
+  passed through, not its message, and any line that is not the engine's own stops at its first
+  quote. A name under 3 characters is replaced where it stands as a value, in quotes or before a
+  Riot ID's tag, so that "in" or "at" leaves the log's own words alone; one written bare in a note
+  stays. `tests/test_problem_report.py`. Still open, with CMP-07: a name only the League client
+  gave, in an error's message of this run's log.
 
 ### [SEC-03] The packaged engine's dependencies are pinned by version, not by hash
 - **Severity:** low
