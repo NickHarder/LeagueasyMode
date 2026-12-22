@@ -4,7 +4,7 @@ title: Architecture
 description: How LeagueasyMode is built, from League's local APIs through the Python engine to the overlay drawn over the game, with its trust boundaries, failure behavior, deviations from the plan, and each capability traced to a use case, an audit finding and a key metric.
 tags: [architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-10-29T21:40:32Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T15:18:47Z }
 ---
 
 # Architecture
@@ -88,12 +88,15 @@ for one user and not for a public download; and enemy ultimate marks stay, again
    or Option is held (`DetailsKey`), and takes a click only over a spell button.
 8. After the game the recorder closes the recording with the client's timeline, the engine scores
    it into the accuracy history, and the sender sends an anonymized copy.
+9. Outside a game, once the League client runs, the games played without the app are fetched from
+   its match history and sent the same way (`missed_games.py`); a round of sending that failed is
+   tried again by itself (`sending_retries.py`).
 
 ## 4. Verification design
 
 - **The gate** (`make gate`): ruff, mypy strict, the project's Python rules, the knowledge bundle,
-  1,079 unit tests, a secrets scan; on every push and in CI.
-- **The page in Chromium** (`uv run pytest -m browser`, 80 tests): the real engine serving a
+  some 2,000 unit tests, a secrets scan; on every push and in CI.
+- **The page in Chromium** (`uv run pytest -m browser`, some 170 tests): the real engine serving a
   replay of a built recording, the page driven by Playwright.
 - **The Swift app on macOS runners**: `swift test` for `OverlayCore`, and the built bundle started
   from an empty home folder (`smoke_test_app.sh`).

@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T15:09:25Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T15:18:47Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py

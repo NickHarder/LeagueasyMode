@@ -4,7 +4,7 @@ title: "Compliance"
 description: Where LeagueasyMode stands against Riot's third-party policies, what personal data of other players it keeps and sends, what reaches a model provider, and what a user can see of it.
 tags: [audit, compliance]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:38:30Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T15:18:47Z }
 sources:
   - id: riot-general-policies
     resource: https://developer.riotgames.com/policies/general
@@ -98,7 +98,7 @@ tests/test_claude_take.py tests/test_sender.py` → `44 passed in 2.50s`.
 - **Severity:** low
 - **Location:** `src/leagueasymode/config.py:36-42` (`~/Library/Application Support/LeagueasyMode/recordings`); `player_intel.py:35-46` (ranked stats, the last 20 games and timelines of each player, recorded by `cli.py:180`); `sender.py:13-15`
 - **Reproduction:** `grep -rn "unlink\|rmtree\|retention\|delete" src/leagueasymode --include=*.py` → only temporary and partial files are removed (`writer.py:188`, `sender.py:148`, `anonymize.py:199`, `data_dragon.py:834`, `cli.py:756`); nothing deletes a raw recording, sent or not
-- **Impact on the project:** Each game leaves on the Mac the Riot IDs and PUUIDs of nine other people and their recent match histories, with no end date. Only the anonymized copy leaves (`sender.py:355-383`), and only with a GitHub token (`sender.py:281-287`: "games stay on this Mac"). `sent-games.json` holds recording names (times), not players. For a public download, every user keeps the same on their Mac without being told (CMP-08).
+- **Impact on the project:** Each game leaves on the Mac the Riot IDs and PUUIDs of nine other people and their recent match histories, with no end date. Only the anonymized copy leaves (`sender.py:355-383`), and only with a GitHub token (`sender.py:281-287`: "games stay on this Mac"). `sent-games.json` holds recording names (times), not players. For a public download, every user keeps the same on their Mac without being told (CMP-08). Since 2026-12-22 the games played without the app are kept too, raw in `recordings/missed-games/` and sent as anonymized copies (`missed_games.py`): each holds its ten players' identities, and the player is whoever is signed in to the client, a guest included.
 - **Mitigation:** Explicit deferral: the owner needs raw games for scoring. A later slice can add a retention setting (for example, delete raw recordings once sent and scored).
 
 ### [CMP-07] The problem report's scrub covers names from the game's scoreboard only
@@ -124,7 +124,7 @@ tests/test_claude_take.py tests/test_sender.py` → `44 passed in 2.50s`.
 - **Severity:** low
 - **Location:** `sender.py:52`, `:431-458` (status lines); `overlay_web/status.js:58`; `overlay/macos/Sources/LeagueasyOverlay/AppDelegate.swift:747` ("Open engine log"); `how-to-use.html:224-227`; `config.py:210` (`send_games_to` defaults to the owner's repository)
 - **Reproduction:** `grep -niI "send\|github\|anonym\|record" src/leagueasymode/overlay_web/how-to-use.html` → only the problem report is described as sent (`:224-227`)
-- **Impact on the project:** A user can see what left: `sent-games.json` lists each game sent or withheld and each crash and report file sent;[^sender] the status page says how many were sent and to which repository, or that games stay on the Mac without a token; the engine log keeps three files (`engine.log`, `.1`, `.2`; `OverlayCoreTests.swift:825`) and opens from the menu. Missing: the How to use page says nothing about recording every game, keeping it, or sending games and crash reports automatically. For the owner this is known; for a public user nothing is sent without a token, but the default target is the owner's repository, so a user given a token would send there.
+- **Impact on the project:** A user can see what left: `sent-games.json` lists each game sent or withheld and each crash and report file sent, and a `sent-games.json` of its own in `missed-games/` the games fetched from the match history;[^sender] the status page says how many were sent and to which repository, or that games stay on the Mac without a token; the engine log keeps three files (`engine.log`, `.1`, `.2`; `OverlayCoreTests.swift:825`) and opens from the menu. Missing: the How to use page says nothing about recording every game, keeping it, or sending games and crash reports automatically. For the owner this is known; for a public user nothing is sent without a token, but the default target is the owner's repository, so a user given a token would send there.
 - **Mitigation:** Add a "What is kept and sent" section to the How to use page alongside the notice of CMP-04. No owner decision blocks it.
 
 ## Footnotes

@@ -34,6 +34,7 @@ from leagueasymode.recording.file_format import (
     SnapshotKeyframe,
 )
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
+from leagueasymode.recording.sender import MISSED_GAMES_FOLDER
 
 ANSWER_GAP_THRESHOLD_SECONDS: Final = 2.0
 MAXIMUM_CHAMPION_LEVEL: Final = 18
@@ -479,7 +480,8 @@ def main() -> int:
     recording_paths = sorted(
         path
         for path in arguments.directory.rglob("*")
-        if path.name.endswith((".jsonl", ".jsonl.xz"))
+        # Games fetched from the match history hold no answer of the game's API to profile.
+        if path.name.endswith((".jsonl", ".jsonl.xz")) and path.parent.name != MISSED_GAMES_FOLDER
     )
     if not recording_paths:
         sys.stdout.write(f"no recordings under {arguments.directory}\n")

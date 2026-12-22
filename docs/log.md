@@ -6,6 +6,23 @@ skill has the format.
 
 ## 2026-12-22
 
+- Games played while the app was not running are fetched and sent, as the owner asked ("It still
+  should upload games even if it wasn't active as soon as I come back / start it back up"). The
+  game's own API is silent once a game is over, so these come from the League client's match
+  history: the end-of-game answer and the timeline, in `missed-games/`, apart from the recordings,
+  since nothing can be replayed from them. Held against the 47 recordings, the 45 with their own
+  game's answer all count as recorded, and without its own recording exactly that game is missed in
+  44. By its start alone a recording would have hidden the game before it in 16 of the 45, so the
+  game's id in the recording decides. The histories in the recordings list 64 games since
+  2026-10-28; 23 of them never reached the repository. Not tried with a real client.
+- A round of sending that failed is tried again by itself: after 1, 5 and 15 minutes, then every 30.
+  Before, an app opened before the network was up sent nothing until the next game or start. No
+  round makes a copy during a game any more, but for the button and a problem report.
+- Reviewers who had not written the two broke both before they were joined, in twelve ways that
+  matter, all rare: eleven are repaired. A dropped connection on one game held up all others, a
+  timeline late twice was lost for good, a copy was made in a game, a game the full disk left open
+  was forgotten. The twelfth is the owner's to decide: whoever is signed in to the client counts as
+  the player, so a guest's games are fetched too.
 - Why no game came after 2026-11-15 (I13): the owner had played without the app running, so nothing
   was recorded and nothing was lost on the way. The entry below guessed at an expired token; that
   was wrong as the cause, and stays worth a look at the next start.
