@@ -5,7 +5,7 @@ enemies down for 0:24"), or an estimate sure enough to act on ("Zed hits 6 in ~0
 for a few seconds; a suggestion (`suggestions.py`) names an
 action when facts line up, as the owner's policy allows. Each callout is made once per game; a state
 whose clock runs backwards starts a new game, and a game that stops answering for a while and
-comes back is the same game.
+comes back is the same game: what changed in between is old news, and is not called out.
 """
 
 from typing import Final
@@ -22,6 +22,9 @@ LANE_OF_ROLE: Final = {"TOP": "top", "MIDDLE": "mid", "BOTTOM": "bot", "UTILITY"
 MAP_HALF_TEXT: Final = {"top": "top side", "mid": "mid", "bot": "bot side"}
 # A clock this far behind the last one is a new game, not a replayed second.
 NEW_GAME_CLOCK_DROP_SECONDS: Final = 5.0
+# A state this much later than the last follows a silence, as a reconnect or a Mac asleep leaves
+# (the one recorded was 26.5 seconds). A few answers missed in a row are a few seconds.
+SILENCE_SECONDS: Final = 20.0
 PROVISIONAL_MARK: Final = "~"
 OBJECTIVE_NAMES: Final = {
     "dragon": "Dragon",
@@ -130,16 +133,18 @@ class CalloutTracker:
             # Nothing is forgotten: a game that stops answering for a while and comes back is
             # the same game, whose callouts are not made again. A new game's clock starts over.
             return []
-        previous_state = self._previous_state
-        previous_game_time_seconds = (
-            previous_state.game_time_seconds if previous_state is not None else None
+        last_game_time_seconds = (
+            self._previous_state.game_time_seconds if self._previous_state is not None else None
         )
-        if (
-            previous_game_time_seconds is not None
-            and game_time_seconds < previous_game_time_seconds - NEW_GAME_CLOCK_DROP_SECONDS
-        ):
-            self.forget_the_game()
-        is_fighting = self._note_deaths(previous_state, state, game_time_seconds)
+        if last_game_time_seconds is not None:
+            passed_seconds = game_time_seconds - last_game_time_seconds
+            if passed_seconds < -NEW_GAME_CLOCK_DROP_SECONDS:
+                self.forget_the_game()
+            elif passed_seconds > SILENCE_SECONDS:
+                # What changed meanwhile may be minutes old, so none of it is called out as if it
+                # had just happened: this state is compared with no other, like the first seen.
+                self._previous_state = None
+        is_fighting = self._note_deaths(self._previous_state, state, game_time_seconds)
         candidate_callouts = [
             *self._level_spikes(state, game_time_seconds),
             *_levels_soon(state, game_time_seconds, self.rules),

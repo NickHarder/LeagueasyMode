@@ -133,6 +133,44 @@ def test_a_new_game_starts_the_callouts_over() -> None:
     assert [callout.text for callout in callouts] == ["Zed is level 6"]
 
 
+def test_what_changed_while_the_game_was_silent_is_not_called_out_as_news() -> None:
+    # A reconnect of three minutes, in which two enemies reached 11, one finished an item and a
+    # marked Flash came back.
+    tracker = CalloutTracker()
+    before = state_at(719.0, [enemy("Zed", 10), enemy_with_items("Caitlyn", [])])
+    tracker.update(before.model_copy(update={"cooldowns": [zed_flash_timer()]}))
+    tracker.update(OverlayState(is_game_running=False))
+    caitlyn = enemy_with_items("Caitlyn", ["Infinity Edge"]).model_copy(update={"level": 11})
+    after = state_at(901.0, [enemy("Zed", 11), caitlyn])
+    assert tracker.update(after) == []
+    # From there on what changes is news again.
+    callouts = tracker.update(state_at(901.5, [enemy("Zed", 16), caitlyn]))
+    assert [callout.text for callout in callouts] == ["Zed is level 16"]
+
+
+def test_what_is_so_right_after_a_silence_is_called_out_unless_it_was_before() -> None:
+    baron = ObjectiveTimer(
+        objective="baron",
+        status="respawning",
+        spawns_at_game_time_seconds=940.0,
+        is_rule_verified=True,
+    )
+    tracker = CalloutTracker()
+    tracker.update(state_at(719.0, dragon=dragon_spawning_at(770.0)))
+    callouts = tracker.update(state_at(765.0, dragon=dragon_spawning_at(770.0), objectives=[baron]))
+    # The dragon was called out before the silence.
+    assert callouts == []
+    late_callouts = tracker.update(state_at(900.0, objectives=[baron]))
+    assert [callout.text for callout in late_callouts] == ["Baron in 0:40"]
+
+
+def test_a_few_missed_answers_do_not_cost_a_callout() -> None:
+    tracker = CalloutTracker()
+    tracker.update(state_at(900.0, [enemy("Zed", 10)]))
+    callouts = tracker.update(state_at(909.0, [enemy("Zed", 11)]))
+    assert [callout.text for callout in callouts] == ["Zed is level 11"]
+
+
 def test_no_game_is_no_callout() -> None:
     assert CalloutTracker().update(OverlayState(is_game_running=False)) == []
 
