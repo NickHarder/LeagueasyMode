@@ -1,6 +1,8 @@
 from pathlib import Path
 from typing import Final
 
+import pytest
+
 from leagueasymode.accuracy_history import (
     GameAccuracy,
     append_game_accuracy,
@@ -60,8 +62,8 @@ def test_each_estimator_shows_its_last_game_its_average_and_where_it_is_heading(
     ]
 
 
-def test_a_lean_gets_better_as_it_nears_none() -> None:
-    history = [
+def history_of_leans(leans: list[float]) -> list[GameAccuracy]:
+    return [
         GameAccuracy(
             recording_name=f"game-{index}.jsonl.xz",
             game_id=None,
@@ -69,12 +71,26 @@ def test_a_lean_gets_better_as_it_nears_none() -> None:
             scored_at=SCORED_AT,
             scores=(EstimatorScore("gold lead lean", 30, lean, "mean_signed_error_gold"),),
         )
-        for index, lean in enumerate([-900.0, -900.0, -900.0, -100.0, -100.0, -100.0])
+        for index, lean in enumerate(leans)
     ]
-    assert history_lines(history) == [
+
+
+def test_a_lean_gets_better_as_it_nears_none() -> None:
+    assert history_lines(history_of_leans([-900.0, -900.0, -900.0, -100.0, -100.0, -100.0])) == [
         "gold lead lean: last game -100 gold toward your team; 6 games -500 gold toward your team; "
         "better"
     ]
+
+
+@pytest.mark.parametrize(
+    ("leans", "trend"),
+    [
+        ([50.0, 50.0, 50.0, 900.0, -450.0, -450.0], "worse"),
+        ([900.0, -900.0, 0.0, 50.0, 50.0, 50.0], "better"),
+    ],
+)
+def test_leans_to_either_side_do_not_make_up_for_each_other(leans: list[float], trend: str) -> None:
+    assert history_lines(history_of_leans(leans))[0].endswith(f"; {trend}")
 
 
 def test_the_average_weighs_each_game_by_its_samples() -> None:

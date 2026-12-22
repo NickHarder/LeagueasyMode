@@ -192,7 +192,8 @@ def _estimator_line(estimator: str, measure: str, games: Sequence[GameAccuracy])
 def _trend(measure: str, scores: Sequence[EstimatorScore]) -> str | None:
     """Return whether an estimator is getting better: its newer half of games against its older.
 
-    A signed error counts by its size, whichever way it leans.
+    A signed error counts by its size in each game: leans to either side do not make up for each
+    other.
 
     Args:
         measure: How it is measured.
@@ -204,8 +205,9 @@ def _trend(measure: str, scores: Sequence[EstimatorScore]) -> str | None:
     half = len(scores) // 2
     if half < SMALLEST_TREND_HALF:
         return None
-    older = abs(_weighted_mean(scores[:half]))
-    newer = abs(_weighted_mean(scores[-half:]))
+    sizes = [dataclasses.replace(score, value=abs(score.value)) for score in scores]
+    older = _weighted_mean(sizes[:half])
+    newer = _weighted_mean(sizes[-half:])
     if abs(newer - older) <= STEADY_SHARE * older:
         return "steady"
     is_higher_better = MEASURE_DIRECTION.get(measure) == "higher"
