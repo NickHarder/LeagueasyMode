@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T19:39:40Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T19:43:53Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -399,7 +399,7 @@ older file.
 
 Every threshold the overlay was given by hand, not by a game's rules or a fit, can be changed in
 one file: `tuning.json` in the application's directory (`LEAGUEASYMODE_TUNING` moves it). It has
-fifteen parts, each the rules of the code it tunes, with the hand-set value as the default:
+seventeen parts, each the rules of the code it tunes, with the hand-set value as the default:
 
 - `callouts`: how long a callout shows, and when each comes (a level within 0:20, an item at 75%
   likely, a missing enemy unseen 0:20 who could reach your lane within 0:20, at most one every

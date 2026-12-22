@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T18:36:48Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T19:43:53Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -59,7 +59,9 @@ against the physical share of the damage they dealt to champions over the whole 
 points and as one sample a game, and the gold estimates of every other player
 against the match timeline's earned and unspent gold at the start of each minute, and every
 player's experience against the timeline's, each with how often its band holds the truth (it
-should, about 4 times in 5), each player's predicted next item at the end of each minute against
+should, about 4 times in 5), your team's gold lead against the timeline's at the same minutes (how
+far it leans toward your team on average, how often its band holds the true one, and how often the
+team it puts ahead is), each player's predicted next item at the end of each minute against
 the next finished item the timeline shows them buy, and the trips to base seen against the
 timeline's purchases made alive, both ways; each player's likely regions at the start of each
 minute against the region nearest their timeline position (how often the likeliest was right, and

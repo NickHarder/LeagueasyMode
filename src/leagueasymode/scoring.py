@@ -13,9 +13,13 @@ compared with what is known to be true:
   game long, so the estimate made for them as for anyone else is compared with those, once a
   minute.
 - **Gold** (estimator 3): the post-game timeline gives every player's earned and unspent gold
-  each minute. The gold tracker runs through the recording as it ran live, your own exact gold
-  tuning it, and its estimate at the start of each minute is compared with the timeline's for
-  every player but you; the band is scored by how often it holds the truth.
+  each minute. The gold tracker runs through the recording as it ran live, and its estimate at the
+  start of each minute is compared with the timeline's for every player but you; the band is scored
+  by how often it holds the truth. So is your team's lead, your own exact gold in it: how far it
+  leans toward your team on average, how often its band holds the true one, and how often the team
+  it puts ahead is.
+- **Damage mix**: how much of the enemy's damage is said to be physical, each minute, against what
+  they dealt to champions over the whole game by its details; one sample a game.
 - **Experience** (estimator 4): the same, against the timeline's experience, for every player:
   nobody's is exact.
 - **Build path** (estimator 5): the next item predicted for each player at the end of each
