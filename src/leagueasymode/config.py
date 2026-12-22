@@ -32,6 +32,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from leagueasymode.build_info import BUILD_VARIABLE, ENGINE_LOG_VARIABLE
 from leagueasymode.data_dragon import DEFAULT_DATA_DRAGON_BASE_URL
 from leagueasymode.game_api import DEFAULT_GAME_API_BASE_URL
 from leagueasymode.recording.sender import DEFAULT_SEND_GAMES_TO, GITHUB_API_BASE_URL
@@ -58,6 +59,17 @@ CHECK_MESSAGE_PREFIX: Final = "Value error, "
 # Settings nothing read, now gone. `.env.example` listed them and is there to be copied, so a
 # player's file may still hold them: they are passed over, where any other unknown name is an error.
 RETIRED_SETTINGS: Final = frozenset({"environment", "model_api_key"})
+# The names with the prefix that the environment may hold and that are no settings: what the macOS
+# app hands to its engine, the clone the app is pointed at (`RepositoryLocator.swift`), and the
+# recorded games the tests may read (`tests/test_rift_invariants.py`).
+OTHER_VARIABLES: Final = frozenset(
+    {
+        BUILD_VARIABLE,
+        ENGINE_LOG_VARIABLE,
+        "LEAGUEASYMODE_REPOSITORY",
+        "LEAGUEASYMODE_RECORDED_GAMES_DIRECTORY",
+    }
+)
 
 
 def default_application_directory() -> Path:
@@ -183,7 +195,8 @@ class Settings(BaseSettings):
     One `.env` at the repository root holds the keys and settings of every layer. This class reads
     the names that start with its prefix, whatever directory a command runs in, and leaves the other
     layers' names alone. A name with the prefix that is not a field is an error, so a misspelling
-    cannot pass unnoticed. An installed app, which has no clone, reads `settings.env` in the
+    cannot pass unnoticed; the misspellings this class cannot see, the environment's among them,
+    `load_settings` finds. An installed app, which has no clone, reads `settings.env` in the
     application's directory instead (`APPLICATION_SETTINGS_FILE`); where both exist, the
     repository's `.env` wins, and a real environment variable wins over either.
 
@@ -483,8 +496,9 @@ class LoadedSettings:
 def load_settings(settings_files: tuple[Path, ...] = SETTINGS_FILES) -> LoadedSettings:
     """Read the settings, each refused value left at its default and named.
 
-    With a refused value that says where games go, a misspelled name that may be meant to, or a
-    settings file that cannot be read and may have turned sending off, the settings send no game.
+    With a refused value that says where games go, a misspelled name that may be meant to, in a
+    file or in the environment, or a settings file that cannot be read and may have turned sending
+    off, the settings send no game.
 
     Args:
         settings_files: The files to read, a later one winning over an earlier one.
@@ -503,10 +517,15 @@ def load_settings(settings_files: tuple[Path, ...] = SETTINGS_FILES) -> LoadedSe
     except ValidationError as error:
         settings = _ForgivingSettings(_env_file=readable_files)
         value_problems = _value_problems(error)
-    problems = (
-        *unreadable_file_problems,
-        *value_problems,
-        *_empty_name_problems(readable_files),
+    # A name misspelled the same way in a file and in the environment is one problem.
+    problems = tuple(
+        dict.fromkeys(
+            (
+                *unreadable_file_problems,
+                *value_problems,
+                *_unchecked_name_problems(readable_files),
+            )
+        )
     )
     if not any(problem.stops_sending for problem in problems):
         return LoadedSettings(settings=settings, problems=problems)
@@ -588,27 +607,68 @@ def _unknown_name_problem(field_name: str) -> SettingProblem:
     )
 
 
-def _empty_name_problems(settings_files: tuple[Path, ...]) -> tuple[SettingProblem, ...]:
-    """Return the misspelled names left empty that may be meant to turn sending off.
+def _unprefixed_name_problem(field_name: str) -> SettingProblem:
+    """Return the problem of a setting named in a settings file without the prefix.
 
-    Reading the settings drops an empty value, its name with it, so no check sees these.
+    Args:
+        field_name: The setting's name, in lower case.
+
+    Returns:
+        The problem.
+    """
+    stops_sending = field_name in SENDING_FIELDS
+    return SettingProblem(
+        name=field_name.upper(),
+        reason=f"a setting's name starts with {ENVIRONMENT_PREFIX}",
+        consequence="no game is sent" if stops_sending else "it is passed over",
+        stops_sending=stops_sending,
+    )
+
+
+def _unchecked_name_problems(settings_files: tuple[Path, ...]) -> tuple[SettingProblem, ...]:
+    """Return the names that are no setting's and that reading the settings passes over.
+
+    Reading takes only the settings' own names from the environment, drops an empty value, its
+    name with it, and leaves a file's names without the prefix alone; so no check sees a name
+    misspelled in one of those ways, which may be the one meant to turn sending off.
 
     Args:
         settings_files: The files to look in, each of them readable.
 
     Returns:
-        The problems; a name closest to any other setting changes nothing and is none.
+        The problems; a name left empty that says nothing of where games go changes nothing and
+        is none.
     """
-    source = DotEnvSettingsSource(Settings, env_file=settings_files, env_ignore_empty=False)
+    file_values = DotEnvSettingsSource(
+        Settings, env_file=settings_files, env_ignore_empty=False
+    ).env_vars
+    environment_values = EnvSettingsSource(Settings, env_ignore_empty=False).env_vars
+    # The sources give names in lower case, as a setting's name counts in any.
     prefix = ENVIRONMENT_PREFIX.lower()
-    empty_field_names = [
-        variable_name.removeprefix(prefix)
-        for variable_name, value in source.env_vars.items()
+    other_variable_names = {variable_name.lower() for variable_name in OTHER_VARIABLES}
+    environment_field_names = {
+        variable_name.removeprefix(prefix): value
+        for variable_name, value in environment_values.items()
+        if variable_name.startswith(prefix) and variable_name not in other_variable_names
+    }
+    empty_file_field_names = {
+        variable_name.removeprefix(prefix): value
+        for variable_name, value in file_values.items()
         if variable_name.startswith(prefix) and not value
+    }
+    problems_and_values = [
+        *(
+            (_unknown_name_problem(field_name), value)
+            for field_names in (empty_file_field_names, environment_field_names)
+            for field_name, value in field_names.items()
+            if field_name not in Settings.model_fields and field_name not in RETIRED_SETTINGS
+        ),
+        *(
+            (_unprefixed_name_problem(variable_name), value)
+            for variable_name, value in file_values.items()
+            if variable_name in Settings.model_fields
+        ),
     ]
-    problems = [
-        _unknown_name_problem(field_name)
-        for field_name in empty_field_names
-        if field_name not in Settings.model_fields
-    ]
-    return tuple(problem for problem in problems if problem.stops_sending)
+    return tuple(
+        problem for problem, value in problems_and_values if value or problem.stops_sending
+    )

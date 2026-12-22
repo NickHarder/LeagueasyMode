@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:31:27Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:38:49Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -366,8 +366,11 @@ has no clone, reads `settings.env` in the application's directory instead; where
 repository's wins, and a real environment variable wins over either. Each value is checked when it
 is read. `leagueasymode run`, which the app starts with nobody there to read an error, goes on with
 the default in the place of a value it refuses, and warns; every other command stops with one line.
-A setting that says where games go is the exception: refused, no game is sent. Two settings nothing
-read, `LEAGUEASYMODE_ENVIRONMENT` and `LEAGUEASYMODE_MODEL_API_KEY`, are gone, and passed over in an
+A setting that says where games go is the exception: refused, no game is sent. A name with the
+prefix that is no setting's, in a file or in the environment, and a setting's name without the
+prefix in a file, count as misspelled: each is named the same way, and no game is sent when the
+name may be meant for a setting that says where games go. Two settings nothing read,
+`LEAGUEASYMODE_ENVIRONMENT` and `LEAGUEASYMODE_MODEL_API_KEY`, are gone, and passed over in an
 older file.
 
 ## Tuning
