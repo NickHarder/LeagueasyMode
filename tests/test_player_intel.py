@@ -15,6 +15,7 @@ from game_payloads import (
     DEFAULT_PLAYERS,
     RANKED_SOLO_QUEUE_ID,
     PastGame,
+    PlayerSeed,
     all_game_data,
     champion_summary,
     gameflow_session,
@@ -535,17 +536,16 @@ def fake_league_client(
     with_vi_jungling: bool = False,
     zed_past_games: JsonValue | None = None,
     queue_id: int = RANKED_SOLO_QUEUE_ID,
+    players: tuple[PlayerSeed, ...] = DEFAULT_PLAYERS,
 ) -> web.Application:
     application = web.Application()
-    history_by_puuid = {
-        puuid_of(seed): match_history(puuid_of(seed), []) for seed in DEFAULT_PLAYERS
-    }
+    history_by_puuid = {puuid_of(seed): match_history(puuid_of(seed), []) for seed in players}
     history_by_puuid[puuid_of(ZED)] = zed_past_games or zed_history()
     if with_vi_jungling:
         history_by_puuid[puuid_of(VI_SEED)] = vi_history()
 
     async def session_route(_request: web.Request) -> web.Response:
-        return web.json_response(gameflow_session(queue_id=queue_id))
+        return web.json_response(gameflow_session(queue_id=queue_id, players=players))
 
     async def summary_route(_request: web.Request) -> web.Response:
         return web.json_response(champion_summary())

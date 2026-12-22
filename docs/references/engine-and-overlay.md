@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:43:29Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:46:48Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -118,7 +118,9 @@ game API ─▶ GameApiClient ─▶ GameSnapshot ─▶ estimators ─▶ Overl
 - **Every player stays on the champion they play** (`PlayerFormTracker`). The game gives a form as
   the player's champion (Viego's possessed champion, "GnarBig", what Neeko looks like), and the
   estimators follow players by champion; so each is given back their own, by team and name, before
-  anything reads the answer. Two players on one champion in a team stay two.[^player-forms]
+  anything reads the answer. Two players on one champion in a team stay two.[^player-forms] Neither
+  is given a rank or a record: the client knows players by team and champion, and does not say
+  which of the two is which.[^player-intel]
 - **The models of Riot's answer ignore fields they do not know**, unlike the project's own
   contracts, which refuse them: Riot adds fields between patches, and refusing one would stop the
   overlay mid-game on a patch day. The recorder keeps every answer whole, so nothing is lost.[^game-state]

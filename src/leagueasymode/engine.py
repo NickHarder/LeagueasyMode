@@ -74,6 +74,7 @@ from leagueasymode.player_intel import (
     PlayerRecords,
     jungle_starts_of,
     load_player_records,
+    records_told_apart,
 )
 from leagueasymode.problem_report import player_identities
 from leagueasymode.refit import ModelWeights
@@ -157,6 +158,11 @@ def compute_overlay_state(
     # nor are the gold, experience and backs models and the win chance, which were set for the
     # Rift's income, levels and fountain, until they are tuned on other maps' games.
     on_the_rift = snapshot.game_data.is_summoners_rift
+    # Asked of the scoreboard too: the client's list leaves out the bots.
+    records_of_known_players = records_told_apart(
+        player_records or {},
+        ((player.team, player.champion_alias().lower()) for player in snapshot.players),
+    )
     gold_estimates = (
         gold_tracker.update(snapshot, item_catalog)
         if gold_tracker is not None and on_the_rift
@@ -184,7 +190,7 @@ def compute_overlay_state(
                 player_key(player): move_speed_of(snapshot, player, patch_stats)
                 for player in snapshot.players
             },
-            jungle_starts=jungle_starts_of(player_records or {}),
+            jungle_starts=jungle_starts_of(records_of_known_players),
         )
         if jungle_tracker is not None and on_the_rift
         else ([], [])
@@ -193,7 +199,7 @@ def compute_overlay_state(
         snapshot,
         item_catalog,
         patch_stats=patch_stats,
-        player_records=player_records,
+        player_records=records_of_known_players,
         gold_estimates=gold_estimates,
         level_estimates=level_estimates,
         last_backs=last_backs,
@@ -271,7 +277,7 @@ def compute_overlay_state(
                 holding_gold_seconds=you_tracker.update(snapshot),
                 item_catalog=item_catalog,
                 patch_stats=patch_stats,
-                player_records=player_records,
+                player_records=records_of_known_players,
                 cards=cards,
                 rules=tuning.you,
             )
@@ -877,7 +883,7 @@ class OverlayEngine:
         )
 
     async def _load_the_player_records(self, client: LeagueClient | None) -> None:
-        """Ask the League client about each player in the game, until it has a record of one.
+        """Ask the League client about each player in the game, until it has answered about one.
 
         One question it leaves unanswered, that of the game it is in, leaves every player without
         a record. So it is found and asked again after a wait, for as long as the game answers.
@@ -889,7 +895,8 @@ class OverlayEngine:
             self.status.set_part("players", "off", "Not looked up in this run")
             return
         await self._ask_about_the_players(client)
-        while not self._player_records:
+        # In One for All it answers about everyone, and no record can be given to anyone.
+        while not self._player_records and not self._record_cache:
             await asyncio.sleep(self.intel_retry_seconds)
             if not self._current_state.is_game_running:
                 return
@@ -923,6 +930,13 @@ class OverlayEngine:
                 "players",
                 "ok",
                 f"Looked up {len(player_records)} players; {ranked_count} with a rank",
+            )
+        elif self._record_cache and not self._player_records:
+            self.status.set_part(
+                "players",
+                "ok",
+                f"Looked up {len(self._record_cache)} players; no record is shown: each shares a "
+                "champion with a teammate, and the League client does not say who is who",
             )
         elif not self._player_records:
             self.status.set_part(

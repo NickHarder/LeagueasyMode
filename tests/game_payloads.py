@@ -274,7 +274,11 @@ ARAM_QUEUE_ID: Final = 450
 ARAM_MAYHEM_QUEUE_ID: Final = 2400
 
 
-def gameflow_session(phase: str = "InProgress", queue_id: int = RANKED_SOLO_QUEUE_ID) -> JsonValue:
+def gameflow_session(
+    phase: str = "InProgress",
+    queue_id: int = RANKED_SOLO_QUEUE_ID,
+    players: tuple[PlayerSeed, ...] = DEFAULT_PLAYERS,
+) -> JsonValue:
     return {
         "phase": phase,
         "gameData": {
@@ -287,7 +291,7 @@ def gameflow_session(phase: str = "InProgress", queue_id: int = RANKED_SOLO_QUEU
                     "summonerId": 41000000 + index,
                     "championId": CHAMPION_IDS[seed.champion_name],
                 }
-                for index, seed in enumerate(DEFAULT_PLAYERS[:5])
+                for index, seed in enumerate(players[:5])
             ],
             "teamTwo": [
                 {
@@ -296,7 +300,7 @@ def gameflow_session(phase: str = "InProgress", queue_id: int = RANKED_SOLO_QUEU
                     "summonerId": 42000000 + index,
                     "championId": CHAMPION_IDS[seed.champion_name],
                 }
-                for index, seed in enumerate(DEFAULT_PLAYERS[5:])
+                for index, seed in enumerate(players[5:])
             ],
         },
     }

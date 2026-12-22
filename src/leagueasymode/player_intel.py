@@ -13,7 +13,8 @@ so the first recorded game confirms them.
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -332,6 +333,25 @@ class GamePlayerRecord:
 type PlayerRecords = dict[tuple[str, str], GamePlayerRecord]
 
 
+def records_told_apart(
+    player_records: PlayerRecords, teams_and_champions: Iterable[tuple[str, str]]
+) -> PlayerRecords:
+    """Return the records without those of a champion a team has twice (One for All, bots).
+
+    The team and the champion are all that the scoreboard and the client's list have in common,
+    so nothing says which of two teammates on one champion such a record is of.
+
+    Args:
+        player_records: Each player's record, by team and champion.
+        teams_and_champions: Every player's team and champion, written as the records' keys are.
+
+    Returns:
+        The records of the players alone on their champion in their team.
+    """
+    player_counts = Counter(teams_and_champions)
+    return {key: record for key, record in player_records.items() if player_counts[key] <= 1}
+
+
 def ranked_standing_of(payload: JsonValue | None) -> RankedStanding | None:
     """Return a player's solo queue rank, or their flex rank when solo has none.
 
@@ -528,7 +548,8 @@ async def load_player_records(
         rules: What the lookups read.
 
     Returns:
-        Each player's record by team and champion; empty when the client lists no game.
+        Each player's record by team and champion, but for those on a champion their team has
+        twice; empty when the client lists no game.
     """
     session_payload = await client.get_json(GAMEFLOW_SESSION_PATH)
     if not puuids_in_game(session_payload):
@@ -544,7 +565,7 @@ async def load_player_records(
             continue
         cache[player.puuid] = record
         records[key] = GamePlayerRecord(player.champion_id, record, queue_id)
-    return records
+    return records_told_apart(records, (key for key, _player in players))
 
 
 def jungle_starts_of(player_records: PlayerRecords) -> dict[tuple[str, str], JungleStarts]:
@@ -575,7 +596,8 @@ def recorded_player_records(
         rules: What the lookups read.
 
     Returns:
-        Each player's record by team and champion; empty when the recording lists no game.
+        Each player's record by team and champion, but for those on a champion their team has
+        twice; empty when the recording lists no game.
     """
     records: PlayerRecords = {}
     session_payload = client_resources.get(GAMEFLOW_SESSION_PATH)
@@ -598,7 +620,7 @@ def recorded_player_records(
         )
         if record is not None:
             records[key] = GamePlayerRecord(player.champion_id, record, queue_id)
-    return records
+    return records_told_apart(records, (key for key, _player in players))
 
 
 def player_record(

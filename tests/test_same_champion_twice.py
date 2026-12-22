@@ -5,14 +5,28 @@ experience estimate and one trip to base. None of the 47 recorded games has such
 Neeko who looks like a teammate, who is given back her own champion first (`test_player_forms.py`).
 """
 
+import asyncio
 import dataclasses
+from collections.abc import Awaitable, Callable
 from typing import Final
 
+import aiohttp
+from aiohttp import web
 from pydantic import JsonValue
 
 from data_dragon_fixtures import fixture_patch_stats
-from game_payloads import DEFAULT_PLAYERS, PlayerSeed, all_game_data, champion_kill_event
-from leagueasymode.engine import compute_overlay_state
+from game_payloads import (
+    CHAMPION_IDS,
+    DEFAULT_PLAYERS,
+    PlayerSeed,
+    all_game_data,
+    champion_kill_event,
+    champion_summary,
+    gameflow_session,
+    puuid_of,
+    ranked_stats,
+)
+from leagueasymode.engine import OverlayEngine, compute_overlay_state
 from leagueasymode.game_state import GameSnapshot
 from leagueasymode.inference.backs import BackTracker
 from leagueasymode.inference.clues import ClueTracker
@@ -22,8 +36,18 @@ from leagueasymode.inference.jungle_path import JunglePathTracker
 from leagueasymode.inference.sightings import SightingTracker
 from leagueasymode.inference.wards import WardTracker
 from leagueasymode.inference.you import YouTracker
-from leagueasymode.overlay_state import OverlayState
+from leagueasymode.league_client import LeagueClient
+from leagueasymode.overlay_state import OverlayState, RankedStanding
 from leagueasymode.patch_data import CatalogItem, ItemCatalog
+from leagueasymode.player_intel import (
+    GamePlayerRecord,
+    PlayerRecord,
+    load_player_records,
+    recorded_player_records,
+)
+from local_servers import serve
+from test_engine_gaps import ScriptedGame
+from test_player_intel import fake_league_client
 
 LONG_SWORD: Final = (1036, "Long Sword", 350)
 CATALOG: Final = ItemCatalog(
@@ -97,6 +121,103 @@ def test_a_kill_pays_the_one_the_feed_names() -> None:
     kill = champion_kill_event(1, 300.0, SECOND_ZED_NAME, DEFAULT_PLAYERS[0].riot_id_game_name, [])
     paid = feed_gold(snapshot_at(310.0, with_two_zeds(), [kill]))
     assert set(paid) == {SECOND_ZED_KEY}
+
+
+async def test_the_client_cannot_say_whose_record_is_whose_so_neither_has_one() -> None:
+    # The client lists each player's champion and account, and nothing the scoreboard has too.
+    players = tuple(
+        # The other team's one Zed is nobody's double.
+        dataclasses.replace(seed, champion_name="Zed") if seed.champion_name == "Ahri" else seed
+        for seed in with_two_zeds()
+    )
+    client_resources: dict[str, JsonValue] = {
+        "/lol-gameflow/v1/session": gameflow_session(players=players),
+        "/lol-game-data/assets/v1/champion-summary.json": champion_summary(),
+        **{
+            f"/lol-ranked/v1/ranked-stats/{puuid_of(seed)}": ranked_stats("GOLD", "I", 75, 20, 18)
+            for seed in players
+        },
+    }
+    everyone_else = {
+        (seed.team, seed.champion_name.lower())
+        for seed in players
+        if (seed.team, seed.champion_name) != ("CHAOS", "Zed")
+    }
+    assert len(everyone_else) == 8
+    assert set(recorded_player_records(client_resources)) == everyone_else
+    async with (
+        serve(fake_league_client([], set(), players=players)) as client_url,
+        aiohttp.ClientSession() as session,
+    ):
+        client = LeagueClient(session, client_url, password="", tls_context=None)
+        assert set(await load_player_records(client, {}, pause_seconds=0.0)) == everyone_else
+
+
+def test_a_bot_on_a_teammates_champion_leaves_neither_a_record() -> None:
+    # The client's list leaves the bots out: only the scoreboard says that there are two Zeds.
+    record = GamePlayerRecord(
+        champion_id=CHAMPION_IDS["Zed"],
+        record=PlayerRecord(
+            ranked=RankedStanding(
+                queue="solo", tier="GOLD", division="I", league_points=75, wins=20, losses=18
+            ),
+            recent_games=(),
+        ),
+    )
+    records = {FIRST_ZED_KEY: record, ("CHAOS", "vi"): record}
+    state = compute_overlay_state(
+        all_game_data(600.0, players=with_two_zeds()), player_records=records
+    )
+    champions_with_intel = [card.champion_name for card in state.players if card.intel is not None]
+    assert champions_with_intel == ["Vi"]
+    # With one Zed, it is known whose it is.
+    usual_state = compute_overlay_state(all_game_data(600.0), player_records=records)
+    assert sum(card.intel is not None for card in usual_state.players) == 2
+
+
+async def test_in_one_for_all_the_players_are_asked_about_once_and_nobody_has_a_record() -> None:
+    one_for_all = tuple(
+        dataclasses.replace(seed, champion_name="Zed" if seed.team == "CHAOS" else "Ahri")
+        for seed in DEFAULT_PLAYERS
+    )
+    session_request_count = 0
+
+    @web.middleware
+    async def count_the_sessions(
+        request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]
+    ) -> web.StreamResponse:
+        nonlocal session_request_count
+        session_request_count += request.path == "/lol-gameflow/v1/session"
+        return await handler(request)
+
+    client_application = fake_league_client([], set(), players=one_for_all)
+    client_application.middlewares.append(count_the_sessions)
+    async with serve(client_application) as client_url, aiohttp.ClientSession() as session:
+
+        async def connect_to_client() -> LeagueClient:
+            return LeagueClient(session, client_url, password="", tls_context=None)
+
+        engine = OverlayEngine(
+            ScriptedGame([all_game_data(60.0 + index, players=one_for_all) for index in range(2)]),
+            poll_interval_seconds=0.5,
+            connect_to_client=connect_to_client,
+            intel_pause_seconds=0.0,
+            intel_retry_seconds=0.01,
+        )
+        await engine._take_one_answer()
+        lookups = engine._game_data_task
+        assert lookups is not None
+        # Ends by itself: a client that has answered is not asked again and again.
+        await asyncio.wait_for(lookups, timeout=20)
+        await engine._take_one_answer()
+    assert session_request_count == 1
+    assert [card.intel for card in engine.current_state.players] == [None] * 10
+    players_part = next(part for part in engine.status.report().parts if part.key == "players")
+    assert (players_part.state, players_part.detail) == (
+        "ok",
+        "Looked up 10 players; no record is shown: each shares a champion with a teammate, and "
+        "the League client does not say who is who",
+    )
 
 
 def test_the_overlay_shows_each_of_the_two_their_own_numbers() -> None:
