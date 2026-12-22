@@ -72,6 +72,18 @@ async def test_the_objective_strip_stays_in_a_1280_window_in_the_busiest_late_ga
         await expect(page.locator("#dragon-widget")).to_be_visible()
 
 
+# Where each enemy's row ends, and the middle of the first row's first button. Each is asked of the
+# page in one go: the strip is drawn anew four times a second, so a row found by one question is
+# at times gone by the next, and has no place.
+ROW_BOTTOMS: Final = """() => [...document.querySelectorAll('#enemy-strip .enemy-row')]
+    .map((row) => row.getBoundingClientRect().bottom)"""
+FIRST_MARK_BUTTON: Final = """() => {
+    const row = document.querySelector('#enemy-strip .enemy-row');
+    const box = row.querySelector('.mark-button').getBoundingClientRect();
+    return [box.left + box.width / 2, box.top + box.height / 2];
+}"""
+
+
 @pytest.mark.parametrize(("width", "height"), [(1280, 720), (1920, 1080)])
 async def test_the_enemy_strip_with_every_option_on_stays_above_the_minimap_and_in_the_window(
     tmp_path: Path, width: int, height: int
@@ -90,10 +102,10 @@ async def test_the_enemy_strip_with_every_option_on_stays_above_the_minimap_and_
         assert strip_bottom <= minimap_top
         # Every enemy is still there, with their marked spells and the buttons to mark them; the
         # lines left out are the ones that change no decision now.
-        for row_index in range(5):
-            row_box = await rows.nth(row_index).bounding_box()
-            assert row_box is not None
-            assert row_box["y"] + row_box["height"] <= strip_bottom
+        row_bottoms = await page.evaluate(ROW_BOTTOMS)
+        assert len(row_bottoms) == 5
+        # A row that does not show at all ends at 0.
+        assert all(0 < row_bottom <= strip_bottom for row_bottom in row_bottoms)
         await expect(page.locator("#enemy-strip .enemy-cooldowns")).to_have_count(5)
         await expect(page.locator("#enemy-strip .mark-buttons")).to_have_count(3)
 
@@ -177,9 +189,8 @@ async def press_the_first_enemys_flash_button(page: Page) -> None:
     flash_button = page.locator("#enemy-strip .enemy-row").first.locator(".mark-button").first
     await expect(flash_button).to_have_text("Flash")
     await page.evaluate(WATCH_FOR_A_PRESSED_BUTTON)
-    box = await flash_button.bounding_box()
-    assert box is not None
-    await page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    button_x, button_y = await page.evaluate(FIRST_MARK_BUTTON)
+    await page.mouse.click(button_x, button_y)
 
 
 async def test_a_mark_the_engine_refuses_shows_as_refused_and_never_as_pressed(
