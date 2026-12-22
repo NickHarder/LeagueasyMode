@@ -6,6 +6,20 @@ skill has the format.
 
 ## 2026-12-22
 
+- Gold and experience were measured on sound recordings for the first time, and repaired. Swiftplay
+  was priced and levelled as a standard game, several prices were wrong, an enemy jungler's farm out
+  of sight was missing, and an enemy's shopping trip is seen late. Prices and rates now come from
+  646 past games' timelines and the player's own exact gold, none of them a judged game. On the
+  five judged Rift games gold is 135 to 279 off (250 to 678 before) and its band holds the truth 77
+  to 87% of the time (26 to 65% before). Large leads are still told smaller than they are.
+- A reviewer who had not written them found the team's gold lead leaning to the player's side in all
+  five games, unreported. The cause is repaired, and `leagueasymode score` prints the lean, its band
+  and how often the right side is named.
+- Likely places are weighed by where 693 past games found each role, an enemy counts as unseen since
+  they were last seen, a past game's role is read from the seat in the team, a jungler's start at
+  1:00, and biscuits, elixirs, rune boots and the support item's free upgrade are no trip to base.
+  For enemies unseen 0:10 or more the places do no better than their role's habits (41% against
+  42%), so they stay behind "Show experimental estimates", as does the win chance.
 - What the overlay says in ARAM: Mayhem was held against the 38 sound recordings of it. In that mode
   a mark named another enemy than the one in the row counted to in 2,877 of 3,500 sampled marks,
   since it counted in role order and the strip lists them as the game does; it now counts the rows.

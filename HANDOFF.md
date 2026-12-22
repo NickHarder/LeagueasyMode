@@ -6,7 +6,8 @@ refreshes it; it describes the current state.
 Last updated: 2026-12-22, on `claude/exciting-wozniak-a1u8l8`. The whole-project review and the work
 on it were merged into `main` that day (`eeb66cb`), which publishes build 270 once CI has had a Mac;
 the owner's Mac runs build 262 until then. On the branch since: the public test games made again
-from sound copies, and what ARAM: Mayhem's recordings showed to be wrong.
+from sound copies, what ARAM: Mayhem's recordings showed to be wrong, and the gold, experience and
+position estimates repaired on the sound games.
 
 ## Where things stand
 
@@ -18,12 +19,12 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 2108 tests (168 more in Chromium), secrets; about 2 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-22) |
+| Gate | Green: lint, 2202 tests (168 more in Chromium), secrets; about 2 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-22) |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
 | Real game data | 47 games in the recordings repository, the newest of 2026-11-15: 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 2 Practice Tool. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
 | Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |
 | Tests on real games | Two trimmed, anonymized games, every other answer replayed, scores pinned (both made again from sound copies on 2026-12-22, without the server's region); every standard Rift game in the recordings repository, where it is beside the clone or named by `LEAGUEASYMODE_RECORDED_GAMES_DIRECTORY` | `tests/test_real_recordings.py`, `tests/test_fixture_scores.py` |
-| Accuracy | On the Rift no estimator has yet beaten chance; CI's thresholds are empty until 20 Rift games (3 standard ones and 2 Swiftplay so far). The next item, trips to base and control wards cannot be scored: the client's timeline holds no purchase and no ward | `uv run leagueasymode score <recording>`; `tests/accuracy_thresholds.json` |
+| Accuracy | On five sound Rift games (3 standard, 2 Swiftplay) gold is 135 to 279 off and experience 141 to 452, both better than their baselines in every game; the gold band holds the truth 77 to 87% (80% is meant), the experience band 72 to 85%. The likely places beat theirs over all ten players but not for enemies out of sight, and the win chance (Brier 0.053 to 0.429) not a coin in every game. CI's thresholds are empty until 20 Rift games. The next item, trips to base and control wards cannot be scored: the client's timeline holds no purchase and no ward | `uv run leagueasymode score <recording>`; `tests/accuracy_thresholds.json` |
 | ARAM: Mayhem | What is shown was held against 38 sound games: scoreboard, respawns, inhibitors, records and the last game's window are right. "Fight now", the damage mix and other players' armor are not checked: the patch's files cannot be reached from the cloud | `docs/log.md`, 2026-12-22; `tests/test_snowballs.py`, `tests/test_cooldowns.py` |
 | Experimental estimates | Win chance (in game and post-game), likely places, jungle path, estimated control wards: hidden unless "Show experimental estimates" is on | `tests/test_unproven_estimates.py` |
 | Structures | Turrets and inhibitors read by the names real games send; ARAM's inhibitors respawn 4:10 (32 of 32 seen) | `src/leagueasymode/inference/structure_names.py`; `tests/test_other_maps.py` |
@@ -73,7 +74,9 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    Monitoring), and whether the shaded HUD regions in Edit layout sit on League's HUD.
 8. **Roasts**: go on with them, or freeze them until the core use case is settled?
 9. **Documents waiting for approval** (`make docs-status`): the references on the engine,
-   recordings and the macOS app, the executors, the review, all drafts.
+   recordings and the macOS app, the executors, the review, all drafts. Two approved plans say what
+   the sound recordings overtook: phase 9 reads a jungler's start at 2:00 (now 1:00), the overlay
+   layout marks ARAM's inhibitors "~" until a game confirms their 4:10 (32 of 32 do).
 10. **Branch rules**: "Allow auto-merge" and a rule on `main` requiring CI's checks. A rule that
    names `pip-audit` must now name `dependency-audit / pip-audit`.
 11. **Compare Riot's root certificate** once with Riot's own `riotgames.pem` (fingerprint in
@@ -82,6 +85,10 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    have such games to show, against 172 of 380 with Rift games). Replace "Item gold", a coin flip
    there, by a lead worked out from kills and assists (right in 567 of 714 minutes). Start an enemy's
    snowball timer by itself when it hits, which the rule under "Settled" on marks asks for.
+13. **Three choices on the Rift.** "Vi went back · returns ~0:24" is wrong for enemies: in 26 of 28
+   cases they were out on the map when their new item showed. Say "seen with new items", or drop it?
+   Hide the camp timers with the jungle path they are read from? Drop the callout of where a jungler
+   is at 4:00, which foretells the next game worse than always naming one half (38% against 44%)?
 
 ## Where everything is
 
@@ -105,8 +112,8 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
 - The win chance, the likely places and the jungle path are hidden unless "Show experimental
   estimates" is on, until each beats its baseline on 20 or more Rift games (an independent
   review, 2026-11-04, which the owner asked to have acted on: "Make all the rec fixes"). The
-  gold and experience bands are widened 1.7 and 2.55 times, measured on three Rift recordings,
-  to measure again with more.
+  gold and experience bands are widened 1.06 and 1.3 times, measured on five sound Rift
+  recordings (2026-12-22), to measure again with more.
 
 - An overlay on the Mac, not a second screen; League's local APIs, plus each patch's champion and
   item stats from Riot's Data Dragon, fetched once a patch and kept on disk (the owner, 2026-10-08:
@@ -167,10 +174,11 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
 
 ## Known limitations
 
-- The gold and experience bands are widened on three Rift games only; the experience band holds
-  the truth 73% of the time against the 80% it should. Measure again with more Rift games.
-- Turret gold and the win chance's turret weight were hand-set before any turret was ever read
-  (the names were wrong until 2026-10-30); they wait for Rift games to fit.
+- The gold and experience estimates are judged on five Rift games with 45 players, too few for a
+  verdict. A large team lead is told smaller than it is; Swiftplay's bounties, its unseen income and
+  three turret prices are not confirmed, and `inference/gold.py` says which.
+- The win chance's turret weight was hand-set before any turret was ever read (the names were wrong
+  until 2026-10-30); it waits for Rift games to fit.
 - League's HUD regions (layout slice L.3) are a guess at its default HUD, as shares of the
   window; the shading in Edit layout shows them for the owner to check.
 - Whether macOS lets the app read Tab's state without Input Monitoring is not yet seen.
