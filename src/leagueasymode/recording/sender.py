@@ -255,6 +255,7 @@ class GameSender:
         tls_context: ssl.SSLContext | None = None,
         status: StatusBoard | None = None,
         build: str = "",
+        setting_problem: str | None = None,
     ) -> None:
         """Keep where the games are and where they go.
 
@@ -269,6 +270,8 @@ class GameSender:
             status: Told how sending stands; None to tell nothing.
             build: The running build (`build_info.build_label`); the games another build withheld
                 are tried again.
+            setting_problem: What is wrong with a setting that says where games go, for the
+                status page; nothing is sent then. None when they are all right.
         """
         self.session: Final = session
         self.recordings_directory: Final = recordings_directory
@@ -278,6 +281,7 @@ class GameSender:
         self.tls_context: Final = tls_context
         self.status: Final = status
         self.build: Final = build
+        self.setting_problem: Final = setting_problem
         self._round_lock: Final = asyncio.Lock()
 
     async def send_unsent(self) -> None:
@@ -297,6 +301,9 @@ class GameSender:
 
     async def _send_round(self) -> None:
         """Send every finished recording not yet sent or withheld, and say how it went."""
+        if self.setting_problem is not None:
+            self._note("problem", f"Nothing is sent: {self.setting_problem}")
+            return
         if not self.repository:
             self._note("off", "Off: LEAGUEASYMODE_SEND_GAMES_TO is empty")
             return

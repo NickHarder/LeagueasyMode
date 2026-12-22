@@ -32,6 +32,8 @@ from leagueasymode.atomic_write import write_whole
 from leagueasymode.build_info import build_label, engine_log_path
 from leagueasymode.config import (
     REPOSITORY_ROOT,
+    SETTINGS_FILES,
+    SettingProblem,
     Settings,
     default_accuracy_history_path,
     default_claude_take_path,
@@ -43,6 +45,7 @@ from leagueasymode.config import (
     default_preferences_path,
     default_recordings_directory,
     default_tuning_path,
+    load_settings,
 )
 from leagueasymode.crash_reports import CRASH_REPORTS_FOLDER, ErrorReporter, keep_running
 from leagueasymode.data_dragon import (
@@ -122,6 +125,7 @@ EXIT_SUCCESS: Final = 0
 EXIT_FAILURE: Final = 1
 ANONYMIZED_SUFFIX: Final = "-anonymized"
 LOCAL_HOST: Final = "127.0.0.1"
+RUN_COMMAND: Final = "run"
 # The line `leagueasymode run` prints for the macOS app, which reads the overlay's address from it.
 OVERLAY_URL_ANNOUNCEMENT: Final = "LEAGUEASYMODE_OVERLAY_URL="
 
@@ -131,6 +135,9 @@ logger = logging.getLogger("leagueasymode")
 def main(arguments: Sequence[str] | None = None) -> int:
     """Run one command.
 
+    A setting the checks refuse fails every command but `run`, in one line that names it; `run`,
+    which the macOS app starts with nobody there to read the line, goes on without it.
+
     Args:
         arguments: The command line without the program's name; None reads `sys.argv`.
 
@@ -139,8 +146,15 @@ def main(arguments: Sequence[str] | None = None) -> int:
     """
     parser = _build_parser()
     parsed = parser.parse_args(arguments)
-    settings = Settings()
+    loaded_settings = load_settings(SETTINGS_FILES)
+    settings = loaded_settings.settings
+    if loaded_settings.problems and parsed.command != RUN_COMMAND:
+        problems_text = "; ".join(problem.describe() for problem in loaded_settings.problems)
+        sys.stderr.write(f"leagueasymode: {problems_text}\n")
+        return EXIT_FAILURE
     logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(message)s")
+    for problem in loaded_settings.problems:
+        logger.warning("%s; %s", problem.describe(), problem.consequence)
     commands: dict[str, Callable[[], int]] = {
         "score": lambda: _score(Path(parsed.recording), settings, should_keep=parsed.keep),
         "history": lambda: _history(settings, parsed.games),
@@ -165,7 +179,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 lambda stop_requested: record_until_stopped(settings, stop_requested)
             )
         ),
-        "run": lambda: _run_and_report_a_crash(settings),
+        RUN_COMMAND: lambda: _run_and_report_a_crash(settings, loaded_settings.problems),
     }
     if parsed.command in commands:
         return commands[parsed.command]()
@@ -194,7 +208,10 @@ def _refuse_unreadable_recording(error: RecordingFormatError) -> int:
 
 
 async def run_overlay(
-    settings: Settings, stop_requested: asyncio.Event, announce_url: Callable[[str], None]
+    settings: Settings,
+    stop_requested: asyncio.Event,
+    announce_url: Callable[[str], None],
+    setting_problems: Sequence[SettingProblem] = (),
 ) -> None:
     """Run the engine and the overlay's local server, and record games too, until stopped.
 
@@ -202,6 +219,7 @@ async def run_overlay(
         settings: Where the game is, which port to serve on, and whether to record.
         stop_requested: Set to stop.
         announce_url: Called once with the overlay page's address, when the server is up.
+        setting_problems: The settings refused, for the status page to say why no game is sent.
     """
     # The engine and the recorder both ask about each player; they share the answers, each kept
     # until both have had it.
@@ -257,7 +275,7 @@ async def run_overlay(
         )
         history_path = settings.accuracy_history or default_accuracy_history_path()
         summary_path = settings.last_game_summary or default_last_game_summary_path()
-        game_sender = _game_sender(session, settings, status)
+        game_sender = _game_sender(session, settings, status, setting_problems)
         runner = web.AppRunner(
             create_overlay_application(
                 engine,
@@ -405,7 +423,10 @@ def _report_maker(
 
 
 def _game_sender(
-    session: aiohttp.ClientSession, settings: Settings, status: StatusBoard
+    session: aiohttp.ClientSession,
+    settings: Settings,
+    status: StatusBoard,
+    setting_problems: Sequence[SettingProblem],
 ) -> GameSender:
     """Return what sends the recorded games, anonymized, to the games' repository.
 
@@ -414,10 +435,14 @@ def _game_sender(
         settings: The repository, GitHub's address, the token if set there, and where the
             recordings are.
         status: The status board, told how sending stands.
+        setting_problems: The settings refused; one that says where games go stops sending.
 
     Returns:
         The sender.
     """
+    sending_problem = next(
+        (problem.describe() for problem in setting_problems if problem.stops_sending), None
+    )
     settings_token = settings.github_token
 
     def token() -> str | None:
@@ -433,6 +458,7 @@ def _game_sender(
         tls_context=create_system_tls_context() if api_base_url.startswith("https") else None,
         status=status,
         build=build_label(),
+        setting_problem=sending_problem,
     )
 
 
@@ -1023,34 +1049,40 @@ def _crash_reports_directory(settings: Settings) -> Path:
     return (settings.recordings_directory or default_recordings_directory()) / CRASH_REPORTS_FOLDER
 
 
-def _run_and_report_a_crash(settings: Settings) -> int:
+def _run_and_report_a_crash(settings: Settings, setting_problems: Sequence[SettingProblem]) -> int:
     """Run the overlay until stopped; an error that stops it leaves a crash report first.
 
     Args:
         settings: The settings.
+        setting_problems: The settings refused, which the overlay runs without.
 
     Returns:
         The exit code.
     """
     try:
         return asyncio.run(
-            _until_interrupted(lambda stop_requested: _run_watched(settings, stop_requested))
+            _until_interrupted(
+                lambda stop_requested: _run_watched(settings, stop_requested, setting_problems)
+            )
         )
     except Exception as error:
         ErrorReporter(_crash_reports_directory(settings), None).report("running the engine", error)
         raise
 
 
-async def _run_watched(settings: Settings, stop_requested: asyncio.Event) -> None:
+async def _run_watched(
+    settings: Settings, stop_requested: asyncio.Event, setting_problems: Sequence[SettingProblem]
+) -> None:
     """Run the overlay until stopped, or until the app reading its output is gone.
 
     Args:
         settings: The settings.
         stop_requested: Set to stop; set here when the app is gone (`parent_watch.py`).
+        setting_problems: The settings refused, which the overlay runs without.
     """
     parent_watch = asyncio.create_task(stop_when_reader_is_gone(stop_requested))
     try:
-        await run_overlay(settings, stop_requested, _announce_overlay_url)
+        await run_overlay(settings, stop_requested, _announce_overlay_url, setting_problems)
     finally:
         parent_watch.cancel()
 
@@ -1140,7 +1172,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser(
-        "run",
+        RUN_COMMAND,
         help="run the overlay's engine and local server (the macOS app starts this), recording too",
     )
     commands.add_parser(

@@ -1,13 +1,34 @@
-"""Settings, read from the environment and from the `.env` file at the repository root."""
+"""Settings, read from the environment and from the `.env` file at the repository root.
 
+`Settings()` refuses a value the engine could not run with. `load_settings` goes on without it, on
+the setting's default, and says what was refused: the macOS app starts the engine with nobody
+there to read an error, and a typing mistake must not cost the player the overlay.
+"""
+
+import logging
 import re
 import sys
 import urllib.parse
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import (
+    Field,
+    SecretStr,
+    ValidationError,
+    ValidationInfo,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+)
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    EnvSettingsSource,
+    InitSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 from leagueasymode.data_dragon import DEFAULT_DATA_DRAGON_BASE_URL
 from leagueasymode.game_api import DEFAULT_GAME_API_BASE_URL
@@ -24,6 +45,14 @@ HIGHEST_PORT: Final = 65535
 REPOSITORY_PATTERN: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
 # The hosts that are this machine, where a stand-in for GitHub's API may be reached without TLS.
 LOOPBACK_HOST_NAMES: Final = frozenset({"127.0.0.1", "localhost", "::1"})
+ENVIRONMENT_PREFIX: Final = "LEAGUEASYMODE_"
+SEND_GAMES_TO_FIELD: Final = "send_games_to"
+# The settings that say where games go. With one of them refused no game is sent: its default is
+# a place the player may have meant to turn away from.
+SENDING_FIELDS: Final = frozenset({SEND_GAMES_TO_FIELD, "github_api_base_url"})
+# What pydantic calls a name that is no setting's, and puts before a check's own message.
+UNKNOWN_NAME_ERROR: Final = "extra_forbidden"
+CHECK_MESSAGE_PREFIX: Final = "Value error, "
 
 
 def default_application_directory() -> Path:
@@ -40,6 +69,8 @@ def default_application_directory() -> Path:
 
 # The settings of an installed app, which has no clone and so no `.env` of the repository's.
 APPLICATION_SETTINGS_FILE: Final = default_application_directory() / "settings.env"
+# The files the settings are read from; a later one wins over an earlier one.
+SETTINGS_FILES: Final = (APPLICATION_SETTINGS_FILE, ENV_FILE)
 
 
 def default_recordings_directory() -> Path:
@@ -142,14 +173,16 @@ class Settings(BaseSettings):
     application's directory instead (`APPLICATION_SETTINGS_FILE`); where both exist, the
     repository's `.env` wins, and a real environment variable wins over either.
 
+    An empty value counts as not set, so the default stands; but an empty `send_games_to` turns
+    sending off, as an empty value is how the documents say to.
+
     Every field is listed in `.env.example` with the default written here;
     `tests/test_env_example.py` fails when the two drift apart.
     """
 
     model_config = SettingsConfigDict(
-        env_prefix="LEAGUEASYMODE_",
-        # Later files win over earlier ones.
-        env_file=(APPLICATION_SETTINGS_FILE, ENV_FILE),
+        env_prefix=ENVIRONMENT_PREFIX,
+        env_file=SETTINGS_FILES,
         dotenv_filtering="match_prefix",
         env_ignore_empty=True,
         extra="forbid",
@@ -229,6 +262,63 @@ class Settings(BaseSettings):
     # a key.
     model_api_key: SecretStr | None = None
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Return where the settings come from, an earlier source winning over a later one.
+
+        The usual sources drop an empty value, which would leave an empty `send_games_to` at its
+        default, sending games the player turned off; so that one is looked for first.
+
+        Args:
+            settings_cls: The settings' class.
+            init_settings: The values given in code.
+            env_settings: The environment.
+            dotenv_settings: The settings' files.
+            file_secret_settings: The secrets' files, of which there are none.
+
+        Returns:
+            The sources.
+        """
+        turned_off_values = (
+            {SEND_GAMES_TO_FIELD: ""}
+            if _is_sending_turned_off(settings_cls, dotenv_settings)
+            else {}
+        )
+        return (
+            init_settings,
+            InitSettingsSource(settings_cls, init_kwargs=turned_off_values),
+            env_settings,
+            dotenv_settings,
+            file_secret_settings,
+        )
+
+    @field_validator("log_level")
+    @classmethod
+    def _require_a_level_logging_knows(cls, level_name: str) -> str:
+        """Refuse a log level that `logging` does not know, which would stop every command.
+
+        Args:
+            level_name: The setting's value.
+
+        Returns:
+            The level's name as `logging` writes it, in capitals.
+
+        Raises:
+            ValueError: There is no such level.
+        """
+        known_level_name = level_name.strip().upper()
+        if known_level_name not in logging.getLevelNamesMapping():
+            message = "a log level is DEBUG, INFO, WARNING, ERROR or CRITICAL"
+            raise ValueError(message)
+        return known_level_name
+
     @field_validator("send_games_to")
     @classmethod
     def _require_an_owner_and_a_name(cls, repository: str) -> str:
@@ -238,17 +328,24 @@ class Settings(BaseSettings):
             repository: The setting's value.
 
         Returns:
-            The value; empty, which sends nothing, passes.
+            The value without the spaces around it; empty, which sends nothing, passes.
 
         Raises:
             ValueError: The value is not empty and not an owner and a name.
         """
-        name = repository.rpartition("/")[2]
-        is_a_repository = REPOSITORY_PATTERN.fullmatch(repository) and name not in {".", ".."}
-        if repository and not is_a_repository:
-            message = "the repository games are sent to is written owner/name"
+        trimmed_repository = repository.strip()
+        name = trimmed_repository.rpartition("/")[2]
+        is_a_repository = REPOSITORY_PATTERN.fullmatch(trimmed_repository) and name not in {
+            ".",
+            "..",
+        }
+        if trimmed_repository and not is_a_repository:
+            message = (
+                "the repository games are sent to is written owner/name, or left empty to send "
+                "nothing"
+            )
             raise ValueError(message)
-        return repository
+        return trimmed_repository
 
     @field_validator("github_api_base_url")
     @classmethod
@@ -259,14 +356,190 @@ class Settings(BaseSettings):
             api_base_url: The setting's value.
 
         Returns:
-            The value: HTTPS anywhere, or plain HTTP to this machine, as a stand-in is reached.
+            The value without the spaces around it: HTTPS anywhere, or plain HTTP to this
+            machine, as a stand-in is reached.
 
         Raises:
             ValueError: The address is neither.
         """
-        address = urllib.parse.urlsplit(api_base_url)
+        trimmed_base_url = api_base_url.strip()
+        address = urllib.parse.urlsplit(trimmed_base_url)
         is_local_http = address.scheme == "http" and address.hostname in LOOPBACK_HOST_NAMES
         if not (address.scheme == "https" and address.hostname) and not is_local_http:
             message = "GitHub's API is reached over https; plain http only on this machine"
             raise ValueError(message)
-        return api_base_url
+        return trimmed_base_url
+
+
+def _is_sending_turned_off(
+    settings_cls: type[BaseSettings], dotenv_settings: PydanticBaseSettingsSource
+) -> bool:
+    """Return whether the repository games are sent to is named and left empty.
+
+    The first place that names it decides: the environment, then the last settings file.
+
+    Args:
+        settings_cls: The settings' class.
+        dotenv_settings: The source that reads the settings' files, for which files those are.
+
+    Returns:
+        Whether that place leaves it empty; False when none names it.
+    """
+    env_file = (
+        dotenv_settings.env_file if isinstance(dotenv_settings, DotEnvSettingsSource) else None
+    )
+    # The sources give names in lower case, as a setting's name counts in any.
+    variable_name = (ENVIRONMENT_PREFIX + SEND_GAMES_TO_FIELD).lower()
+    for source in (
+        EnvSettingsSource(settings_cls, env_ignore_empty=False),
+        DotEnvSettingsSource(settings_cls, env_file=env_file, env_ignore_empty=False),
+    ):
+        if variable_name in source.env_vars:
+            return not source.env_vars[variable_name]
+    return False
+
+
+class _ForgivingSettings(Settings):
+    """The settings with each refused value at its default, and unknown names passed over."""
+
+    model_config = SettingsConfigDict(extra="ignore")
+
+    @field_validator("*", mode="wrap")
+    @classmethod
+    def _use_the_default_of_a_refused_value(
+        cls, value: object, handler: ValidatorFunctionWrapHandler, info: ValidationInfo
+    ) -> object:
+        """Return a setting's value as the checks take it, or its default when they refuse it.
+
+        Args:
+            value: The value as it was read.
+            handler: The setting's own checks.
+            info: Which setting it is.
+
+        Returns:
+            The value to run with.
+        """
+        try:
+            return handler(value)
+        except ValidationError:
+            return cls.model_fields[str(info.field_name)].get_default()
+
+
+@dataclass(frozen=True)
+class SettingProblem:
+    """A setting the checks refused, a name that is no setting's, or a file that cannot be read."""
+
+    # As the player wrote it: the variable's name, or the settings file's.
+    name: str
+    # What is wrong with it, never the value: that may be a key.
+    reason: str
+    # What the engine does without it.
+    consequence: str
+    # Whether it says, or may say, where games go: then none is sent.
+    stops_sending: bool
+
+    def describe(self) -> str:
+        """Return the setting's name and what is wrong with it.
+
+        Returns:
+            One line.
+        """
+        return f"{self.name}: {self.reason}"
+
+
+@dataclass(frozen=True)
+class LoadedSettings:
+    """The settings to run with, and what was refused on the way."""
+
+    settings: Settings
+    problems: tuple[SettingProblem, ...]
+
+
+def load_settings(settings_files: tuple[Path, ...] = SETTINGS_FILES) -> LoadedSettings:
+    """Read the settings, each refused value left at its default and named.
+
+    With a refused value that says where games go, or a settings file that cannot be read and may
+    have turned sending off, the settings send no game.
+
+    Args:
+        settings_files: The files to read, a later one winning over an earlier one.
+
+    Returns:
+        The settings, and each problem found.
+    """
+    file_problems = {path: _file_problem(path) for path in settings_files}
+    readable_files = tuple(path for path, problem in file_problems.items() if problem is None)
+    unreadable_file_problems = tuple(
+        problem for problem in file_problems.values() if problem is not None
+    )
+    try:
+        settings = Settings(_env_file=readable_files)
+        value_problems: tuple[SettingProblem, ...] = ()
+    except ValidationError as error:
+        settings = _ForgivingSettings(_env_file=readable_files)
+        value_problems = _value_problems(error)
+    problems = (*unreadable_file_problems, *value_problems)
+    if not any(problem.stops_sending for problem in problems):
+        return LoadedSettings(settings=settings, problems=problems)
+    return LoadedSettings(
+        settings=settings.model_copy(update={SEND_GAMES_TO_FIELD: ""}), problems=problems
+    )
+
+
+def _file_problem(settings_file: Path) -> SettingProblem | None:
+    """Return why a settings file cannot be read, if it cannot.
+
+    Args:
+        settings_file: The file, which need not be there.
+
+    Returns:
+        The problem, naming the file without its folder; None when it can be read or is missing.
+    """
+    try:
+        # Only a plain file is tried: reading a pipe, which a password manager may put in a
+        # settings file's place, would leave nothing for the settings to read.
+        if settings_file.is_file():
+            settings_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        return SettingProblem(
+            name=settings_file.name,
+            reason=f"the file cannot be read ({type(error).__name__})",
+            consequence="its settings are not used, and no game is sent",
+            stops_sending=True,
+        )
+    return None
+
+
+def _value_problems(error: ValidationError) -> tuple[SettingProblem, ...]:
+    """Return what the checks refused, one problem for each setting or unknown name.
+
+    Args:
+        error: What reading the settings raised.
+
+    Returns:
+        The problems, none holding a value.
+    """
+    problems: list[SettingProblem] = []
+    for refusal in error.errors(include_url=False, include_input=False, include_context=False):
+        field_name = str(refusal["loc"][0]) if refusal["loc"] else ""
+        is_unknown_name = refusal["type"] == UNKNOWN_NAME_ERROR
+        stops_sending = field_name in SENDING_FIELDS
+        problems.append(
+            SettingProblem(
+                name=ENVIRONMENT_PREFIX + field_name.upper(),
+                reason=(
+                    "no setting has this name"
+                    if is_unknown_name
+                    else refusal["msg"].removeprefix(CHECK_MESSAGE_PREFIX)
+                ),
+                consequence=(
+                    "no game is sent"
+                    if stops_sending
+                    else "it is passed over"
+                    if is_unknown_name
+                    else "its default is used"
+                ),
+                stops_sending=stops_sending,
+            )
+        )
+    return tuple(problems)
