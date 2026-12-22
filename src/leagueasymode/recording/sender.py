@@ -37,6 +37,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final, Literal
@@ -81,6 +82,11 @@ HTTP_UNAUTHORIZED: Final = 401
 HTTP_FORBIDDEN: Final = 403
 HTTP_NOT_FOUND: Final = 404
 HTTP_TOO_MANY_REQUESTS: Final = 429
+# GitHub's documentation of the REST API's limits: at most 80 requests a minute that create
+# content, and a 403 or a 429 for the rest. The games fetched after weeks without the app are many
+# small files, which can go faster than that.
+MOST_FILES_A_MINUTE: Final = 60
+FILE_COUNT_SECONDS: Final = 60.0
 # What GitHub's 422 says when the file is already there: a file is replaced only with its "sha".
 # A 422 for anything else (content it cannot take) has put no file there.
 ALREADY_THERE_WORDS: Final = ("sha", "wasn't supplied")
@@ -315,6 +321,8 @@ class GameSender:
         self.build: Final = build
         self.setting_problem: Final = setting_problem
         self._round_lock: Final = asyncio.Lock()
+        # When each of the latest files was put, by the event loop's clock.
+        self._put_at_seconds: Final[deque[float]] = deque(maxlen=MOST_FILES_A_MINUTE)
 
     async def send_unsent(self) -> None:
         """Send every game not yet sent or withheld, recorded or fetched, and say how it went.
@@ -547,6 +555,7 @@ class GameSender:
         Raises:
             SendRefusedError: GitHub, or the way to it, would not take it.
         """
+        await self._wait_until_github_takes_another()
         file_name = repository_path.rpartition("/")[2]
         body = {"content": base64.b64encode(file_bytes).decode("ascii")}
         answer_status, answer = await self._ask_github(
@@ -572,6 +581,13 @@ class GameSender:
         if is_already_there:
             return False
         raise SendRefusedError(self._refusal_text(answer_status, repository_path))
+
+    async def _wait_until_github_takes_another(self) -> None:
+        """Wait while GitHub was given as many files in the last minute as it is given at most."""
+        loop = asyncio.get_running_loop()
+        if len(self._put_at_seconds) == self._put_at_seconds.maxlen:
+            await asyncio.sleep(self._put_at_seconds[0] + FILE_COUNT_SECONDS - loop.time())
+        self._put_at_seconds.append(loop.time())
 
     async def _ask_github(
         self,

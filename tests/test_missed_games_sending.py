@@ -6,10 +6,12 @@ import lzma
 from pathlib import Path
 from typing import Final
 
+import pytest
 from pydantic import JsonValue
 
 from leagueasymode.engine_status import StatusBoard
 from leagueasymode.missed_games import games_on_page, write_missed_game
+from leagueasymode.recording import sender
 from leagueasymode.recording.anonymize import anonymize_recording, is_anonymized_copy
 from leagueasymode.recording.file_format import (
     ClientResource,
@@ -206,3 +208,28 @@ def test_an_older_address_of_a_players_history_loses_its_number(tmp_path: Path) 
     strict_copy = anonymize_recording(kept_path, tmp_path / "strict.jsonl", is_strict=True)
     copy_text = lzma.decompress(strict_copy.read_bytes()).decode()
     assert not [identity for identity in history_identities() if identity in copy_text]
+
+
+async def test_a_long_round_gives_github_no_more_files_a_minute_than_it_takes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GitHub's documentation: at most 80 requests a minute that create content.
+    assert sender.MOST_FILES_A_MINUTE / sender.FILE_COUNT_SECONDS < 80 / 60
+    monkeypatch.setattr(sender, "MOST_FILES_A_MINUTE", 3)
+    monkeypatch.setattr(sender, "FILE_COUNT_SECONDS", 0.5)
+    recordings = tmp_path / "recordings"
+    games = [
+        PlayedGame(5210000001 + days, FIRST_GAME.created_at + datetime.timedelta(days=days))
+        for days in range(7)
+    ]
+    write_fetched(recordings, *games)
+    github = FakeGitHub()
+    await send_with(github, recordings, TOKEN, StatusBoard(home_directory=tmp_path))
+    assert len(github.puts) == 7
+    arrived_at_seconds = github.put_at_seconds
+    # Three at once, and from then on never four within the time.
+    assert arrived_at_seconds[2] - arrived_at_seconds[0] < 0.45
+    assert all(
+        later - earlier > 0.45
+        for earlier, later in zip(arrived_at_seconds, arrived_at_seconds[3:], strict=False)
+    )

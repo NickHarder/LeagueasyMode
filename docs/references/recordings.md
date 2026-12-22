@@ -320,7 +320,10 @@ status page sends a round at once. Only an anonymized copy is sent, as above, to
 history go after the recordings in the same round, by the same anonymizer, to
 `missed-games/<name>-anonymized.jsonl.xz`, and a round starts as soon as some were fetched. What was
 sent of them is in a `sent-games.json` of their own, in `missed-games/`: an older build refuses a
-log with a field it does not know, and would send every game again. A name the anonymizer could not
+log with a field it does not know, and would send every game again. After weeks without the app a
+round can hold many small files, so GitHub is given 60 a minute at most: it refuses more than 80 (its
+[limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), as a web
+search quoted them on 2026-12-22; not tried). A name the anonymizer could not
 remove no longer withholds a game (until 2026-10-29 it did, and the owner's game of 18:07 that day
 was held back that way); only a game that cannot be read, or an anonymized copy lying among the
 recordings, is withheld, and tried again only by the next build. A disk with no room for the copy

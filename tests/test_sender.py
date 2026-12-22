@@ -48,12 +48,15 @@ class FakeGitHub:
         self.already_there = already_there
         self.puts: dict[str, bytes] = {}
         self.authorizations: list[str] = []
+        # When each request to put a file came, in seconds.
+        self.put_at_seconds: list[float] = []
 
     def application(self) -> web.Application:
         application = web.Application()
 
         async def put_contents(request: web.Request) -> web.Response:
             self.authorizations.append(request.headers.get("Authorization", ""))
+            self.put_at_seconds.append(time.monotonic())
             if self.refused:
                 return web.json_response({"message": "Bad credentials"}, status=401)
             path = request.match_info["path"]
