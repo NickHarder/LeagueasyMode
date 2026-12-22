@@ -45,9 +45,10 @@ class SnowballTracker:
         # By who holds it, and in which of their two places.
         self._snowballs: Final[dict[tuple[PlayerKey, int], _Snowball]] = {}
         self._last_dash_seconds: Final[dict[PlayerKey, float]] = {}
-        # The snowballs whose dash the last answer showed: the champion and the spell's name, as
-        # the timers have them.
-        self._just_dashed_with: Final[set[tuple[str, str]]] = set()
+        # Those whose dash the last answer showed.
+        self._just_dashed: Final[set[PlayerKey]] = set()
+        # Whose snowball each mark is of, by the timer's id.
+        self._marked_enemies: Final[dict[str, PlayerKey]] = {}
 
     def with_every_name(self, snapshot: GameSnapshot) -> GameSnapshot:
         """Take in one answer, and return it with each enemy's blank snowball named.
@@ -58,7 +59,7 @@ class SnowballTracker:
         Returns:
             The answer; a snowball whose dash is open has the name it had before.
         """
-        self._just_dashed_with.clear()
+        self._just_dashed.clear()
         ally_team = snapshot.ally_team()
         game_time_seconds = snapshot.game_data.game_time_seconds
         named_players = [
@@ -85,6 +86,15 @@ class SnowballTracker:
         )
         return None if is_dash_open else self._last_dash_seconds.get(enemy_key)
 
+    def note_mark(self, timer: CooldownTimer, enemy: ScoreboardPlayer) -> None:
+        """Remember whose snowball a mark is of, so that their next dash shortens it.
+
+        Args:
+            timer: The mark's timer.
+            enemy: Whose snowball was marked.
+        """
+        self._marked_enemies[timer.cooldown_id] = player_key(enemy)
+
     def shortened(
         self, timers: list[CooldownTimer], game_time_seconds: float
     ) -> list[CooldownTimer]:
@@ -104,7 +114,7 @@ class SnowballTracker:
                     + SHARE_LEFT_BY_A_DASH * (timer.ready_at_game_time_seconds - game_time_seconds)
                 }
             )
-            if (timer.champion_name, timer.spell_name) in self._just_dashed_with
+            if self._marked_enemies.get(timer.cooldown_id) in self._just_dashed
             and timer.ready_at_game_time_seconds > game_time_seconds
             else timer
             for timer in timers
@@ -164,6 +174,6 @@ class SnowballTracker:
             and game_time_seconds - known.named_at_seconds < DASH_WINDOW_SECONDS
         ):
             self._last_dash_seconds[player_key(enemy)] = game_time_seconds
-            self._just_dashed_with.add((enemy.champion_name, spell.display_name))
+            self._just_dashed.add(player_key(enemy))
         self._snowballs[snowball_key] = _Snowball(spell, named_at_seconds=game_time_seconds)
         return spell

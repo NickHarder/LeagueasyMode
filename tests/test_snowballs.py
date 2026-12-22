@@ -17,15 +17,22 @@ from test_engine_gaps import ScriptedGame, engine_on
 
 # In ARAM the strip keeps the scoreboard's order: Zed is the third enemy listed.
 ZED_SLOT: Final = 3
+# Lux is the fifth.
+SECOND_ZED_SLOT: Final = 5
 # The patch's 80 seconds, by the 70 summoner spell haste of ARAM's map.
 SNOWBALL_COOLDOWN_SECONDS: Final = 80.0 * 100 / 170
 HIT_AT_SECONDS: Final = 600.0
 
 
 def aram_answer(
-    game_time_seconds: float, *, zed_snowball: str = "Mark", ally_snowball: str = "Mark"
+    game_time_seconds: float,
+    *,
+    zed_snowball: str = "Mark",
+    ally_snowball: str = "Mark",
+    second_zed_snowball: str | None = None,
 ) -> JsonValue:
-    """An answer in which an enemy and an ally on one champion have a snowball, named or blank."""
+    """An answer in which an enemy and an ally on one champion have a snowball, named or blank; a
+    second enemy too, in the place of Lux, when their snowball is given."""
 
     def in_aram(seed: PlayerSeed) -> PlayerSeed:
         if seed.champion_name == "Zed":
@@ -33,6 +40,10 @@ def aram_answer(
         if seed.champion_name == "Garen":
             return dataclasses.replace(
                 seed, champion_name="Zed", summoner_spells=("Flash", ally_snowball)
+            )
+        if seed.champion_name == "Lux" and second_zed_snowball is not None:
+            return dataclasses.replace(
+                seed, champion_name="Zed", summoner_spells=("Flash", second_zed_snowball)
             )
         return seed
 
@@ -182,6 +193,32 @@ async def test_an_allys_dash_shortens_no_mark_of_an_enemy() -> None:
     assert marked is not None
     await take_answers(engine, 2)
     assert ready_at(engine) == [marked.ready_at_game_time_seconds]
+
+
+@pytest.mark.parametrize("dashing_place", [0, 1])
+async def test_of_two_enemies_on_one_champion_only_the_one_who_dashed_is_back_sooner(
+    dashing_place: int,
+) -> None:
+    both_named = {"zed_snowball": "Mark", "second_zed_snowball": "Mark"}
+    one_blank = {**both_named, list(both_named)[dashing_place]: ""}
+    engine = await engine_on(
+        ScriptedGame(
+            [
+                aram_answer(599.5, **both_named),
+                aram_answer(600.0, **one_blank),
+                aram_answer(600.5, **both_named),
+            ]
+        )
+    )
+    marks = [engine.mark_cooldown(slot, "summoner") for slot in (ZED_SLOT, SECOND_ZED_SLOT)]
+    timers = [mark for mark in marks if mark is not None]
+    assert len({timer.cooldown_id for timer in timers}) == 2
+    await take_answers(engine, 2)
+    whole = 599.5 + SNOWBALL_COOLDOWN_SECONDS
+    cut = 600.5 + 0.75 * (SNOWBALL_COOLDOWN_SECONDS - 1.0)
+    assert ready_at(engine) == [
+        pytest.approx(cut if place == dashing_place else whole) for place in (0, 1)
+    ]
 
 
 async def test_a_spell_that_took_the_snowballs_place_is_not_named_after_it() -> None:

@@ -19,6 +19,7 @@ from leagueasymode.game_state import (
     SummonerSpell,
     champion_alias_of,
 )
+from leagueasymode.inference.gold import SAME_CHAMPION_SEPARATOR
 from leagueasymode.inference.objectives import HOWLING_ABYSS_MAP_NUMBER
 from leagueasymode.inference.roles import assign_roles
 from leagueasymode.inference.snowballs import (
@@ -117,7 +118,8 @@ def marked_cooldown(
         enemy_slot: The enemy's place in the strip, from 1 (`enemies_in_strip_order`).
         spell: "flash", "summoner" for their other summoner spell, or "ultimate".
         patch_stats: The patch's cooldowns; None while unknown.
-        snowballs: What was seen of the enemies' snowballs this game; None when nothing was.
+        snowballs: What was seen of the enemies' snowballs this game, told of a snowball's mark;
+            None when nothing was.
 
     Returns:
         The timer, or None when there is no such enemy or the patch's cooldowns are unknown.
@@ -155,8 +157,8 @@ def marked_cooldown(
         last_dash_seconds is not None
         and marked_at_seconds - last_dash_seconds < dashed_cooldown_seconds
     )
-    return CooldownTimer(
-        cooldown_id=f"{enemy.champion_name}-{spell}-{marked_at_seconds:.1f}",
+    timer = CooldownTimer(
+        cooldown_id=_cooldown_id(enemy, spell, marked_at_seconds),
         champion_name=enemy.champion_name,
         spell=spell,
         spell_name=summoner_spell.display_name,
@@ -167,6 +169,25 @@ def marked_cooldown(
         ready_at_game_time_seconds=marked_at_seconds
         + (dashed_cooldown_seconds if is_dash_of_this_mark else cooldown_seconds),
     )
+    if snowballs is not None and summoner_spell.spell_id() == SNOWBALL_SPELL_ID:
+        snowballs.note_mark(timer, enemy)
+    return timer
+
+
+def _cooldown_id(enemy: ScoreboardPlayer, spell: MarkedSpell, marked_at_seconds: float) -> str:
+    """Return what tells one mark from every other.
+
+    Args:
+        enemy: The enemy marked.
+        spell: The spell marked.
+        marked_at_seconds: The game time of the mark.
+
+    Returns:
+        Such as "Zed-flash-600.0"; "Zed#2-flash-600.0" for their team's second Zed.
+    """
+    place = enemy.same_champion_place
+    place_text = f"{SAME_CHAMPION_SEPARATOR}{place}" if place > 1 else ""
+    return f"{enemy.champion_name}{place_text}-{spell}-{marked_at_seconds:.1f}"
 
 
 def running_cooldowns(timers: list[CooldownTimer], game_time_seconds: float) -> list[CooldownTimer]:
@@ -213,7 +234,7 @@ def _ultimate_timer(
     base_cooldown_seconds = cooldowns_by_rank[min(rank, len(cooldowns_by_rank)) - 1]
     ability_haste = sum(haste.ability_haste for haste in item_hastes)
     return CooldownTimer(
-        cooldown_id=f"{enemy.champion_name}-ultimate-{marked_at_seconds:.1f}",
+        cooldown_id=_cooldown_id(enemy, "ultimate", marked_at_seconds),
         champion_name=enemy.champion_name,
         spell="ultimate",
         spell_name=ULTIMATE_NAME,
