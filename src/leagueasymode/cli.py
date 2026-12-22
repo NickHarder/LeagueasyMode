@@ -100,6 +100,7 @@ from leagueasymode.roast.end_of_game import quick_game_roast
 from leagueasymode.roast.last_game import LastGameRoast, last_game_roast, roast_path_beside
 from leagueasymode.scoring import (
     RecordedGame,
+    counts_toward_thresholds,
     fight_samples,
     read_recorded_game,
     score_game,
@@ -600,7 +601,17 @@ def _thresholds(
             for recording_path in recording_paths
         )
     ]
-    scored_games = [score_game(game, patch_stats) for game, patch_stats in games]
+    # A remake or a Practice Tool game is no game to set a threshold from, or to count as one.
+    counted_games = [
+        (game, patch_stats) for game, patch_stats in games if counts_toward_thresholds(game)
+    ]
+    left_out_count = len(games) - len(counted_games)
+    if left_out_count:
+        print(  # noqa: T201 - the command's output
+            f"{left_out_count} of {len(games)} recordings left out: remakes and Practice Tool "
+            "games set no threshold"
+        )
+    scored_games = [score_game(game, patch_stats) for game, patch_stats in counted_games]
     proposed = proposed_thresholds(scored_games)
     if not proposed:
         game_counts = Counter(score.estimator for scores in scored_games for score in scores)
