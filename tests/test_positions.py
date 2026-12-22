@@ -111,6 +111,22 @@ def test_once_the_lanes_open_a_player_leaves_the_lane_they_began_in() -> None:
     assert late.away_chance > 0.8
 
 
+def test_in_swiftplay_the_lanes_open_sooner() -> None:
+    # At 12:00 a bottom laner of a past Swiftplay game is in the bottom lane 42% of the time, one
+    # of a standard game 65%; at 16:00, 24% and 53%.
+    def away_chance(game_time_seconds: float, game_mode: str) -> float:
+        state = compute_overlay_state(
+            all_game_data(game_time_seconds, game_mode=game_mode), clue_tracker=ClueTracker()
+        )
+        location = next(card for card in state.players if card.champion_name == "Caitlyn").location
+        assert location is not None
+        return location.away_chance
+
+    assert away_chance(600.0, "SWIFTPLAY") == away_chance(600.0, "CLASSIC") < 0.35
+    assert away_chance(720.0, "CLASSIC") < 0.35 < 0.55 < away_chance(720.0, "SWIFTPLAY") < 0.65
+    assert away_chance(960.0, "CLASSIC") < 0.65 < 0.8 < away_chance(960.0, "SWIFTPLAY")
+
+
 def test_a_region_weighs_the_same_however_many_points_the_map_gives_it() -> None:
     # With the whole map in reach, the chance of a region is the share of time spent there.
     chances = point_chances(

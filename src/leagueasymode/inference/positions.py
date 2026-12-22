@@ -45,6 +45,9 @@ SHARED_REGIONS: Final = (
 )
 # When the laning phase ends, and when the teams mostly move together: the rows' three stages.
 PHASE_ENDS_SECONDS: Final = (840.0, 1260.0)
+# Swiftplay gets there sooner. Ends chosen on one half of the 123 past Swiftplay games score, on the
+# other, a Brier of 0.187 and 0.192 for a laner being away; the standard game's 0.207 and 0.206.
+SWIFTPLAY_PHASE_ENDS_SECONDS: Final = (660.0, 900.0)
 # The percentage of their living time a player of each role spends in each region: until 14:00,
 # until 21:00, and after. Counted over 171,692 positions, one a minute, in the timelines of 693
 # past Rift games of the recordings, the recorded games themselves left out.
@@ -151,6 +154,7 @@ def position_estimate(
     move_speed: float,
     game_time_seconds: float,
     ally_team: str,
+    is_swiftplay: bool = False,
     seen_at_seconds: float | None = None,
     four_minute_sides: FourMinuteSides | None = None,
     rules: PositionRules = POSITION_RULES,
@@ -164,6 +168,7 @@ def position_estimate(
         move_speed: Their move speed, in game units a second.
         game_time_seconds: The game's clock.
         ally_team: The team of the player on this machine, to put regions in their words.
+        is_swiftplay: Whether the game is Swiftplay, whose lanes open sooner.
         seen_at_seconds: When the other team last saw them (`sightings.py`), which names no place
             but ends the time they were unseen; None when unknown.
         four_minute_sides: Where their past jungle games found them at 4:00; None when unknown.
@@ -185,6 +190,7 @@ def position_estimate(
         clues,
         move_speed=move_speed,
         game_time_seconds=game_time_seconds,
+        is_swiftplay=is_swiftplay,
         four_minute_sides=four_minute_sides,
         rules=rules,
     )
@@ -234,6 +240,7 @@ def point_chances(
     *,
     move_speed: float,
     game_time_seconds: float,
+    is_swiftplay: bool = False,
     four_minute_sides: FourMinuteSides | None = None,
     rules: PositionRules = POSITION_RULES,
 ) -> dict[str, float]:
@@ -245,6 +252,7 @@ def point_chances(
         clues: Their clues so far, oldest first.
         move_speed: Their move speed, in game units a second.
         game_time_seconds: The game's clock.
+        is_swiftplay: Whether the game is Swiftplay, whose lanes open sooner.
         four_minute_sides: Where a jungler's past games found them at 4:00, which weighs the
             halves of the map from 3:00 to 5:00; None when unknown.
         rules: How far a champion may have gone.
@@ -276,7 +284,7 @@ def point_chances(
         if four_minute_sides is not None and is_four_minute_habit_on
         else {}
     )
-    region_weights = _region_weights(role, team, game_time_seconds)
+    region_weights = _region_weights(role, team, game_time_seconds, is_swiftplay=is_swiftplay)
     reachable_weights = {
         name: region_weights[RIFT_MAP.points[name].region]
         * _half_weight(RIFT_MAP.points[name].region, half_weights)
@@ -405,7 +413,9 @@ def _half_weight(region: str, half_weights: Mapping[str, float]) -> float:
     return half_weights.get(half, 1.0) if half is not None else 1.0
 
 
-def _region_weights(role: str, team: str, game_time_seconds: float) -> dict[str, float]:
+def _region_weights(
+    role: str, team: str, game_time_seconds: float, *, is_swiftplay: bool
+) -> dict[str, float]:
     """Return how much each of a region's points weighs for a player of a role and team.
 
     A region's share of the role's time is spread over its points, so that a region does not weigh
@@ -415,11 +425,13 @@ def _region_weights(role: str, team: str, game_time_seconds: float) -> dict[str,
         role: Their role; empty when unknown, when the five roles' shares are averaged.
         team: Their team.
         game_time_seconds: The game's clock.
+        is_swiftplay: Whether the game is Swiftplay, whose lanes open sooner.
 
     Returns:
         The weight of one point, by region.
     """
-    phase = sum(game_time_seconds >= end for end in PHASE_ENDS_SECONDS)
+    phase_ends = SWIFTPLAY_PHASE_ENDS_SECONDS if is_swiftplay else PHASE_ENDS_SECONDS
+    phase = sum(game_time_seconds >= end for end in phase_ends)
     known_roles = [role] if role in ROLE_REGION_SHARES else list(ROLE_REGION_SHARES)
     rows = [ROLE_REGION_SHARES[known_role][phase] for known_role in known_roles]
     return {

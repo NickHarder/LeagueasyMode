@@ -1462,6 +1462,7 @@ def _position_estimates(
             move_speed=DEFAULT_MOVE_SPEED,
             game_time_seconds=snapshot.game_data.game_time_seconds,
             ally_team=snapshot.ally_team(),
+            is_swiftplay=snapshot.game_data.is_swiftplay,
             four_minute_sides=(
                 game_record.record.four_minute_sides
                 if (game_record := player_records.get(player_key(player))) is not None
