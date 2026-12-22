@@ -90,9 +90,17 @@ async def test_each_part_shows_its_state_in_words() -> None:
         await expect(game_row.locator(".status-detail")).to_have_text(
             "Answering: CLASSIC on map 11, 12:34 in, 10 players"
         )
-        # The game, the client, the patch, the lookups, the recording, the timeline, the scoring,
-        # League's settings, the models, the tuning, the sending of games and the errors.
-        await expect(page.locator(".status-part")).to_have_count(12)
+        # The game, the client, the patch, the lookups, the recording, the timeline, the missed
+        # games, the scoring, League's settings, the models, the tuning, the sending of games and
+        # the errors.
+        await expect(page.locator(".status-part")).to_have_count(13)
+        # The missed games come right after the timeline.
+        missed_row = page.locator(".status-part[data-key='timeline'] + .status-part")
+        await expect(missed_row).to_have_attribute("data-key", "missed")
+        await expect(missed_row).to_contain_text("Missed games")
+        await expect(missed_row.locator(".status-detail")).to_have_text(
+            "Looked for once the League client runs"
+        )
         await expect(page.locator(".status-part[data-key='tuning'] .status-detail")).to_have_text(
             "Read when the engine starts"
         )

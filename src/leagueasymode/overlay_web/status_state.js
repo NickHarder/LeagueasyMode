@@ -10,6 +10,7 @@ export const PART_KEYS = [
     "players",
     "recording",
     "timeline",
+    "missed",
     "scoring",
     "settings",
     "models",

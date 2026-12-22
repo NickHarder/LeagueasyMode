@@ -19,20 +19,34 @@ back the list goes. Any other answer than the one looked for fetches nothing, an
 again later.
 """
 
+import asyncio
 import datetime
+import enum
+import json
 import logging
 import lzma
 import re
+import urllib.parse
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from pydantic import Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from leagueasymode import __version__
 from leagueasymode.atomic_write import write_whole
+from leagueasymode.engine_status import PartState, StatusBoard, utc_now
+from leagueasymode.game_api import GameApiClient
 from leagueasymode.game_state import RiotPayloadModel
+from leagueasymode.league_client import ClientConnector, LeagueClient
+from leagueasymode.recorder import (
+    GAME_DETAILS_PATH_TEMPLATE,
+    TIMELINE_PATH_TEMPLATE,
+    sleep_unless_stopped,
+)
 from leagueasymode.recording.file_format import (
     COMPRESSED_SUFFIX,
     FORMAT_VERSION,
@@ -41,7 +55,10 @@ from leagueasymode.recording.file_format import (
     RecordingEnded,
     RecordingStarted,
 )
+from leagueasymode.recording.resend import games_text
 from leagueasymode.recording.sender import (
+    DISK_FULL_ERROR_NUMBERS,
+    MISSED_GAMES_FOLDER,
     SENT_LOG_NAME,
     finished_recordings,
     read_sent_log,
@@ -61,8 +78,43 @@ REASON_FETCHED: Final = "fetched from the match history: the game was played wit
 # The year 3000 and a day: a number past either is no time of creation, or no duration in seconds.
 LATEST_CREATION_MILLISECONDS: Final = 32_503_680_000_000
 LONGEST_GAME_SECONDS: Final = 86_400
+CURRENT_SUMMONER_PATH: Final = "/lol-summoner/v1/current-summoner"
+# In the place of a PUUID in the path of the match history: the player the client is signed in as.
+CURRENT_SUMMONER_NAME: Final = "current-summoner"
+# The client takes the last index in, and gives 21 games for this; what it gave says where the
+# next page starts.
+HISTORY_PAGE_PATH_TEMPLATE: Final = (
+    "/lol-match-history/v1/products/lol/{player}/matches?begIndex={first_index}"
+    "&endIndex={last_index}"
+)
+GAMES_A_PAGE: Final = 20
+# A catch-up fetches no more games than this; the others wait for the next.
+MOST_GAMES_AT_ONCE: Final = 200
+# A client that gives no details of this many games in a row is asked for no more this time.
+MOST_REFUSALS_IN_A_ROW: Final = 5
+# In the fetched games' folder: since when games are looked for, and the timelines refused once.
+CATCH_UP_LOG_NAME: Final = "catch-up.json"
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class MissedGamesTimings:
+    """How often the League client is looked for, and how gently it is asked."""
+
+    # How often to look whether the client runs, and whether a game does.
+    look_seconds: float = 60.0
+    # The pause between two questions, which are asked one at a time.
+    question_pause_seconds: float = 1.0
+    # The wait before a client that gave no list of games is asked again, as one still starting.
+    soon_again_seconds: float = 60.0
+    # The wait before what the client did not give of some games is asked for again.
+    later_again_seconds: float = 600.0
+    # Each wait is twice the one before while nothing more comes, up to this.
+    longest_wait_seconds: float = 3600.0
+
+
+MISSED_GAMES_TIMINGS: Final = MissedGamesTimings()
 
 
 class ListedGame(RiotPayloadModel):
@@ -253,3 +305,644 @@ def write_missed_game(
     kept_path = missed_directory / (missed_game_stem(game) + COMPRESSED_SUFFIX)
     write_whole(kept_path, lzma.compress(file_text.encode(), preset=XZ_PRESET))
     return kept_path
+
+
+class CatchUpLog(BaseModel):
+    """What one start of the app leaves for the next, beside the fetched games."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # When games were first looked for by a player who had no recording: none before is fetched.
+    looked_since: datetime.datetime | None = None
+    # The missed games, by name, whose timeline the client refused once.
+    timelines_refused: list[str] = Field(default_factory=list)
+
+
+class _End(enum.Enum):
+    """How a catch-up ended, or what cut it short."""
+
+    # Every game missed is fetched.
+    FINISHED = enum.auto()
+    # The client gave no list of games.
+    NO_HISTORY = enum.auto()
+    # The client did not give all of it, or there were more games than are fetched at once.
+    INCOMPLETE = enum.auto()
+    # What was fetched could not be written.
+    NOT_WRITTEN = enum.auto()
+    GAME_STARTED = enum.auto()
+    CLIENT_GONE = enum.auto()
+    STOP_REQUESTED = enum.auto()
+
+
+class _CutShortError(Exception):
+    """A catch-up cannot ask any more now: a game started, the client is gone, or a stop came."""
+
+    def __init__(self, end: _End) -> None:
+        """Keep what cut it short.
+
+        Args:
+            end: What did.
+        """
+        super().__init__(end.name)
+        self.end: Final = end
+
+
+class _Questions:
+    """Asks the League client one question at a time, with a pause between two, and in no game."""
+
+    def __init__(
+        self,
+        client: LeagueClient,
+        game_api: GameApiClient,
+        pause_seconds: float,
+        stop_requested: asyncio.Event,
+    ) -> None:
+        """Keep whom to ask, and when not to.
+
+        Args:
+            client: The League client.
+            game_api: The game's API, which says whether a game runs.
+            pause_seconds: The pause between two questions.
+            stop_requested: Set to stop.
+        """
+        self.client: Final = client
+        self.game_api: Final = game_api
+        self.pause_seconds: Final = pause_seconds
+        self.stop_requested: Final = stop_requested
+        self._has_asked = False
+
+    async def ask(self, path: str) -> JsonValue | None:
+        """Ask for one resource of the client.
+
+        Args:
+            path: The resource's path.
+
+        Returns:
+            The answer, or None when the client is there and gave none.
+
+        Raises:
+            _CutShortError: A stop is requested, a game runs, or the client is not there any more.
+        """
+        if self._has_asked:
+            await sleep_unless_stopped(self.pause_seconds, self.stop_requested)
+        if self.stop_requested.is_set():
+            raise _CutShortError(_End.STOP_REQUESTED)
+        if await is_a_game_there(self.game_api):
+            raise _CutShortError(_End.GAME_STARTED)
+        self._has_asked = True
+        answer = await self.client.get_json(path)
+        if self.client.is_gone:
+            raise _CutShortError(_End.CLIENT_GONE)
+        return answer
+
+
+async def is_a_game_there(game_api: GameApiClient) -> bool:
+    """Return whether a game runs on this machine, one that loads or has just ended included.
+
+    Args:
+        game_api: The game's API.
+
+    Returns:
+        Whether anything listens on the game's port.
+    """
+    if await game_api.fetch_all_game_data() is not None:
+        return True
+    no_answer = game_api.last_no_answer
+    return no_answer is None or not no_answer.is_nothing_there
+
+
+@dataclass
+class _CatchUp:
+    """How far one catch-up has come."""
+
+    # Games created before this are not missed.
+    since: datetime.datetime
+    # The names of the games fetched before, by this start of the app or an earlier one.
+    fetched_before: frozenset[str]
+    # The games to fetch now; None until the match history has been read.
+    to_fetch_count: int | None = None
+    fetched_count: int = 0
+    # The earliest game the client listed, when its list ended later than `since`.
+    earliest_listed_at: datetime.datetime | None = None
+    # Whether a page of the list did not come, so that the list may go on.
+    is_page_missing: bool = False
+    # Whether more games are missed than are fetched at once.
+    is_capped: bool = False
+
+
+class MissedGamesFetcher:
+    """Fetches the games played without the app, once for each start of the League client."""
+
+    def __init__(
+        self,
+        recordings_directory: Path,
+        connect_to_client: ClientConnector,
+        game_api: GameApiClient,
+        *,
+        send_games: Callable[[], Awaitable[None]],
+        status: StatusBoard,
+        timings: MissedGamesTimings = MISSED_GAMES_TIMINGS,
+        clock: Callable[[], datetime.datetime] = utc_now,
+    ) -> None:
+        """Keep where the games are, and whom to ask.
+
+        Args:
+            recordings_directory: The recordings' folder.
+            connect_to_client: Finds the League client, or returns None when it is not running.
+            game_api: The game's API, which says whether a game runs.
+            send_games: Starts a round of sending, once games were fetched.
+            status: Told how it stands.
+            timings: How often to look, and how gently to ask.
+            clock: Returns the time now, in UTC.
+        """
+        self.recordings_directory: Final = recordings_directory
+        self.missed_directory: Final = recordings_directory / MISSED_GAMES_FOLDER
+        self.connect_to_client: Final = connect_to_client
+        self.game_api: Final = game_api
+        self.send_games: Final = send_games
+        self.status: Final = status
+        self.timings: Final = timings
+        self.clock: Final = clock
+        # The address and the password of the client last found, which a new start of it changes.
+        self._client_key: tuple[str, str] | None = None
+        # How the last catch-up with that client ended; None before there was one.
+        self._last_end: _End | None = None
+        # When that client is asked again, by the event loop's clock, and how long that wait is.
+        self._next_try_at_seconds = 0.0
+        self._wait_seconds = 0.0
+        # How often each game, by name, did not come: those that never do are asked for last.
+        self._refusal_counts: Final[Counter[str]] = Counter()
+        self._is_start_kept = False
+        # What was said last: it is said and logged once, however often it is looked again.
+        self._last_detail = ""
+
+    async def run(self, stop_requested: asyncio.Event) -> None:
+        """Look for the League client about once a minute, and catch up when it is found anew.
+
+        Args:
+            stop_requested: Set to stop; the question being asked is seen out.
+        """
+        while not stop_requested.is_set():
+            try:
+                await self._look_once(stop_requested)
+            except OSError as error:
+                self._note_not_written(error)
+            await sleep_unless_stopped(self.timings.look_seconds, stop_requested)
+
+    async def _look_once(self, stop_requested: asyncio.Event) -> None:
+        """Catch up if the client is there, no game is, and it was not done with this client.
+
+        Args:
+            stop_requested: Set to stop.
+
+        Raises:
+            OSError: The first start could not be written down.
+        """
+        if not self._is_start_kept:
+            await asyncio.to_thread(self._start_of_the_search)
+            self._is_start_kept = True
+        client = await self.connect_to_client()
+        if client is None:
+            return
+        client_key = (client.base_url, client.authorization_header)
+        if client_key != self._client_key:
+            self._client_key = client_key
+            self._last_end = None
+            self._next_try_at_seconds = 0.0
+            self._wait_seconds = 0.0
+        now_seconds = asyncio.get_running_loop().time()
+        if self._last_end is _End.FINISHED or now_seconds < self._next_try_at_seconds:
+            return
+        if await is_a_game_there(self.game_api):
+            # What a game cut short has said how far it came, and that it goes on after the game.
+            if self._last_end is not _End.GAME_STARTED:
+                self._note("waiting", "Looked for after this game")
+            return
+        await self._catch_up_with(client, stop_requested)
+
+    async def _catch_up_with(self, client: LeagueClient, stop_requested: asyncio.Event) -> None:
+        """Fetch what is missed, say how it went, and send what was fetched.
+
+        Args:
+            client: The League client.
+            stop_requested: Set to stop.
+
+        Raises:
+            OSError: The first search could not be written down.
+        """
+        catch_up = _CatchUp(
+            since=await asyncio.to_thread(self._start_of_the_search),
+            fetched_before=await asyncio.to_thread(fetched_stems, self.missed_directory),
+        )
+        questions = _Questions(
+            client, self.game_api, self.timings.question_pause_seconds, stop_requested
+        )
+        try:
+            end = await self._fetch_missed_games(catch_up, questions)
+        except _CutShortError as cut_short:
+            end = cut_short.end
+        except OSError as error:
+            end = _End.NOT_WRITTEN
+            self._note_not_written(error)
+        self._note_end(catch_up, end)
+        self._plan_next_try(catch_up, end)
+        self._last_end = end
+        if catch_up.fetched_count and end not in {_End.GAME_STARTED, _End.STOP_REQUESTED}:
+            await self.send_games()
+
+    async def _fetch_missed_games(self, catch_up: _CatchUp, questions: _Questions) -> _End:
+        """Read the match history, and fetch each game of it that was not recorded.
+
+        Args:
+            catch_up: Told how far it comes.
+            questions: Asks the client.
+
+        Returns:
+            How it ended.
+
+        Raises:
+            _CutShortError: Nothing more can be asked now.
+            OSError: What was fetched could not be written.
+        """
+        player_name = await self._player_in_paths(questions)
+        self._note("waiting", "Looking through the League client's match history")
+        missed = await self._missed_in_history(catch_up, questions, player_name)
+        if missed is None:
+            return _End.NO_HISTORY
+        games_to_fetch = sorted(
+            missed,
+            key=lambda game: (self._refusal_counts[missed_game_stem(game)], game.created_at),
+        )[:MOST_GAMES_AT_ONCE]
+        catch_up.is_capped = len(missed) > len(games_to_fetch)
+        catch_up.to_fetch_count = len(games_to_fetch)
+        refused_in_a_row = 0
+        for game in games_to_fetch:
+            self._note(
+                "waiting",
+                f"Fetching the games played without the app: {catch_up.fetched_count} of "
+                f"{catch_up.to_fetch_count} so far",
+            )
+            details_path = GAME_DETAILS_PATH_TEMPLATE.format(game_id=game.game_id)
+            details = await questions.ask(details_path)
+            if not _is_whole_game(details, game):
+                self._refusal_counts[missed_game_stem(game)] += 1
+                refused_in_a_row += 1
+                if refused_in_a_row >= MOST_REFUSALS_IN_A_ROW:
+                    break
+                continue
+            refused_in_a_row = 0
+            if await self._keep_with_timeline(questions, game, (details_path, details)):
+                catch_up.fetched_count += 1
+        is_all_there = not catch_up.is_capped and not catch_up.is_page_missing
+        is_all_fetched = catch_up.fetched_count == catch_up.to_fetch_count
+        return _End.FINISHED if is_all_there and is_all_fetched else _End.INCOMPLETE
+
+    async def _player_in_paths(self, questions: _Questions) -> str:
+        """Return what stands for the player here in the path of the match history.
+
+        Args:
+            questions: Asks the client.
+
+        Returns:
+            Their PUUID, or the client's own word for them when it does not give one.
+        """
+        summoner = await questions.ask(CURRENT_SUMMONER_PATH)
+        puuid = summoner.get("puuid") if isinstance(summoner, dict) else None
+        if isinstance(puuid, str) and puuid:
+            return urllib.parse.quote(puuid, safe="")
+        return CURRENT_SUMMONER_NAME
+
+    async def _missed_in_history(
+        self,
+        catch_up: _CatchUp,
+        questions: _Questions,
+        player_name: str,
+    ) -> list[ListedGame] | None:
+        """Read the match history page by page, and return the games in it that were missed.
+
+        The reading ends at a page that brings no new game, at one whose games are all older than
+        the search goes back, or once more games are missed than are fetched at once.
+
+        Args:
+            catch_up: Told how far the history goes back.
+            questions: Asks the client.
+            player_name: What stands for the player in the path.
+
+        Returns:
+            The games neither recorded nor fetched, the earliest first; None when the client gave
+            no list of games.
+        """
+        since = catch_up.since
+        starts = await asyncio.to_thread(recorded_starts, self.recordings_directory)
+        games_by_id: dict[int, ListedGame] = {}
+        missed: list[ListedGame] = []
+        given_count = 0
+        while len(missed) <= MOST_GAMES_AT_ONCE:
+            page = games_on_page(
+                await questions.ask(
+                    HISTORY_PAGE_PATH_TEMPLATE.format(
+                        player=player_name,
+                        first_index=given_count,
+                        last_index=given_count + GAMES_A_PAGE,
+                    )
+                )
+            )
+            catch_up.is_page_missing = page is None
+            new_games = [game for game in page or [] if game.game_id not in games_by_id]
+            if not new_games:
+                earliest_at = min((game.created_at for game in games_by_id.values()), default=since)
+                catch_up.earliest_listed_at = earliest_at if earliest_at > since else None
+                break
+            given_count += len(page or [])
+            games_by_id.update((game.game_id, game) for game in new_games)
+            missed = [
+                game
+                for game in missed_games(list(games_by_id.values()), starts, since)
+                if missed_game_stem(game) not in catch_up.fetched_before
+            ]
+            if all(game.created_at < since for game in new_games):
+                break
+        return missed if games_by_id else None
+
+    async def _keep_with_timeline(
+        self, questions: _Questions, game: ListedGame, details: tuple[str, JsonValue]
+    ) -> bool:
+        """Ask for a game's timeline, and keep the game, without it once it was refused twice.
+
+        Args:
+            questions: Asks the client.
+            game: The game.
+            details: The path of the game's own answer, and that answer.
+
+        Returns:
+            Whether the game was kept; if not, it is left for the next time.
+
+        Raises:
+            _CutShortError: Nothing more can be asked now.
+            OSError: The game could not be written.
+        """
+        stem = missed_game_stem(game)
+        timeline_path = TIMELINE_PATH_TEMPLATE.format(game_id=game.game_id)
+        timeline = await questions.ask(timeline_path)
+        has_timeline = isinstance(timeline, dict) and isinstance(timeline.get("frames"), list)
+        if not has_timeline and not await asyncio.to_thread(self._was_refused_before, stem):
+            self._refusal_counts[stem] += 1
+            return False
+        answers = [details, (timeline_path, timeline)] if has_timeline else [details]
+        await asyncio.to_thread(
+            write_missed_game, self.missed_directory, game, answers, self.clock()
+        )
+        logger.info(
+            "fetched %s from the match history%s",
+            stem,
+            "" if has_timeline else " without its timeline, refused twice",
+        )
+        return True
+
+    def _start_of_the_search(self) -> datetime.datetime:
+        """Return since when games are looked for: the first recording, or the first search.
+
+        A player who had no recording when games were first looked for has none fetched from
+        before then; that time is written down, for the next start of the app.
+
+        Returns:
+            The time.
+
+        Raises:
+            OSError: It could not be written down.
+        """
+        log_path = self.missed_directory / CATCH_UP_LOG_NAME
+        catch_up_log = _read_catch_up_log(log_path)
+        known_starts = recorded_starts(self.recordings_directory)
+        if catch_up_log.looked_since is not None:
+            return min([catch_up_log.looked_since, *known_starts])
+        if known_starts:
+            return known_starts[0]
+        first_look_at = self.clock()
+        _write_catch_up_log(
+            log_path, catch_up_log.model_copy(update={"looked_since": first_look_at})
+        )
+        return first_look_at
+
+    def _was_refused_before(self, stem: str) -> bool:
+        """Return whether the client refused a game's timeline before, noting that it did now.
+
+        Args:
+            stem: The game's name.
+
+        Returns:
+            Whether this is the second time at least, by this start of the app or an earlier one.
+
+        Raises:
+            OSError: It could not be written down.
+        """
+        log_path = self.missed_directory / CATCH_UP_LOG_NAME
+        catch_up_log = _read_catch_up_log(log_path)
+        if stem in catch_up_log.timelines_refused:
+            return True
+        timelines_refused = [*catch_up_log.timelines_refused, stem]
+        _write_catch_up_log(
+            log_path, catch_up_log.model_copy(update={"timelines_refused": timelines_refused})
+        )
+        return False
+
+    def _plan_next_try(self, catch_up: _CatchUp, end: _End) -> None:
+        """Say when the same client is asked again: ever later while nothing more comes.
+
+        Args:
+            catch_up: How far the catch-up came.
+            end: How it ended.
+        """
+        if catch_up.fetched_count:
+            self._wait_seconds = 0.0
+        first_wait_seconds = {
+            _End.NO_HISTORY: self.timings.soon_again_seconds,
+            _End.INCOMPLETE: self.timings.later_again_seconds,
+            _End.NOT_WRITTEN: self.timings.later_again_seconds,
+        }.get(end)
+        if first_wait_seconds is None:
+            return
+        self._wait_seconds = min(
+            max(self._wait_seconds * 2, first_wait_seconds), self.timings.longest_wait_seconds
+        )
+        self._next_try_at_seconds = asyncio.get_running_loop().time() + self._wait_seconds
+
+    def _note_end(self, catch_up: _CatchUp, end: _End) -> None:
+        """Say on the status page how a catch-up went.
+
+        Args:
+            catch_up: How far it came.
+            end: How it ended.
+        """
+        if end in {_End.STOP_REQUESTED, _End.NOT_WRITTEN}:
+            # The engine is on its way out; what could not be written was said with its reason.
+            return
+        if end is _End.NO_HISTORY:
+            self._note(
+                "waiting", "The League client did not give your match history: asked again later"
+            )
+            return
+        if catch_up.to_fetch_count is None:
+            # A crashed client's lockfile stays, and is tried every minute: what was said of the
+            # games still to fetch holds.
+            if end is not self._last_end:
+                self._note(
+                    "waiting",
+                    "Looked for after this game"
+                    if end is _End.GAME_STARTED
+                    else "Looked for once the League client runs again",
+                )
+            return
+        fetched_count = len(catch_up.fetched_before) + catch_up.fetched_count
+        left_count = catch_up.to_fetch_count - catch_up.fetched_count
+        if catch_up.is_capped:
+            self._note(
+                "waiting",
+                f"Fetched {games_text(fetched_count)} played without the app; no more than "
+                f"{MOST_GAMES_AT_ONCE} are fetched at once, and the others come later",
+            )
+        elif left_count:
+            self._note("waiting", _left_text(fetched_count, left_count, end))
+        else:
+            self._note(
+                "ok" if end is _End.FINISHED else "waiting",
+                _caught_up_text(catch_up, fetched_count, self.clock()),
+            )
+
+    def _note_not_written(self, error: OSError) -> None:
+        """Say that the folder of the fetched games could not be written to.
+
+        Args:
+            error: What the system answered.
+        """
+        reason = (
+            "the disk is full" if error.errno in DISK_FULL_ERROR_NUMBERS else type(error).__name__
+        )
+        self._note(
+            "problem", f"Could not write to the missed games' folder ({reason}): tried again later"
+        )
+
+    def _note(self, state: PartState, detail: str) -> None:
+        """Say how the missed games stand on the status page, and in the log, once.
+
+        Args:
+            state: The part's state.
+            detail: What to say; it names no player.
+        """
+        if detail == self._last_detail:
+            return
+        self._last_detail = detail
+        logger.info("missed games: %s", detail)
+        self.status.set_part("missed", state, detail)
+
+
+def _is_whole_game(details: JsonValue, game: ListedGame) -> bool:
+    """Return whether an answer is a missed game's own, with its players.
+
+    Args:
+        details: The client's answer, or None when there was none.
+        game: The game asked for.
+
+    Returns:
+        Whether it is.
+    """
+    return (
+        isinstance(details, dict)
+        and details.get("gameId") == game.game_id
+        and isinstance(details.get("participants"), list)
+        and bool(details["participants"])
+    )
+
+
+def _left_text(fetched_count: int, left_count: int, end: _End) -> str:
+    """Say how many games were fetched, and when the others are.
+
+    Args:
+        fetched_count: The games fetched so far.
+        left_count: The games left.
+        end: Why they are left.
+
+    Returns:
+        The line for the status page.
+    """
+    left_games = (
+        f"{left_count} more"
+        if fetched_count
+        else f"{games_text(left_count)} played without the app"
+    )
+    verb = "is" if left_count == 1 else "are"
+    if end is _End.GAME_STARTED:
+        left_text = f"{left_games} {verb} fetched after this game"
+    elif end is _End.CLIENT_GONE:
+        left_text = f"{left_games} {verb} fetched once the League client runs again"
+    else:
+        left_text = f"the League client did not give {left_games}: asked for again later"
+    if fetched_count:
+        return f"Fetched {games_text(fetched_count)} played without the app; {left_text}"
+    return left_text[0].upper() + left_text[1:]
+
+
+def _caught_up_text(catch_up: _CatchUp, fetched_count: int, now: datetime.datetime) -> str:
+    """Say that no missed game is left to fetch, of those the client lists.
+
+    Args:
+        catch_up: The catch-up.
+        fetched_count: The games fetched, by every catch-up so far.
+        now: The time now.
+
+    Returns:
+        The line for the status page.
+    """
+    games_words = f"Fetched {games_text(fetched_count)}" if fetched_count else "No game was"
+    limit_text = (
+        "; the League client lists no game before " + _day_text(catch_up.earliest_listed_at, now)
+        if catch_up.earliest_listed_at is not None
+        else ""
+    )
+    return (
+        f"{games_words} played without the app since {_day_text(catch_up.since, now)}{limit_text}"
+        + (": asked again later" if catch_up.is_page_missing else "")
+    )
+
+
+def _day_text(moment: datetime.datetime, now: datetime.datetime) -> str:
+    """Return the day of a moment as a person says it, where this machine is.
+
+    Args:
+        moment: The moment.
+        now: The time now, whose year is not said.
+
+    Returns:
+        The day, such as "28 October", or "28 October 2025" in another year.
+    """
+    local_moment = moment.astimezone()
+    year_text = "" if local_moment.year == now.astimezone().year else f" {local_moment.year}"
+    return f"{local_moment.day} {local_moment:%B}{year_text}"
+
+
+def _read_catch_up_log(log_path: Path) -> CatchUpLog:
+    """Return what the last start of the app left, empty when there is none or it cannot be read.
+
+    Args:
+        log_path: The log.
+
+    Returns:
+        The log.
+    """
+    try:
+        return CatchUpLog.model_validate_json(log_path.read_text())
+    except (OSError, ValueError):
+        return CatchUpLog()
+
+
+def _write_catch_up_log(log_path: Path, catch_up_log: CatchUpLog) -> None:
+    """Write the log, whole or not at all.
+
+    Args:
+        log_path: The log.
+        catch_up_log: What it holds.
+
+    Raises:
+        OSError: It cannot be written.
+    """
+    write_whole(log_path, json.dumps(catch_up_log.model_dump(mode="json")) + "\n")

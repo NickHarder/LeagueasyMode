@@ -88,7 +88,7 @@ class ResendPlan:
             for stem in map(recording_stem, self.games_to_send)
         ]
         closing_line = (
-            f"{_games_text(len(self.games_to_send))} would go to {repository}."
+            f"{games_text(len(self.games_to_send))} would go to {repository}."
             " Nothing was sent: add --confirm to send them."
             if self.games_to_send
             else NOTHING_TO_SEND_LINE
@@ -105,7 +105,7 @@ class ResendPlan:
         """Return the line on the games already sent again, or none."""
         if not self.already_sent_again_count:
             return []
-        return [f"{_games_text(self.already_sent_again_count)} already sent again: left alone"]
+        return [f"{games_text(self.already_sent_again_count)} already sent again: left alone"]
 
     def lost_lines(self) -> list[str]:
         """Return a line for each game sent whose recording is gone."""
@@ -205,7 +205,7 @@ async def resend_games(
     for line in plan.lost_lines():
         say(line)
     say(
-        f"{up_to_date_count} of {_games_text(game_count)} up to date in"
+        f"{up_to_date_count} of {games_text(game_count)} up to date in"
         f" {game_sender.repository}.{closing_words}"
         if game_count
         else NOTHING_TO_SEND_LINE
@@ -213,7 +213,7 @@ async def resend_games(
     return up_to_date_count == game_count
 
 
-def _games_text(game_count: int) -> str:
+def games_text(game_count: int) -> str:
     """Return a number of games in words.
 
     Args:
