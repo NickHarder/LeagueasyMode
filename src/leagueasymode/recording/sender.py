@@ -17,6 +17,11 @@ through GitHub's contents API; empty sends nothing. `sent-games.json` beside the
 what was sent and what was withheld, so each game is sent once; a copy there already is replaced
 only by `leagueasymode resend` (`resend.py`). The token is read from the Keychain for each round,
 and is never written anywhere, shown or logged.
+
+After the recordings go the games fetched from the match history (`missed_games.py`), each copy to
+`missed-games/<name>-anonymized.jsonl.xz`. What was sent of these is in a sent log of the same form
+in their own folder: an older build would refuse a field it does not know in `sent-games.json`, and
+would then send every game anew.
 """
 
 import asyncio
@@ -312,7 +317,7 @@ class GameSender:
         self._round_lock: Final = asyncio.Lock()
 
     async def send_unsent(self) -> None:
-        """Send every finished recording not yet sent or withheld, and say how it went.
+        """Send every game not yet sent or withheld, recorded or fetched, and say how it went.
 
         Nothing that goes wrong here stops the overlay: it is logged and shown, and the next round
         tries again.
@@ -328,7 +333,7 @@ class GameSender:
                 )
 
     async def _send_round(self) -> None:
-        """Send every finished recording not yet sent or withheld, and say how it went."""
+        """Send every game not yet sent or withheld, recorded or fetched, and say how it went."""
         if self.setting_problem is not None:
             self._note("problem", f"Nothing is sent: {self.setting_problem}")
             return
@@ -337,16 +342,16 @@ class GameSender:
             return
         await asyncio.to_thread(close_stale_recordings, self.recordings_directory, time.time())
         log_path = self.recordings_directory / SENT_LOG_NAME
-        sent_log = await asyncio.to_thread(read_sent_log, log_path)
-        if sent_log.withheld_by != self.build:
-            # Another build may hold the fix that this one's anonymizer lacked: try them again.
-            sent_log.withheld = []
-            sent_log.withheld_by = self.build
-        done = {*sent_log.sent, *sent_log.withheld}
+        sent_log, unsent_recordings = await asyncio.to_thread(
+            self._log_and_unsent_in, self.recordings_directory
+        )
+        missed_log, unsent_missed_games = await asyncio.to_thread(
+            self._log_and_unsent_in, self.recordings_directory / MISSED_GAMES_FOLDER
+        )
+        # Each game with where its copy goes, and the log that says so.
         unsent = [
-            path
-            for path in await asyncio.to_thread(finished_recordings, self.recordings_directory)
-            if recording_stem(path) not in done
+            *((path, GAMES_FOLDER, sent_log) for path in unsent_recordings),
+            *((path, MISSED_GAMES_FOLDER, missed_log) for path in unsent_missed_games),
         ]
         token = await asyncio.to_thread(self.token_source)
         if token is None:
@@ -359,17 +364,18 @@ class GameSender:
         withheld_reasons: list[str] = []
         reports_now: list[str] = []
         try:
-            for recording_path in unsent:
+            for recording_path, repository_folder, games_log in unsent:
                 stem = recording_stem(recording_path)
                 try:
-                    await self._send_one(recording_path, token)
+                    await self._send_one(recording_path, repository_folder, token)
                 except WithheldError as reason:
                     withheld_reasons.append(str(reason))
-                    sent_log.withheld.append(stem)
+                    games_log.withheld.append(stem)
                 else:
                     sent_count += 1
-                    sent_log.sent.append(stem)
-                await asyncio.to_thread(_write_sent_log, log_path, sent_log)
+                    games_log.sent.append(stem)
+                games_log_path = recording_path.with_name(SENT_LOG_NAME)
+                await asyncio.to_thread(_write_sent_log, games_log_path, games_log)
             for report_path in await asyncio.to_thread(self._unsent_crash_reports, sent_log):
                 report_bytes = await asyncio.to_thread(report_path.read_bytes)
                 await self._put(f"{CRASH_REPORTS_FOLDER}/{report_path.name}", report_bytes, token)
@@ -387,8 +393,30 @@ class GameSender:
             self._note("problem", str(refusal))
             return
         self._note_round(
-            sent_count, withheld_reasons, len(sent_log.sent), report_count=len(reports_now)
+            sent_count,
+            withheld_reasons,
+            len(sent_log.sent) + len(missed_log.sent),
+            report_count=len(reports_now),
         )
+
+    def _log_and_unsent_in(self, directory: Path) -> tuple[SentLog, list[Path]]:
+        """Return the sent log of a folder of games, and its games not yet sent or withheld.
+
+        Args:
+            directory: The recordings' folder, or that of the games fetched.
+
+        Returns:
+            The log, and the games, oldest name first.
+        """
+        sent_log = read_sent_log(directory / SENT_LOG_NAME)
+        if sent_log.withheld_by != self.build:
+            # Another build may hold the fix that this one's anonymizer lacked: try them again.
+            sent_log.withheld = []
+            sent_log.withheld_by = self.build
+        done = {*sent_log.sent, *sent_log.withheld}
+        return sent_log, [
+            path for path in finished_recordings(directory) if recording_stem(path) not in done
+        ]
 
     def _unsent_report_files(self, sent_log: SentLog) -> list[Path]:
         """Return the problem reports' files not yet sent, oldest report first.
@@ -426,11 +454,12 @@ class GameSender:
             path for path in reports_directory.glob("*.json") if path.name not in sent_names
         )
 
-    async def _send_one(self, recording_path: Path, token: str) -> None:
+    async def _send_one(self, recording_path: Path, repository_folder: str, token: str) -> None:
         """Send one game's anonymized copy, unless it is there already.
 
         Args:
             recording_path: The recording.
+            repository_folder: The folder of the repository its copy goes to.
             token: The GitHub token.
 
         Raises:
@@ -438,7 +467,9 @@ class GameSender:
             SendRefusedError: GitHub, or the way to it, would not take it, or the disk its copy.
         """
         copy_bytes = await _copy_to_send(recording_path)
-        await self._put(_copy_path_in_repository(recording_path), copy_bytes, token)
+        await self._put(
+            _copy_path_in_repository(recording_path, repository_folder), copy_bytes, token
+        )
 
     async def send_again(self, recording_path: Path, token: str) -> SentAgain:
         """Make one game's copy again and put it in the place of the one in the repository.
@@ -460,7 +491,7 @@ class GameSender:
         """
         async with self._round_lock:
             copy_bytes = await _copy_to_send(recording_path)
-            repository_path = _copy_path_in_repository(recording_path)
+            repository_path = _copy_path_in_repository(recording_path, GAMES_FOLDER)
             replaced_sha = await self._sha_of(repository_path, token)
             if replaced_sha == git_blob_sha(copy_bytes):
                 return "unchanged"
@@ -662,16 +693,18 @@ class GameSender:
             self.status.set_part("sending", state, detail)
 
 
-def _copy_path_in_repository(recording_path: Path) -> str:
+def _copy_path_in_repository(recording_path: Path, repository_folder: str) -> str:
     """Return where a game's anonymized copy goes in the repository.
 
     Args:
         recording_path: The recording.
+        repository_folder: The folder of the repository: a recording's, or a fetched game's.
 
     Returns:
-        The path, `games/<name>-anonymized.jsonl.xz`.
+        The path, `<folder>/<name>-anonymized.jsonl.xz`.
     """
-    return f"{GAMES_FOLDER}/{recording_stem(recording_path)}{ANONYMIZED_SUFFIX}{COMPRESSED_SUFFIX}"
+    copy_name = f"{recording_stem(recording_path)}{ANONYMIZED_SUFFIX}{COMPRESSED_SUFFIX}"
+    return f"{repository_folder}/{copy_name}"
 
 
 async def _copy_to_send(recording_path: Path) -> bytes:
