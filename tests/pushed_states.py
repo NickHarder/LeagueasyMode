@@ -1,0 +1,507 @@
+"""The overlay page in Chromium, handed its states one at a time instead of a replayed game.
+
+The page is the real one, served by the real server, so a move of the widgets or a mark goes to a
+real engine. Only the stream of states is stood in for: the test pushes each state, and each sign
+of life, when it wants the page to have it, which a replay's clock cannot promise.
+"""
+
+import contextlib
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Final, Literal
+
+import aiohttp
+from playwright.async_api import Page, async_playwright
+
+from leagueasymode.engine import OverlayEngine
+from leagueasymode.game_api import GameApiClient
+from leagueasymode.overlay_server import create_overlay_application
+from leagueasymode.overlay_state import (
+    BackEstimate,
+    BuffTimer,
+    Callout,
+    CalloutKind,
+    CampTimer,
+    CombatStats,
+    CooldownTimer,
+    DefenseValue,
+    DragonTimer,
+    FightEstimate,
+    GoldEstimate,
+    InhibitorTimer,
+    JunglePath,
+    LaneOpponent,
+    LaneStructures,
+    LevelEstimate,
+    MinimapLayout,
+    NextItemEstimate,
+    NumbersWindow,
+    ObjectiveContest,
+    ObjectiveTimer,
+    OverlayLayout,
+    OverlayPreferences,
+    OverlayState,
+    PlayerCard,
+    PlayerIntel,
+    PositionClue,
+    PositionEstimate,
+    RankedStanding,
+    RegionChance,
+    TeamGold,
+    TeamItemGold,
+    WardEstimate,
+    WinChance,
+    WinReason,
+    YouPanel,
+)
+from leagueasymode.preferences import load_layout
+from local_servers import serve, unused_local_url
+
+type MarkedSpell = Literal["flash", "summoner", "ultimate"]
+
+# Stands in for the browser's EventSource: the page's listeners are kept, and `pushEvent` calls
+# them as the stream would, with a state ("message"), a sign of life ("alive") or a drop ("error").
+PUSHED_EVENTS: Final = """
+window.streamListeners = {};
+window.EventSource = class {
+    constructor(url) { this.url = url; }
+    addEventListener(type, listener) {
+        (window.streamListeners[type] ??= []).push(listener);
+    }
+    close() {}
+};
+window.pushEvent = (type, data) =>
+    (window.streamListeners[type] ?? []).forEach((listener) => listener({ data }));
+"""
+# Every setting that shows more, and none that shows less: the fullest overlay a player can ask for.
+EVERY_OPTION: Final = OverlayPreferences(
+    click_to_mark=True,
+    detailed_enemy_rows=True,
+    show_experimental_estimates=True,
+)
+ROLES: Final = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
+ALLY_CHAMPIONS: Final = ("Garen", "Lee Sin", "Ahri", "Jinx", "Thresh")
+# Long names on purpose: the longest a row has to hold.
+ENEMY_CHAMPIONS: Final = (
+    "Aurelion Sol",
+    "Nunu & Willump",
+    "Twisted Fate",
+    "Miss Fortune",
+    "Renata Glasc",
+)
+OTHER_SUMMONER_SPELLS: Final = ("Teleport", "Smite", "Ignite", "Heal", "Exhaust")
+SHOWN_CALLOUTS: Final[tuple[tuple[CalloutKind, str], ...]] = (
+    ("numbers_window", "2 enemies down for 0:24: you outnumber them"),
+    ("suggestion", "Baron up, 2 enemies down for 0:24: take it"),
+    ("missing", "Nunu & Willump missing 0:25, last seen at Dragon"),
+    ("went_back", "Miss Fortune went back: bot is open for 0:24"),
+)
+CAMP_PLACES: Final = (
+    ("their blue", 11000.0, 7000.0),
+    ("their gromp", 12700.0, 6400.0),
+    ("their wolves", 11000.0, 8400.0),
+    ("their raptors", 7800.0, 9500.0),
+    ("their red", 7100.0, 10900.0),
+    ("their krugs", 6400.0, 12100.0),
+)
+# What each widget covers, as [left, top, right, bottom], by its id; the two strips that span the
+# window's width by what they hold, which is all of them that shows. A widget not showing is left
+# out.
+WIDGET_BOXES: Final = """() => {
+    const boxes = {};
+    const ids = ['objective-strip', 'callouts', 'enemy-strip', 'you-panel', 'overview', 'minimap'];
+    for (const id of ids) {
+        const element = document.getElementById(id);
+        const spansTheWidth = id === 'objective-strip' || id === 'callouts';
+        const parts = spansTheWidth
+            ? [...element.querySelectorAll('.widget, .pill, .callout')]
+            : [element];
+        const shown = parts
+            .map((part) => part.getBoundingClientRect())
+            .filter((box) => box.width > 0 && box.height > 0);
+        if (shown.length > 0) {
+            boxes[id] = [
+                Math.min(...shown.map((box) => box.left)),
+                Math.min(...shown.map((box) => box.top)),
+                Math.max(...shown.map((box) => box.right)),
+                Math.max(...shown.map((box) => box.bottom)),
+            ];
+        }
+    }
+    return boxes;
+}"""
+
+
+@contextlib.asynccontextmanager
+async def open_pushed_page(
+    tmp_path: Path, width: int, height: int
+) -> AsyncIterator[tuple[Page, OverlayEngine]]:
+    layout_path = tmp_path / "layout.json"
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None),
+            poll_interval_seconds=1,
+            layout=load_layout(layout_path),
+        )
+        application = create_overlay_application(engine, layout_path=layout_path)
+        async with serve(application) as overlay_url, async_playwright() as playwright:
+            browser = await playwright.chromium.launch(
+                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
+            )
+            page = await browser.new_page(viewport={"width": width, "height": height})
+            await page.add_init_script(PUSHED_EVENTS)
+            await page.goto(overlay_url + "/")
+            await page.wait_for_function("window.leagueasymodeSetDetailsHeld !== undefined")
+            try:
+                yield page, engine
+            finally:
+                await browser.close()
+
+
+async def push_state(page: Page, state: OverlayState) -> None:
+    await page.evaluate("text => window.pushEvent('message', text)", state.model_dump_json())
+
+
+async def push_sign_of_life(page: Page) -> None:
+    await page.evaluate("window.pushEvent('alive', '1')")
+
+
+async def widget_boxes(page: Page) -> dict[str, list[float]]:
+    boxes: dict[str, list[float]] = await page.evaluate(WIDGET_BOXES)
+    return boxes
+
+
+async def hold_details(page: Page, *, is_held: bool) -> None:
+    await page.evaluate(f"window.leagueasymodeSetDetailsHeld({'true' if is_held else 'false'})")
+
+
+def quiet_state(
+    game_time_seconds: float,
+    preferences: OverlayPreferences | None = None,
+    layout: OverlayLayout | None = None,
+) -> OverlayState:
+    """A running game with a dragon on its way and five enemies, nothing else."""
+    return OverlayState(
+        is_game_running=True,
+        game_time_seconds=game_time_seconds,
+        dragon=DragonTimer(
+            objective="dragon",
+            status="respawning",
+            spawns_at_game_time_seconds=game_time_seconds + 100.4,
+            ally_dragon_count=1,
+            enemy_dragon_count=2,
+            soul_type="Infernal",
+            soul_holder=None,
+        ),
+        players=[
+            *(ally_card(slot) for slot in range(5)),
+            *(
+                PlayerCard(
+                    champion_name=ENEMY_CHAMPIONS[slot],
+                    side="enemy",
+                    position=ROLES[slot],
+                    role=ROLES[slot],
+                    role_confidence="given",
+                    level=11,
+                    is_dead=False,
+                    respawns_at_game_time_seconds=None,
+                    item_gold=6200,
+                    enemy_slot=slot + 1,
+                    marked_spell_names=["Flash", OTHER_SUMMONER_SPELLS[slot]],
+                    ultimate_rank=2,
+                )
+                for slot in range(5)
+            ),
+        ],
+        preferences=preferences or OverlayPreferences(),
+        layout=layout or OverlayLayout(),
+    )
+
+
+def grandmaster_intel(league_points: int) -> PlayerIntel:
+    return PlayerIntel(
+        ranked=RankedStanding(
+            queue="solo",
+            tier="GRANDMASTER",
+            division="I",
+            league_points=league_points,
+            wins=300,
+            losses=250,
+        ),
+        recent_game_count=20,
+        recent_win_count=13,
+        streak=-7,
+        champion_game_count=18,
+        champion_win_count=12,
+        usual_position="MIDDLE",
+        is_off_role=True,
+        jungle_start_side="red",
+        jungle_start_half="top",
+        jungle_start_count=3,
+        jungle_start_games=4,
+        four_minute_half="bot",
+        four_minute_count=3,
+        four_minute_games=4,
+        champion_pool_size=1,
+        is_main_champion=True,
+        is_one_trick=True,
+        ten_minute_creep_score=78.4,
+        ten_minute_gold=3512,
+        ten_minute_games=5,
+    )
+
+
+def marked_spells(slot: int) -> tuple[tuple[MarkedSpell, str], ...]:
+    """Each spell of an enemy that can be marked, and its label on their row."""
+    return (("flash", "F"), ("summoner", OTHER_SUMMONER_SPELLS[slot]), ("ultimate", "R"))
+
+
+def ally_card(slot: int) -> PlayerCard:
+    return PlayerCard(
+        champion_name=ALLY_CHAMPIONS[slot],
+        side="ally",
+        is_you=slot == 2,
+        position=ROLES[slot],
+        role=ROLES[slot],
+        role_confidence="given",
+        level=16,
+        is_dead=False,
+        respawns_at_game_time_seconds=None,
+        item_gold=14200 + 100 * slot,
+        intel=grandmaster_intel(1012 + slot),
+    )
+
+
+def busiest_enemy_card(slot: int, game_time_seconds: float) -> PlayerCard:
+    """An enemy whose row holds every line a row can hold; the first and third are dead."""
+    is_dead = slot in (0, 2)
+    return PlayerCard(
+        champion_name=ENEMY_CHAMPIONS[slot],
+        side="enemy",
+        is_friend=slot == 1,
+        position=ROLES[slot],
+        role=ROLES[slot],
+        role_confidence="guess" if slot == 4 else "given",
+        level=15,
+        is_dead=is_dead,
+        respawns_at_game_time_seconds=game_time_seconds + 38 + slot if is_dead else None,
+        item_gold=13400 + 100 * slot,
+        combat_stats=CombatStats(
+            source="estimate",
+            health=3456,
+            armor=187,
+            magic_resist=92,
+            attack_damage=200,
+            ability_power=0,
+            attack_speed=1,
+            move_speed=380,
+        ),
+        intel=grandmaster_intel(1012 + slot),
+        gold=GoldEstimate(source="estimate", total_gold=15400, unspent_gold=1400, band_gold=300),
+        level_estimate=LevelEstimate(
+            experience=15000,
+            band_experience=400,
+            progress_to_next_level=0.8,
+            next_power_level=16,
+            power_level_at_game_time_seconds=game_time_seconds + 35,
+            power_level_band_seconds=20,
+        ),
+        last_back=BackEstimate(
+            shopped_at_game_time_seconds=game_time_seconds - 30,
+            returns_at_game_time_seconds=game_time_seconds + 24,
+        ),
+        next_item=NextItemEstimate(
+            item_id=3031,
+            item_name="Infinity Edge",
+            likelihood=0.8,
+            remaining_gold=400,
+            chance_to_afford=0.8,
+            affordable_at_game_time_seconds=game_time_seconds + 20,
+        ),
+        last_clue=PositionClue(
+            kind="objective",
+            game_time_seconds=game_time_seconds - 40,
+            place="at Dragon",
+            point_name=None,
+            region="bot_river",
+        ),
+        location=PositionEstimate(
+            regions=[
+                RegionChance(
+                    region="bot_lane",
+                    label="bot lane",
+                    chance=0.6,
+                    x_position=2000.0 + 2500.0 * slot,
+                    y_position=12500.0 - 2500.0 * slot,
+                )
+            ],
+            away_chance=0.2,
+            unseen_seconds=25,
+            reach_top_seconds=30,
+            reach_mid_seconds=20,
+            reach_bot_seconds=10,
+        ),
+        enemy_slot=slot + 1,
+        marked_spell_names=["Flash", OTHER_SUMMONER_SPELLS[slot]],
+        ultimate_rank=3,
+        is_roaming=True,
+    )
+
+
+def worst_case_state(game_time_seconds: float = 1800.0) -> OverlayState:
+    """The busiest state a late game can plausibly bring, with every setting that shows more on.
+
+    Baron is up and contested during a numbers window, two inhibitors are down, both sides have
+    lost turrets in every lane with inhibitors open, every enemy's row holds every line it can, and
+    four callouts show. A running Baron buff is left out: it cannot be while Baron is up.
+    """
+    enemy_cards = [busiest_enemy_card(slot, game_time_seconds) for slot in range(5)]
+    return OverlayState(
+        is_game_running=True,
+        game_time_seconds=game_time_seconds,
+        dragon=DragonTimer(
+            objective="elder_dragon",
+            status="respawning",
+            spawns_at_game_time_seconds=game_time_seconds + 191,
+            ally_dragon_count=4,
+            enemy_dragon_count=3,
+            soul_type="Chemtech",
+            soul_holder="ally",
+        ),
+        objectives=[
+            ObjectiveTimer(
+                objective="baron",
+                status="alive",
+                spawns_at_game_time_seconds=game_time_seconds - 5,
+                is_rule_verified=False,
+            )
+        ],
+        buffs=[
+            BuffTimer(
+                buff="elder", holder="ally", ends_at_game_time_seconds=game_time_seconds + 100
+            )
+        ],
+        inhibitors=[
+            InhibitorTimer(
+                side="enemy",
+                lane="mid",
+                respawns_at_game_time_seconds=game_time_seconds + 250,
+                is_rule_verified=False,
+            ),
+            InhibitorTimer(
+                side="enemy",
+                lane="bot",
+                respawns_at_game_time_seconds=game_time_seconds + 280,
+                is_rule_verified=False,
+            ),
+        ],
+        structures=[
+            LaneStructures(side=side, lane=lane, turrets_down=3, is_inhibitor_exposed=True)
+            for side in ("enemy", "ally")
+            for lane in ("top", "mid", "bot")
+        ],
+        players=[*(ally_card(slot) for slot in range(5)), *enemy_cards],
+        numbers_window=NumbersWindow(
+            ally_dead_count=1, enemy_dead_count=2, ends_at_game_time_seconds=game_time_seconds + 24
+        ),
+        team_item_gold=TeamItemGold(ally_item_gold=71000, enemy_item_gold=67000),
+        team_gold=TeamGold(ally_total_gold=82100, enemy_total_gold=70000, lead_band_gold=2300),
+        cooldowns=[
+            CooldownTimer(
+                cooldown_id=f"{spell}-{slot}",
+                champion_name=ENEMY_CHAMPIONS[slot],
+                spell=spell,
+                spell_name=label,
+                label=label,
+                marked_at_game_time_seconds=game_time_seconds - 5,
+                ready_at_game_time_seconds=game_time_seconds + 200,
+            )
+            for slot in range(5)
+            for spell, label in marked_spells(slot)
+        ],
+        jungle_paths=[
+            JunglePath(
+                champion_name=ENEMY_CHAMPIONS[1],
+                side="enemy",
+                recent_camps=["their red", "their krugs", "their raptors"],
+                last_cleared_at_game_time_seconds=game_time_seconds - 20,
+                next_camp="their wolves",
+                next_camp_at_game_time_seconds=game_time_seconds + 15,
+            )
+        ],
+        camp_timers=[
+            CampTimer(
+                camp=label,
+                label=label,
+                cleared_by="enemy",
+                respawns_at_game_time_seconds=game_time_seconds + 70 + 20 * index,
+                x_position=x_position,
+                y_position=y_position,
+            )
+            for index, (label, x_position, y_position) in enumerate(CAMP_PLACES)
+        ],
+        control_wards=[
+            WardEstimate(
+                champion_name=ENEMY_CHAMPIONS[slot],
+                side="enemy",
+                placed_at_game_time_seconds=game_time_seconds - 130,
+                region="top_river",
+                label="top river",
+                chance=0.6,
+                x_position=4500.0 + 1500.0 * slot,
+                y_position=9500.0 - 1500.0 * slot,
+            )
+            for slot in range(3)
+        ],
+        minimap=MinimapLayout(scale=1.0, is_flipped=False),
+        win_chance=WinChance(
+            ally_chance=0.64,
+            reasons=[WinReason(label="gold +12.1k", effect=1), WinReason(label="Baron", effect=1)],
+        ),
+        fight=FightEstimate(
+            ally_chance=0.71,
+            ally_fighters=5,
+            enemy_fighters=4,
+            ally_physical_share=0.5,
+            enemy_physical_share=0.7,
+        ),
+        contests=[
+            ObjectiveContest(
+                objective="baron",
+                kill_seconds=38,
+                ally_fighters=4,
+                contest_chance=0.62,
+                likeliest_contester=ENEMY_CHAMPIONS[1],
+                likeliest_chance=0.5,
+            )
+        ],
+        you=YouPanel(
+            defenses=[
+                DefenseValue(stat="armor", effective_health_per_hundred_gold=180),
+                DefenseValue(stat="magic_resist", effective_health_per_hundred_gold=100),
+                DefenseValue(stat="health", effective_health_per_hundred_gold=90),
+            ],
+            enemy_physical_share=0.7,
+            unspent_gold=15234,
+            holding_gold_seconds=730,
+            creep_score_per_minute=7.2,
+            usual_creep_score_per_minute=6.4,
+            lane_opponent=LaneOpponent(
+                champion_name=ENEMY_CHAMPIONS[2],
+                ten_minute_creep_score=78,
+                ten_minute_gold=3500,
+                ten_minute_games=5,
+            ),
+        ),
+        preferences=EVERY_OPTION,
+        callouts=[
+            Callout(
+                callout_id=f"callout-{index}",
+                kind=kind,
+                text=text,
+                shown_until_game_time_seconds=game_time_seconds + 60,
+            )
+            for index, (kind, text) in enumerate(SHOWN_CALLOUTS)
+        ],
+    )

@@ -345,7 +345,9 @@ async def open_overlay(
             browser = await playwright.chromium.launch(
                 executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
             )
-            page = await browser.new_page(viewport={"width": 1280, "height": 200})
+            # A window as tall as a small screen's: the enemy strip leaves lines out where it
+            # has no room above the minimap layer, and none of these tests is about that.
+            page = await browser.new_page(viewport={"width": 1280, "height": 720})
             if init_script is not None:
                 await page.add_init_script(init_script)
             await page.goto(overlay_urls[0])
@@ -769,6 +771,10 @@ async def test_the_enemy_strip_shows_what_each_enemy_holds_and_the_gold_lead(
         speed=1.0,
         preferences=OverlayPreferences(detailed_enemy_rows=True),
     ) as page:
+        # Five detailed rows are taller than a 720-point window has room for above the minimap
+        # layer, and what each enemy holds unspent is the first line left out there; a window
+        # with room for every line shows it.
+        await page.set_viewport_size({"width": 1280, "height": 1440})
         caitlyn_unspent = page.locator("#enemy-strip .enemy-row", has_text="Caitlyn").locator(
             ".enemy-unspent"
         )

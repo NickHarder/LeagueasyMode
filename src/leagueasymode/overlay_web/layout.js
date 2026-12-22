@@ -7,7 +7,9 @@
  * every click through to the game, and nothing moves.
  *
  * A widget's place is kept as shares of the overlay's width and height, so it stays put when the
- * overlay changes size, as when League's window does; its size as a share of its usual size.
+ * overlay changes size, as when League's window does; its size as a share of its usual size. A
+ * widget's own size is in points, so a place kept on a large window can be past the edge of a
+ * small one: a widget is then shown just inside the window, and its kept place stays as it is.
  */
 import { MAX_WIDGET_SCALE, MIN_WIDGET_SCALE, MOVABLE_WIDGETS, } from "./state.js";
 const LAYOUT_PATH = "/layout";
@@ -51,6 +53,12 @@ let currentOpacity = 1;
 let currentHidden = [];
 let draggedWidget = null;
 let wheelSaveTimer;
+// How many changes made on this page the engine has not kept yet. While there is one, a state's
+// layout is older than what the page shows, and is not applied: a state arrives twice a second
+// during a game, and would put a widget back before its new size or place is saved.
+let unsavedChangeCount = 0;
+const NO_SHIFT = [0, 0];
+let windowShifts = {};
 function shareOf(value) {
     return Math.round(Math.min(1, Math.max(-1, value)) * SHARE_PRECISION) / SHARE_PRECISION;
 }
@@ -65,10 +73,16 @@ function placeWidget(widget, offset) {
     if (element === null) {
         return;
     }
+    const [shiftRight, shiftDown] = windowShifts[widget] ?? NO_SHIFT;
+    const isShifted = shiftRight !== 0 || shiftDown !== 0;
     const isUsualPlace = offset.x_share === 0 && offset.y_share === 0;
-    element.style.translate = isUsualPlace
-        ? ""
-        : `${String(offset.x_share * 100)}vw ${String(offset.y_share * 100)}vh`;
+    const rightText = `${String(offset.x_share * 100)}vw`;
+    const downText = `${String(offset.y_share * 100)}vh`;
+    element.style.translate = isShifted
+        ? `calc(${rightText} + ${String(shiftRight)}px) calc(${downText} + ${String(shiftDown)}px)`
+        : isUsualPlace
+            ? ""
+            : `${rightText} ${downText}`;
 }
 /** Size a widget, and say its size in its name while editing: "You panel · 120%". */
 function sizeWidget(widget, scale) {
@@ -92,8 +106,19 @@ function fitMinimap(fit) {
     const isUsualPlace = fit.x_share === 0 && fit.y_share === 0;
     minimap.style.translate = isUsualPlace ? "" : `${String(fit.x_share * 100)}vw ${String(fit.y_share * 100)}vh`;
 }
-/** Put each widget where the layout says, at the size it says, but the one being dragged. */
+/**
+ * Put each widget where the layout says, at the size it says, but the one being dragged. A layout
+ * that arrives while a change made here waits to be kept is left out: the engine sends the kept
+ * one with its next state.
+ */
 export function applyLayout(layout) {
+    if (unsavedChangeCount > 0) {
+        return;
+    }
+    showLayout(layout);
+}
+/** Put each widget where a layout says, at the size it says, but the one being dragged. */
+function showLayout(layout) {
     currentOffsets = { ...layout.offsets };
     currentScales = { ...layout.scales };
     currentMinimapFit = layout.minimap_fit;
@@ -123,6 +148,12 @@ async function saveLayout(layout) {
     catch {
         // The engine has stopped; the widget stays where it was dropped until the page reloads.
     }
+}
+/** Keep a change made on this page, holding off the engine's older layouts until it is kept. */
+async function keepChange(layout) {
+    unsavedChangeCount += 1;
+    await saveLayout(layout);
+    unsavedChangeCount -= 1;
 }
 export function isEditingLayout() {
     return document.body.classList.contains(EDITING_CLASS);
@@ -264,6 +295,44 @@ function settleOffHud(widget, element, offset) {
     placeWidget(widget, settled);
     return settled;
 }
+/**
+ * Show a widget inside the window when its place, or what it now holds, would put part of it
+ * outside: it is shifted by as little as brings it in, and its kept place does not change.
+ */
+function keepInWindow(widget) {
+    const element = document.getElementById(WIDGET_ELEMENT_IDS[widget]);
+    if (element === null || widget === draggedWidget) {
+        return;
+    }
+    const [shownRight, shownDown] = windowShifts[widget] ?? NO_SHIFT;
+    const box = coveredBox(element);
+    const isShowing = box !== null && box.width > 0 && box.height > 0;
+    // Where the widget would be without the shift it has now.
+    const left = isShowing ? box.left - shownRight : 0;
+    const top = isShowing ? box.top - shownDown : 0;
+    const neededRight = isShowing
+        ? Math.round(Math.max(0, -left) - Math.max(0, left + box.width - window.innerWidth))
+        : 0;
+    const neededDown = isShowing
+        ? Math.round(Math.max(0, -top) - Math.max(0, top + box.height - window.innerHeight))
+        : 0;
+    if (neededRight === shownRight && neededDown === shownDown) {
+        return;
+    }
+    const { [widget]: _previousShift, ...otherShifts } = windowShifts;
+    windowShifts =
+        neededRight === 0 && neededDown === 0 ? otherShifts : { ...otherShifts, [widget]: [neededRight, neededDown] };
+    placeWidget(widget, currentOffsets[widget] ?? USUAL_PLACE);
+}
+/**
+ * Show every widget inside the window. Called as the widgets are drawn, for a widget grows and
+ * shrinks with what it holds, and when the window changes size.
+ */
+export function keepWidgetsInWindow() {
+    for (const widget of MOVABLE_WIDGETS) {
+        keepInWindow(widget);
+    }
+}
 /** Put every widget back; the minimap layer's fit and the opacity, which are no widget's place, stay. */
 function resetLayout() {
     const usualLayout = {
@@ -273,8 +342,8 @@ function resetLayout() {
         opacity: currentOpacity,
         hidden: currentHidden,
     };
-    applyLayout(usualLayout);
-    void saveLayout(usualLayout);
+    showLayout(usualLayout);
+    void keepChange(usualLayout);
 }
 /**
  * Turn a widget off or on (layout slice L.5): off, it never shows over the game; in edit mode it
@@ -302,7 +371,7 @@ function toggleHidden(widget) {
         ? [...currentHidden, widget]
         : currentHidden.filter((hiddenWidget) => hiddenWidget !== widget);
     showOrHide(widget, isHidden);
-    void saveLayout(currentLayout());
+    void keepChange(currentLayout());
 }
 /** Return whether a point is on a widget's handle, its bottom right corner. */
 function isOnHandle(element, clientX, clientY) {
@@ -324,7 +393,17 @@ function makeMovable(widget, element) {
         downEvent.preventDefault();
         element.setPointerCapture(downEvent.pointerId);
         const isResizing = isOnHandle(element, downEvent.clientX, downEvent.clientY);
-        const startOffset = currentOffsets[widget] ?? USUAL_PLACE;
+        // A widget shown inside the window, off its kept place, is dragged from where it shows.
+        const keptOffset = currentOffsets[widget] ?? USUAL_PLACE;
+        const [shiftRight, shiftDown] = windowShifts[widget] ?? NO_SHIFT;
+        const startOffset = shiftRight === 0 && shiftDown === 0
+            ? keptOffset
+            : {
+                x_share: shareOf(keptOffset.x_share + shiftRight / window.innerWidth),
+                y_share: shareOf(keptOffset.y_share + shiftDown / window.innerHeight),
+            };
+        const { [widget]: _droppedShift, ...otherShifts } = windowShifts;
+        windowShifts = otherShifts;
         const startScale = currentScales[widget] ?? USUAL_SCALE;
         let movedOffset = startOffset;
         let resizedScale = startScale;
@@ -359,7 +438,7 @@ function makeMovable(widget, element) {
             // A resize that leaves the widget in its usual place keeps no offset for it, as before.
             currentOffsets =
                 isResizing && isUsualPlace ? otherOffsets : { ...otherOffsets, [widget]: settledOffset };
-            void saveLayout(currentLayout());
+            void keepChange(currentLayout());
         };
         element.addEventListener("pointermove", move);
         element.addEventListener("pointerup", drop);
@@ -374,8 +453,19 @@ function makeMovable(widget, element) {
         const scale = scaleOf((currentScales[widget] ?? USUAL_SCALE) + step);
         currentScales = withScale(widget, scale);
         sizeWidget(widget, scale);
-        window.clearTimeout(wheelSaveTimer);
-        wheelSaveTimer = window.setTimeout(() => void saveLayout(currentLayout()), WHEEL_SAVE_DELAY_MILLISECONDS);
+        // Unsaved from the wheel's first step until its size is kept, however many steps follow.
+        if (wheelSaveTimer === undefined) {
+            unsavedChangeCount += 1;
+        }
+        else {
+            window.clearTimeout(wheelSaveTimer);
+        }
+        wheelSaveTimer = window.setTimeout(() => {
+            wheelSaveTimer = undefined;
+            void saveLayout(currentLayout()).then(() => {
+                unsavedChangeCount -= 1;
+            });
+        }, WHEEL_SAVE_DELAY_MILLISECONDS);
     });
 }
 /** Make the widgets movable, add edit mode's notice, and let the macOS app turn edit mode on. */
@@ -407,6 +497,7 @@ export function startLayoutEditing() {
     });
     notice.append(noticeText, resetButton, ...toggles);
     document.body.append(notice);
+    window.addEventListener("resize", keepWidgetsInWindow);
     window.leagueasymodeSetEditing = setEditing;
     window.leagueasymodeResetLayout = resetLayout;
 }
