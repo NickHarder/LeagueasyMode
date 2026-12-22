@@ -23,12 +23,9 @@ RED_TEAM: Final = 200
 
 
 def timeline_with(
-    position: tuple[float, float] | None, *, at_milliseconds: int = 120_000
+    position: tuple[float, float] | None, *, at_milliseconds: int = 60_000
 ) -> JsonValue:
-    frames: list[JsonValue] = [
-        {"timestamp": 0, "participantFrames": {}},
-        {"timestamp": 60_000, "participantFrames": {}},
-    ]
+    frames: list[JsonValue] = [{"timestamp": 0, "participantFrames": {}}]
     participant: dict[str, JsonValue] = {"participantId": PARTICIPANT_ID}
     if position is not None:
         participant["position"] = {"x": round(position[0]), "y": round(position[1])}
@@ -61,13 +58,31 @@ def test_near_a_camp_next_to_a_buff_counts_as_that_buffs_side() -> None:
     assert start_side(timeline_with((gromp_x, gromp_y)), PARTICIPANT_ID, BLUE_TEAM) == "blue"
 
 
-def test_away_from_their_jungle_at_two_minutes_says_nothing() -> None:
+def test_a_start_is_where_they_are_at_one_minute_not_two_camps_later() -> None:
+    # The first camp is up by 1:00; at 2:00 a jungler has done two or three, and may have crossed.
+    first_camp, third_camp = point("order_blue_buff"), point("order_raptors")
+    frames: list[JsonValue] = [
+        {
+            "timestamp": at_milliseconds,
+            "participantFrames": {
+                str(PARTICIPANT_ID): {
+                    "participantId": PARTICIPANT_ID,
+                    "position": {"x": round(place[0]), "y": round(place[1])},
+                }
+            },
+        }
+        for at_milliseconds, place in ((60_026, first_camp), (120_053, third_camp))
+    ]
+    assert start_side({"frames": frames}, PARTICIPANT_ID, BLUE_TEAM) == "blue"
+
+
+def test_away_from_their_jungle_at_one_minute_says_nothing() -> None:
     # In the enemy's jungle, invading, or in a lane: neither side of their own jungle.
     assert start_side(timeline_with(point("chaos_red_buff")), PARTICIPANT_ID, BLUE_TEAM) is None
     assert start_side(timeline_with(point("order_fountain")), PARTICIPANT_ID, BLUE_TEAM) is None
 
 
-def test_without_a_frame_near_two_minutes_or_a_position_there_is_no_start() -> None:
+def test_without_a_frame_near_one_minute_or_a_position_there_is_no_start() -> None:
     assert (
         start_side(
             timeline_with(point("order_blue_buff"), at_milliseconds=300_000),

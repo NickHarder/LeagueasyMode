@@ -243,12 +243,12 @@ def vi_jungling_answers() -> dict[str, JsonValue]:
 
 
 def timeline_with_vi_at(start_point_name: str, four_minute_point_name: str) -> JsonValue:
-    """This game's timeline, with Vi (participant 7) at one point at 2:00 and one at 4:00."""
+    """This game's timeline, with Vi (participant 7) at one point at 1:00 and one at 4:00."""
     timeline = game_timeline()
     assert isinstance(timeline, dict)
     frames = timeline["frames"]
     assert isinstance(frames, list)
-    for minute, point_name in ((2, start_point_name), (4, four_minute_point_name)):
+    for minute, point_name in ((1, start_point_name), (4, four_minute_point_name)):
         frame = frames[minute]
         assert isinstance(frame, dict)
         participant_frames = frame["participantFrames"]

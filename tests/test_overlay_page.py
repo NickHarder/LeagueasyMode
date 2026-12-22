@@ -58,7 +58,7 @@ pytestmark = pytest.mark.browser
 
 ENEMY_JUNGLER: Final = DEFAULT_PLAYERS[6].riot_id_game_name
 VI_SEED: Final = DEFAULT_PLAYERS[6]
-# Vi's recent jungle games, newest first: her team's id and where she was at 2:00 and at 4:00.
+# Vi's recent jungle games, newest first: her team's id and where she was at 1:00 and at 4:00.
 VI_STARTS: Final = (
     (100, "order_red_buff", "top_river_scuttle"),
     (200, "chaos_red_buff", "bot_river_scuttle"),
@@ -253,7 +253,7 @@ def has_happened(event: dict[str, JsonValue], game_time_seconds: float) -> bool:
 
 
 def vis_jungle_starts() -> list[tuple[str, JsonValue]]:
-    """Each of Vi's past jungle games' timelines: at a buff at 2:00, and somewhere at 4:00."""
+    """Each of Vi's past jungle games' timelines: at a buff at 1:00, and somewhere at 4:00."""
     answers: list[tuple[str, JsonValue]] = []
     for index, (_, start_point_name, four_minute_point_name) in enumerate(VI_STARTS):
         start_point = RIFT_MAP.points[start_point_name]

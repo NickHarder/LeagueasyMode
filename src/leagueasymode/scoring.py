@@ -802,7 +802,7 @@ def score_jungle_habits(game: RecordedGame) -> list[EstimatorScore]:
     """Score each jungler's habits from past games against where this game's timeline puts them.
 
     For each player in the jungle this game whose past games give a usual side: whether they
-    started there (at 2:00), and whether they were on their usual half of the map at 4:00.
+    started there (at 1:00), and whether they were on their usual half of the map at 4:00.
 
     Args:
         game: The recorded game.

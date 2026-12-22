@@ -72,7 +72,7 @@ ZED_TEN_MINUTES: Final = {
     ZED_FIRST_GAME_ID + 3: (70, 3200),
     ZED_FIRST_GAME_ID + 4: (72, 3300),
 }
-# Where Vi was at 2:00 in each of her four jungle games, by game id: red, red, blue, red.
+# Where Vi was at 1:00 in each of her four jungle games, by game id: red, red, blue, red.
 VI_START_POINTS: Final = {
     FIRST_GAME_ID: "order_red_buff",
     FIRST_GAME_ID + 1: "chaos_red_buff",

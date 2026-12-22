@@ -474,11 +474,11 @@ def jungle_start_timeline(
     y_position: float,
     four_minute_position: tuple[float, float] | None = None,
 ) -> JsonValue:
-    """A past game's timeline that places both junglers at a point at 2:00, and one at 4:00."""
+    """A past game's timeline that places both junglers at a point at 1:00, and one at 4:00."""
     frames: list[JsonValue] = [
         {"timestamp": 0, "participantFrames": {}},
         {
-            "timestamp": 120_000,
+            "timestamp": 60_000,
             "participantFrames": {
                 str(jungler_id): {
                     "participantId": jungler_id,
