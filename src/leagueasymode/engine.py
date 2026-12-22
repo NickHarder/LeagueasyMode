@@ -307,20 +307,16 @@ def _locations_by_key(
 
     Args:
         snapshot: The game's state.
-        cards: Every player's card.
+        cards: Every player's card, in the scoreboard's order (`player_cards`).
 
     Returns:
         The positions; a player without one is left out.
     """
-    ally_team = snapshot.ally_team()
-    location_by_card = {(card.side, card.champion_name): card.location for card in cards}
-    locations = {
-        player_key(player): location_by_card.get(
-            ("ally" if player.team == ally_team else "enemy", player.champion_name)
-        )
-        for player in snapshot.players
+    return {
+        player_key(player): card.location
+        for player, card in zip(snapshot.players, cards, strict=True)
+        if card.location is not None
     }
-    return {key: location for key, location in locations.items() if location is not None}
 
 
 @dataclass(frozen=True)

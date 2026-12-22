@@ -189,11 +189,7 @@ def _next_item(
     Returns:
         The item, or None without the catalog or any candidate.
     """
-    game_record = (
-        player_records.get((player.team, player.champion_alias().lower()))
-        if player_records is not None
-        else None
-    )
+    game_record = player_records.get(player_key(player)) if player_records is not None else None
     return next_item(
         player,
         item_catalog,
@@ -316,11 +312,7 @@ def _intel(
     Returns:
         The intel, or None when the player has no record.
     """
-    game_record = (
-        player_records.get((player.team, player.champion_alias().lower()))
-        if player_records is not None
-        else None
-    )
+    game_record = player_records.get(player_key(player)) if player_records is not None else None
     if game_record is None:
         return None
     is_position_known = role_guess.confidence in {"given", "likely"}

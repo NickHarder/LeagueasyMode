@@ -8,6 +8,7 @@ lost by it, since the recorder keeps every answer whole.
 
 import functools
 import re
+from collections import Counter
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
@@ -164,6 +165,10 @@ class ScoreboardPlayer(RiotPayloadModel):
     items: list[ScoreboardItem] = Field(default_factory=list)
     summoner_spells: SummonerSpells = Field(default_factory=SummonerSpells, alias="summonerSpells")
     scores: Scores = Field(default_factory=Scores)
+    # Which of their team's players on this champion they are, in scoreboard order: 1 for
+    # everyone, but for the second (2) and later of a champion a team has twice (One for All,
+    # Practice Tool bots). Not the game's: the snapshot numbers its players as it is read.
+    same_champion_place: int = Field(default=1, exclude=True)
 
     def champion_alias(self) -> str:
         """Return the champion's alias, the game's own name for it in every language.
@@ -288,6 +293,30 @@ class GameSnapshot(RiotPayloadModel):
     players: list[ScoreboardPlayer] = Field(alias="allPlayers")
     event_list: EventList = Field(alias="events")
     game_data: GameData = Field(alias="gameData")
+
+    @field_validator("players", mode="after")
+    @classmethod
+    def _number_players_on_one_champion(
+        cls, players: list[ScoreboardPlayer]
+    ) -> list[ScoreboardPlayer]:
+        """Number the players of a team who play the same champion, so that each has a key.
+
+        Args:
+            players: The scoreboard's players, in its order.
+
+        Returns:
+            The same players; the second and later of a champion on one team know their place.
+        """
+        seen_counts: Counter[tuple[str, str]] = Counter()
+        numbered_players: list[ScoreboardPlayer] = []
+        for player in players:
+            team_and_champion = (player.team, player.champion_alias().lower())
+            seen_counts[team_and_champion] += 1
+            place = seen_counts[team_and_champion]
+            numbered_players.append(
+                player if place == 1 else player.model_copy(update={"same_champion_place": place})
+            )
+        return numbered_players
 
     @field_validator("active_player", mode="before")
     @classmethod

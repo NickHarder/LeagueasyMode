@@ -42,7 +42,8 @@ from leagueasymode.inference.structure_names import read_inhibitor_name, read_tu
 from leagueasymode.overlay_state import GoldEstimate, PlayerCard, TeamGold
 from leagueasymode.patch_data import CONSUMABLE_CATEGORY, ItemCatalog
 
-# A player by team and champion alias, lower-cased, as the players' records are keyed.
+# A player by team and champion alias, lower-cased, as the players' records are keyed; the
+# second and later players of a champion a team has twice by "<alias>#<place>" (`player_key`).
 type PlayerKey = tuple[str, str]
 type CreepKind = Literal["lane", "jungle"]
 # Gold per second, each rate from its game time in seconds until the next one's.
@@ -51,6 +52,8 @@ type GoldRates = tuple[tuple[float, float], ...]
 CHAMPION_KILL_EVENT: Final = "ChampionKill"
 TURRET_KILLED_EVENT: Final = "TurretKilled"
 OTHER_TEAM: Final = {"ORDER": "CHAOS", "CHAOS": "ORDER"}
+# Between a champion's alias and a player's place among their team's players on that champion.
+SAME_CHAMPION_SEPARATOR: Final = "#"
 # The support item's quest: World Atlas, Runic Compass, then Bounty of Worlds and the item it
 # becomes, by their ids of the 2024 season. An item built from Bounty of Worlds is the last stage
 # too, so that a new support item is known by its recipe.
@@ -256,13 +259,20 @@ def base_bounty_gold(level: int, rules: GoldRules = GOLD_RULES) -> float:
 def player_key(player: ScoreboardPlayer) -> PlayerKey:
     """Return the key a player is known by: their team and champion alias, lower-cased.
 
+    Two players of one team on the same champion (One for All, Practice Tool bots) stay two: the
+    first on the scoreboard keeps the plain key, which the client's records use too, and the
+    second is "zed#2", the third "zed#3".
+
     Args:
-        player: The player.
+        player: The player, as a snapshot holds them.
 
     Returns:
         The key.
     """
-    return (player.team, player.champion_alias().lower())
+    alias = player.champion_alias().lower()
+    if player.same_champion_place == 1:
+        return (player.team, alias)
+    return (player.team, f"{alias}{SAME_CHAMPION_SEPARATOR}{player.same_champion_place}")
 
 
 def creep_kind_of(player: ScoreboardPlayer) -> CreepKind:
