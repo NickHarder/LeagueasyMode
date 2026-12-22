@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T08:32:06Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T08:33:22Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -292,7 +292,8 @@ elsewhere cannot send; the engine sends it with its next state, so the overlay c
 and keeps it in `preferences.json` in the application's directory (`LEAGUEASYMODE_PREFERENCES`
 moves it). A file that cannot be read leaves everything showing; a name this build does not know, as
 after going back to an older one, or a value it refuses costs that preference alone, with a line in
-the log.[^preferences]
+the log.[^preferences] What was left out so stays in the file when a change is saved, so that a newer
+build finds it again; the same holds for the layout, the friends list and Claude's take below.[^choices-file]
 
 Where the player moved the widgets (the macOS app's "Edit layout") travels the same way: each
 movable widget's offset from its usual place, as shares of the overlay's width and height, sent

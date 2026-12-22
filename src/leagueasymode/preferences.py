@@ -5,7 +5,7 @@ keeps them in `preferences.json` in the application's directory (`LEAGUEASYMODE_
 it) and sends them to the overlay with its state, so that a change shows at once. A file that is
 missing or cannot be read leaves everything showing; a preference added in a later version takes
 its default. A name this build does not know, as after going back to an older one, or a value it
-refuses is left out, and the rest of the file stands.
+refuses is left out, and the rest of the file stands; it stays in the file when a change is saved.
 
 The overlay itself, in edit mode, changes the layout the same way, kept in `layout.json`
 (`LEAGUEASYMODE_LAYOUT` moves it); a file that cannot be read puts every widget in its usual place,
@@ -17,8 +17,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from leagueasymode.atomic_write import write_whole
-from leagueasymode.choices_file import load_choices
+from leagueasymode.choices_file import load_choices, save_choices
 from leagueasymode.overlay_state import OverlayLayout, OverlayPreferences
 
 logger = logging.getLogger(__name__)
@@ -44,13 +43,13 @@ def load_preferences(preferences_path: Path) -> OverlayPreferences:
 
 
 def save_preferences(preferences_path: Path, preferences: OverlayPreferences) -> None:
-    """Keep the player's preferences, replacing the file whole.
+    """Keep the player's preferences.
 
     Args:
         preferences_path: The preferences file.
         preferences: The preferences.
     """
-    write_whole(preferences_path, preferences.model_dump_json(indent=2) + "\n")
+    save_choices(preferences_path, preferences)
 
 
 def load_layout(layout_path: Path) -> OverlayLayout:
@@ -73,10 +72,10 @@ def load_layout(layout_path: Path) -> OverlayLayout:
 
 
 def save_layout(layout_path: Path, layout: OverlayLayout) -> None:
-    """Keep where the player moved the widgets, replacing the file whole.
+    """Keep where the player moved the widgets.
 
     Args:
         layout_path: The layout file.
         layout: The layout.
     """
-    write_whole(layout_path, layout.model_dump_json(indent=2) + "\n")
+    save_choices(layout_path, layout)

@@ -29,8 +29,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from leagueasymode.atomic_write import write_whole
-from leagueasymode.choices_file import load_choices
+from leagueasymode.choices_file import load_choices, save_choices
 from leagueasymode.roast.safety import floor_problems, moderation_problems
 
 logger = logging.getLogger(__name__)
@@ -372,10 +371,10 @@ def load_claude_take_settings(settings_path: Path) -> ClaudeTakeSettings:
 
 
 def save_claude_take_settings(settings_path: Path, settings: ClaudeTakeSettings) -> None:
-    """Keep the owner's choices for Claude's take, replacing the file whole.
+    """Keep the owner's choices for Claude's take.
 
     Args:
         settings_path: The file.
         settings: The choices.
     """
-    write_whole(settings_path, settings.model_dump_json(indent=2) + "\n")
+    save_choices(settings_path, settings)

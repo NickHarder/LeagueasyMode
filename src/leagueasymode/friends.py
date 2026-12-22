@@ -15,8 +15,7 @@ from typing import Annotated, Final
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, ValidationError, field_validator
 
-from leagueasymode.atomic_write import write_whole
-from leagueasymode.choices_file import load_choices
+from leagueasymode.choices_file import load_choices, save_choices
 
 logger = logging.getLogger(__name__)
 
@@ -104,10 +103,10 @@ def load_friends(friends_path: Path) -> FriendsList:
 
 
 def save_friends(friends_path: Path, friends: FriendsList) -> None:
-    """Keep the friends list, replacing the file whole.
+    """Keep the friends list.
 
     Args:
         friends_path: The friends file.
         friends: The list.
     """
-    write_whole(friends_path, friends.model_dump_json(indent=2) + "\n")
+    save_choices(friends_path, friends)
