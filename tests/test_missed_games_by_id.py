@@ -281,7 +281,12 @@ async def test_a_client_that_fails_over_older_games_is_let_be_after_five(tmp_pat
         client.failing_paths = {details_path_of(game) for game in older_games}
         await catch_up_once(machine, client)
         assert machine.kept_names() == names_of(client.games[:WINDOW])
-        assert sum(asked_count(client, game) for game in older_games) == 5
+        assert [asked_count(client, game) for game in older_games] == [1] * 5 + [0] * 7
+        # The next five have their turn before any is asked for again, and so on.
+        await catch_up_once(machine, client)
+        assert [asked_count(client, game) for game in older_games] == [1] * 10 + [0] * 2
+        await catch_up_once(machine, client)
+        assert [asked_count(client, game) for game in older_games] == [2] * 3 + [1] * 9
 
 
 async def test_without_a_puuid_no_game_is_asked_for_by_an_id_known_before(
