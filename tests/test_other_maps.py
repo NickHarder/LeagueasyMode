@@ -1,5 +1,6 @@
 """Off the Rift: on ARAM, its Mayhem or Arena, the Rift's own widgets are left out."""
 
+import dataclasses
 from typing import Final
 
 import pytest
@@ -7,6 +8,7 @@ from pydantic import JsonValue
 
 from game_payloads import (
     DEFAULT_PLAYERS,
+    PlayerSeed,
     all_game_data,
     dragon_kill_event,
     game_start_event,
@@ -40,19 +42,23 @@ RECORDED_ANNOUNCED_RESPAWNS: Final = (
 )
 
 
-def answer(map_number: int, game_mode: str) -> JsonValue:
+def answer(
+    map_number: int, game_mode: str, players: tuple[PlayerSeed, ...] = DEFAULT_PLAYERS
+) -> JsonValue:
     events = [
         game_start_event(),
         dragon_kill_event(1, 300.0, ENEMY_KILLER),
         turret_killed_event(2, 400.0, "Turret_TOrder_L2_P3_1_0", ENEMY_KILLER),
         inhibitor_killed_event(3, 500.0, "Inhib_TOrder_L1_P1_1_0", ENEMY_KILLER),
     ]
-    return all_game_data(600.0, events, map_number=map_number, game_mode=game_mode)
+    return all_game_data(600.0, events, players=players, map_number=map_number, game_mode=game_mode)
 
 
-def state_of(map_number: int, game_mode: str) -> OverlayState:
+def state_of(
+    map_number: int, game_mode: str, players: tuple[PlayerSeed, ...] = DEFAULT_PLAYERS
+) -> OverlayState:
     return compute_overlay_state(
-        answer(map_number, game_mode),
+        answer(map_number, game_mode, players),
         clue_tracker=ClueTracker(),
         jungle_tracker=JunglePathTracker(),
         ward_tracker=WardTracker(),
@@ -96,6 +102,26 @@ def test_off_the_rift_only_what_holds_everywhere_is_shown() -> None:
     assert all(card.last_back is None for card in state.players)
     assert state.team_gold is None
     assert state.win_chance is None
+
+
+@pytest.mark.parametrize(
+    ("map_number", "game_mode"), [(30, "CHERRY"), (12, "ARAM"), (11, "CUSTOM")]
+)
+def test_eight_players_a_side_without_positions_all_have_a_card(
+    map_number: int, game_mode: str
+) -> None:
+    # What Arena may send: 16 players in the two teams its past games list, and no positions.
+    without_positions = [dataclasses.replace(seed, position="") for seed in DEFAULT_PLAYERS]
+    teams = (without_positions[:5], without_positions[5:])
+    eight_a_side = tuple(
+        dataclasses.replace(team[place % 5], riot_id_game_name=f"{side} {place}")
+        for side, team in enumerate(teams)
+        for place in range(8)
+    )
+    state = state_of(map_number, game_mode, eight_a_side)
+    assert state.is_game_running
+    assert [card.side for card in state.players] == ["ally"] * 8 + ["enemy"] * 8
+    assert {(card.role, card.role_confidence) for card in state.players} == {("", "guess")}
 
 
 def test_on_the_rift_an_inhibitors_timer_is_confirmed() -> None:

@@ -8,6 +8,7 @@ roles go to the five players of each team in the assignment of least total cost.
 The assignment is found by trying every one: for five roles that is 120, so the search is exact and
 gives what the Hungarian algorithm would, with a fraction of its code. How far the best assignment
 is ahead of the cheapest one that gives a player another role says how sure that player's role is.
+A team with more players than roles left to give, as Arena may list, gives none of them a role.
 
 The costs are a hand-set prior, to be fitted on the roles the post-game timeline records.
 """
@@ -60,6 +61,7 @@ LIKELY_MARGIN: Final = 2.0
 class RoleGuess:
     """One player's role, and whether and how surely it was worked out."""
 
+    # Empty when the team has more players without a position than roles left to give.
     role: str
     is_inferred: bool
     confidence: Literal["given", "likely", "guess"]
@@ -81,6 +83,10 @@ def assign_roles(snapshot: GameSnapshot) -> list[RoleGuess]:
         ]
         guesses_by_index.update(_assign_team(snapshot, team_indexes))
     return [guesses_by_index[index] for index in range(len(snapshot.players))]
+
+
+# A "guess", since what goes by a role leaves a guessed one out, as no enemy is your lane opponent.
+NO_ROLE: Final = RoleGuess(role="", is_inferred=True, confidence="guess")
 
 
 @dataclass(frozen=True)
@@ -151,8 +157,10 @@ def _assign_from_clues(
     open_roles = [
         role for role in ROLES if role not in {team_clues[place].position for place in given_places}
     ]
-    if not open_places or len(open_roles) < len(open_places):
+    if not open_places:
         return given_guesses
+    if len(open_roles) < len(open_places):
+        return {**given_guesses, **dict.fromkeys(open_places, NO_ROLE)}
     costs = {
         (place, role): _role_cost(team_clues[place], role, place == least_cs_place, least_cs_place)
         for place in open_places

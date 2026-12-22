@@ -4,7 +4,7 @@ from typing import Final
 from game_payloads import CHAOS, ORDER, PlayerSeed, all_game_data
 from leagueasymode.game_state import GameSnapshot
 from leagueasymode.inference.players import player_cards
-from leagueasymode.inference.roles import assign_roles
+from leagueasymode.inference.roles import RoleGuess, assign_roles
 
 SUPPORT_ITEM: Final = ((3865, "World Atlas", 400),)
 
@@ -94,6 +94,24 @@ def test_each_role_is_given_once_per_team() -> None:
         if player.team == ORDER
     ]
     assert sorted(order_roles) == ["BOTTOM", "JUNGLE", "MIDDLE", "TOP", "UTILITY"]
+
+
+def test_more_players_than_roles_have_no_role_but_those_the_game_gives() -> None:
+    # Five roles say nothing about who is who among six players without a position.
+    six = tuple(
+        dataclasses.replace(seed, riot_id_game_name=f"Player {index}")
+        for index, seed in enumerate((*BLIND_PICK_TEAM, BLIND_PICK_TEAM[0]))
+    )
+    one_given = (dataclasses.replace(six[0], position="JUNGLE"), *six[1:])
+    snapshot = GameSnapshot.model_validate(
+        all_game_data(600.0, [], players=team(ORDER, *six) + team(CHAOS, *one_given))
+    )
+    unknown = RoleGuess(role="", is_inferred=True, confidence="guess")
+    given = RoleGuess(role="JUNGLE", is_inferred=False, confidence="given")
+    order_guesses, chaos_guesses = assign_roles(snapshot)[:6], assign_roles(snapshot)[6:]
+    assert order_guesses == [unknown] * 6
+    # Five are left for the four roles the game did not give.
+    assert chaos_guesses == [given, *[unknown] * 5]
 
 
 def test_each_card_carries_the_role_and_how_sure_it_is() -> None:
