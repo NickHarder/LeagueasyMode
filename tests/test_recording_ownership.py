@@ -172,7 +172,7 @@ def write_leftover(directory: Path, snapshot_count: int = 5) -> Path:
 
 
 def test_a_stop_while_a_leftover_is_compressed_leaves_no_half_recording_under_its_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     plain_path = write_leftover(tmp_path)
     real_open = lzma.open
@@ -188,8 +188,11 @@ def test_a_stop_while_a_leftover_is_compressed_leaves_no_half_recording_under_it
         return compressed_file
 
     monkeypatch.setattr(lzma, "open", open_a_file_that_fails_part_way)
-    with pytest.raises(OSError, match="No space left"):
-        finish_interrupted_recordings(tmp_path)
+    with caplog.at_level("WARNING"):
+        # Not raised: an engine must start, and record the next game, with a leftover it
+        # cannot finish.
+        assert finish_interrupted_recordings(tmp_path) == []
+    assert f"could not finish {RECORDING_NAME} (OSError)" in caplog.text
     monkeypatch.undo()
     assert plain_path.exists()
     assert not plain_path.with_name(RECORDING_NAME + ".xz").exists()

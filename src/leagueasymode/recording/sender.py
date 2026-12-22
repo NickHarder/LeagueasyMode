@@ -160,7 +160,17 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
             if not is_claimed:
                 logger.info("left %s alone: a running engine is writing it", plain_path.name)
                 continue
-            finished.append(compress_recording(plain_path))
+            try:
+                finished.append(compress_recording(plain_path))
+            except OSError as error:
+                # A leftover that cannot be finished now (a full disk) must not keep the engine
+                # from starting: it stays plain, whole, for the next start.
+                logger.warning(
+                    "could not finish %s (%s): left as it is",
+                    plain_path.name,
+                    type(error).__name__,
+                )
+                continue
         logger.info("finished %s, which a stop of the engine had left open", plain_path.name)
     return finished
 
