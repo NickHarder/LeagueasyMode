@@ -19,13 +19,33 @@ from game_payloads import (
     puuid_of,
     ranked_stats,
 )
-from leagueasymode.recording.anonymize import IdentityLeakError, anonymize_recording
+from leagueasymode.recording.anonymize import (
+    AlreadyAnonymizedError,
+    IdentityLeakError,
+    anonymize_recording,
+    is_anonymized_copy,
+)
 from leagueasymode.recording.file_format import ClientResource
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
 from leagueasymode.recording.writer import RecordingWriter
+from synthetic_recordings import GAME_ID as RAW_GAME_ID
+from synthetic_recordings import (
+    SERVER_ADDRESS,
+    SERVER_PORT,
+    SPECTATOR_KEY,
+    SYNTHETIC_PLAYERS,
+    integer_zero_pointers,
+    leaves_of,
+    live_snapshot,
+    recording_payloads,
+    synthetic_jwt,
+    values_under,
+    write_raw_recording,
+)
 
 STARTED_AT: Final = datetime.datetime(2026, 10, 8, 14, 0, tzinfo=datetime.UTC)
 TIMELINE_PATH: Final = f"/lol-match-history/v1/game-timelines/{GAME_ID}"
+FIXTURES_DIRECTORY: Final = Path(__file__).parent / "fixtures" / "recorded-games"
 
 
 def write_source_recording(directory: Path, extra_payload: JsonValue = None) -> Path:
@@ -235,3 +255,211 @@ def test_the_sessions_server_address_and_spectator_key_are_left_out(tmp_path: Pa
     assert '"serverIp":""' in copy_text
     assert '"serverPort":0' in copy_text
     assert '"running":true' in copy_text
+
+
+def test_every_true_zero_survives_when_an_account_number_is_zero(tmp_path: Path) -> None:
+    # Review A1: match history gives every player the account number 0. Zero was given a pseudonym
+    # and every integer 0 of the file became it: kills, event ids, prices, timeline timestamps.
+    source_path = write_raw_recording(tmp_path, account_id=0)
+    zero_pointers = integer_zero_pointers(source_path)
+    assert len(zero_pointers) > 50
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    assert set(zero_pointers) <= set(integer_zero_pointers(copy_path))
+    assert set(values_under(copy_path, "accountId")) == {0}
+
+
+def test_a_number_that_equals_an_id_is_replaced_only_where_ids_are_written(tmp_path: Path) -> None:
+    # Review A1: a Practice Tool game has summoner numbers as small as 3; a level of 3 is no id.
+    small_ids: JsonValue = {"summonerId": 3, "level": 3, "kills": 3, "nested": {"gameId": 3}}
+    source_path = write_raw_recording(tmp_path, extra_resources=[("/lol-test/v1/small", small_ids)])
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    copied_answer = recording_payloads(copy_path)[-1][1]
+    assert isinstance(copied_answer, dict)
+    assert copied_answer["level"] == 3 and copied_answer["kills"] == 3
+    assert copied_answer["summonerId"] != 3
+    assert copied_answer["nested"] == {"gameId": copied_answer["summonerId"]}
+    assert values_under(copy_path, "level") == values_under(source_path, "level")
+
+
+def test_a_champions_name_is_not_taken_for_a_players(tmp_path: Path) -> None:
+    # Review A2 and A6: the game hides the other players behind their champion's name, so each
+    # champion got a `Player N` pseudonym that then replaced its alias in the champion summary,
+    # the default skin's name and an item's required champion.
+    source_path = write_raw_recording(tmp_path)
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    game_content_keys = [
+        "alias",
+        "skinName",
+        "rawSkinName",
+        "requiredChampion",
+        "championName",
+        "KillerName",
+        "VictimName",
+        "Assisters",
+        "Acer",
+        "Recipient",
+    ]
+    for key in game_content_keys:
+        assert values_under(source_path, key), key
+        assert values_under(copy_path, key) == values_under(source_path, key), key
+    last_snapshot = list(iter_game_frames(copy_path))[-1].payload
+    assert [name for _, name in leaves_of(last_snapshot) if name == "Jarvan IV"]
+    copied_names = {
+        pointer.rpartition("/")[2]: name
+        for pointer, name in leaves_of(last_snapshot)
+        if "/activePlayer/" in pointer
+    }
+    assert copied_names["summonerName"] == "Jarvan IV"
+    assert copied_names["riotId"] == "Player 1#ANON"
+
+
+def test_the_players_names_are_still_replaced_beside_the_champions(tmp_path: Path) -> None:
+    source_path = write_raw_recording(tmp_path)
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    copy_text = recording_text(copy_path)
+    for player in SYNTHETIC_PLAYERS:
+        assert player.puuid not in copy_text
+    for game_name in ["Quiet Otter", "Maple Syrup", "Tall Glass"]:
+        assert game_name not in copy_text, game_name
+    # A player called like a champion another plays: replaced where a player's name is written.
+    game_names = values_under(copy_path, "gameName")
+    assert "Ahri" in values_under(source_path, "gameName")
+    assert all(name == "" or str(name).startswith("Player ") for name in game_names)
+    assert set(values_under(copy_path, "tagLine")) == {"ANON"}
+
+
+def test_a_tag_line_is_replaced_only_where_a_tag_line_is_written(tmp_path: Path) -> None:
+    # In one sent game a champion's alias equalled a player's tag line and became `ANON`.
+    tagged: JsonValue = {"gameName": "Loud Heron", "tagLine": "Belveth", "puuid": "raw-puuid-x-9"}
+    source_path = write_raw_recording(tmp_path, extra_resources=[("/lol-test/v1/tag", tagged)])
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    assert values_under(copy_path, "alias") == values_under(source_path, "alias")
+    assert recording_payloads(copy_path)[-1][1] == {
+        "gameName": "Player 5",
+        "tagLine": "ANON",
+        "puuid": "anonymous-puuid-5",
+    }
+
+
+def test_a_chat_token_is_left_out_of_the_copy(tmp_path: Path) -> None:
+    # Review A3: the end-of-game block's chat token is a JWT whose payload, in base64, names the
+    # real game, the region and the owner's account. The strict copy passed it unchanged.
+    token = synthetic_jwt({"sub": puuid_of(DEFAULT_PLAYERS[2]), "gameId": str(GAME_ID)})
+    end_of_game: JsonValue = {
+        "mucJwtDto": {"jwt": token, "targetRegion": "na1"},
+        "multiUserChatPassword": token,
+        "somewhereNew": [f"  {token}\n"],
+        "description": token,
+    }
+    source_path = write_source_recording(tmp_path, extra_payload=end_of_game)
+    copy_path = anonymize_recording(source_path, tmp_path / "anonymized.jsonl")
+    assert "eyJ" not in recording_text(copy_path)
+    assert values_under(copy_path, "jwt") == [""]
+    assert values_under(copy_path, "multiUserChatPassword") == [""]
+    assert values_under(copy_path, "somewhereNew") == [""]
+
+
+def test_a_token_inside_other_text_stops_the_strict_copy(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    token = synthetic_jwt({"sub": "someone"})
+    source_path = write_source_recording(tmp_path, extra_payload={"note": f"Bearer {token}"})
+    with pytest.raises(IdentityLeakError, match="/note: a JWT"):
+        anonymize_recording(source_path, tmp_path / "anonymized.jsonl")
+    assert not (tmp_path / "anonymized.jsonl.xz").exists()
+    anonymize_recording(source_path, tmp_path / "anonymized.jsonl", is_strict=False)
+    assert "/note" in caplog.text
+    assert token not in caplog.text
+
+
+def test_a_strict_copy_of_a_realistic_raw_game_succeeds(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Review A-new1: blanking the session's ports wrote a 0 that, 0 being taken for an id, the
+    # leak check then reported; so no strict copy of any real game could be made, and every sent
+    # game logged a false "a name was left".
+    source_path = write_raw_recording(tmp_path, account_id=0)
+    copy_path = anonymize_recording(source_path, tmp_path / "strict.jsonl")
+    copy_text = recording_text(copy_path)
+    secrets = [
+        str(RAW_GAME_ID),
+        SERVER_ADDRESS,
+        str(SERVER_PORT),
+        SPECTATOR_KEY,
+        "eyJ",
+        "raw-puuid",
+    ]
+    for secret in [*secrets, "Quiet Otter", "Maple Syrup", "Tall Glass"]:
+        assert secret not in copy_text, secret
+    assert set(values_under(copy_path, "serverPort")) == {0}
+    assert values_under(copy_path, "reportGameId") == values_under(copy_path, "gameId")[:1]
+    lenient_path = anonymize_recording(source_path, tmp_path / "lenient.jsonl", is_strict=False)
+    assert recording_text(lenient_path) == copy_text
+    assert "left in the copy" not in caplog.text
+
+
+def test_a_leftover_identity_stops_the_strict_copy_without_being_printed(tmp_path: Path) -> None:
+    # Review A5: the error named each identity it found, so on a raw recording it printed the
+    # real name and number to the terminal. It names the place and the kind of value.
+    leftovers: JsonValue = {
+        "body": "gg Quiet Otter",
+        "spectatedGame": RAW_GAME_ID,
+        "Maple Syrup said": "hello",
+    }
+    source_path = write_raw_recording(tmp_path, extra_resources=[("/lol-test/v1/chat", leftovers)])
+    with pytest.raises(IdentityLeakError) as raised:
+        anonymize_recording(source_path, tmp_path / "copy.jsonl")
+    message = str(raised.value)
+    assert "/lol-test/v1/chat" in message
+    assert "/body: a player's name" in message
+    assert "/spectatedGame: an account, summoner or game number" in message
+    assert "(a place whose own name holds it): a player's name" in message
+    for identity in ["Quiet Otter", "Maple Syrup", str(RAW_GAME_ID)]:
+        assert identity not in message, identity
+    assert not (tmp_path / "copy.jsonl").exists()
+    assert not (tmp_path / "copy.jsonl.xz").exists()
+
+
+@pytest.mark.parametrize("is_strict", [True, False])
+def test_an_anonymized_copy_is_not_anonymized_again(tmp_path: Path, *, is_strict: bool) -> None:
+    # Review A-new3: a copy's ids are the small numbers 1..N and its names `Player N`. Taken for
+    # a raw recording they were collected as identities and numbered afresh, and the strict run
+    # reported the pseudonyms as leaks.
+    source_path = write_raw_recording(tmp_path)
+    assert not is_anonymized_copy(source_path)
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl")
+    assert is_anonymized_copy(copy_path)
+    with pytest.raises(AlreadyAnonymizedError) as raised:
+        anonymize_recording(copy_path, tmp_path / "again.jsonl", is_strict=is_strict)
+    assert str(raised.value) == (
+        "copy.jsonl.xz is already an anonymized copy; anonymize the recording it was made from"
+    )
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["copy.jsonl.xz", "game.jsonl.xz"]
+
+
+def test_a_copy_of_a_game_with_no_client_answers_is_recognised(tmp_path: Path) -> None:
+    # The player on this machine always has a Riot ID in the game's answers.
+    writer = RecordingWriter(tmp_path / "live-only.jsonl")
+    writer.write_started(started_at=STARTED_AT, recorder_version="test", poll_interval_seconds=0.5)
+    writer.write_snapshot(received_at_seconds=0.5, payload=live_snapshot(1.0))
+    source_path = writer.close()
+    assert not is_anonymized_copy(source_path)
+    assert is_anonymized_copy(anonymize_recording(source_path, tmp_path / "copy.jsonl"))
+
+
+@pytest.mark.parametrize("fixture_path", sorted(FIXTURES_DIRECTORY.glob("*.jsonl.xz")), ids=str)
+def test_a_copy_made_before_copies_were_recognised_is_recognised(fixture_path: Path) -> None:
+    assert is_anonymized_copy(fixture_path)
+
+
+def test_a_leftover_of_an_interrupted_run_is_replaced_not_appended_to(tmp_path: Path) -> None:
+    # Review I10: the writer appends, so a copy.jsonl left by a killed run got the new copy
+    # written after it: a file with two headers that no reader takes, and no error.
+    source_path = write_raw_recording(tmp_path)
+    clean_text = recording_text(anonymize_recording(source_path, tmp_path / "clean.jsonl"))
+    leftover_path = tmp_path / "copy.jsonl"
+    leftover_path.write_text(clean_text[: len(clean_text) // 2], encoding="utf-8")
+    copy_path = anonymize_recording(source_path, leftover_path)
+    assert recording_text(copy_path) == clean_text
+    assert len(list(iter_game_frames(copy_path))) == 3
+    assert not leftover_path.exists()

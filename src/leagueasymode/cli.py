@@ -52,6 +52,7 @@ from leagueasymode.data_dragon import (
     create_system_tls_context,
     load_patch_stats,
 )
+from leagueasymode.doctor import examine_recordings
 from leagueasymode.engine import OverlayEngine, PatchStatsLoader
 from leagueasymode.engine_status import StatusBoard
 from leagueasymode.friends import load_friends
@@ -74,7 +75,11 @@ from leagueasymode.player_intel import PLAYER_LOOKUP_PATH_PREFIXES
 from leagueasymode.preferences import load_layout, load_preferences
 from leagueasymode.problem_report import make_problem_report
 from leagueasymode.recorder import RecorderTimings, record_games
-from leagueasymode.recording.anonymize import IdentityLeakError, anonymize_recording
+from leagueasymode.recording.anonymize import (
+    AlreadyAnonymizedError,
+    IdentityLeakError,
+    anonymize_recording,
+)
 from leagueasymode.recording.file_format import COMPRESSED_SUFFIX, PLAIN_SUFFIX
 from leagueasymode.recording.sender import (
     GameSender,
@@ -148,6 +153,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         "anonymize": lambda: _anonymize(
             Path(parsed.recording), Path(parsed.output) if parsed.output else None
         ),
+        "doctor": lambda: _doctor(Path(parsed.recordings)),
         "record": lambda: asyncio.run(
             _until_interrupted(
                 lambda stop_requested: record_until_stopped(settings, stop_requested)
@@ -1028,11 +1034,26 @@ def _anonymize(recording_path: Path, output_path: Path | None) -> int:
     destination_plain_path = destination_path.with_name(destination_path.name.removesuffix(".xz"))
     try:
         written_path = anonymize_recording(recording_path, destination_plain_path)
-    except IdentityLeakError as error:
+    except (IdentityLeakError, AlreadyAnonymizedError) as error:
         logger.error("%s", error)
         return EXIT_FAILURE
     logger.info("wrote %s", written_path)
     return EXIT_SUCCESS
+
+
+def _doctor(file_or_folder: Path) -> int:
+    """Print what each recording holds and the damage signs it shows.
+
+    Args:
+        file_or_folder: A recording, or a folder of recordings.
+
+    Returns:
+        The exit code: a failure when any recording shows a damage sign.
+    """
+    report = examine_recordings(file_or_folder)
+    for line in report.lines:
+        print(line)  # noqa: T201 - the command's output
+    return EXIT_FAILURE if report.is_any_damaged else EXIT_SUCCESS
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -1118,4 +1139,9 @@ def _build_parser() -> argparse.ArgumentParser:
     anonymize_command.add_argument(
         "--output", help="the copy's path (.jsonl.xz); default: <recording>-anonymized.jsonl.xz"
     )
+    doctor_command = commands.add_parser(
+        "doctor",
+        help="print what each recording holds and the signs of a damaged copy, a line each",
+    )
+    doctor_command.add_argument("recordings", help="a recording (.jsonl.xz) or a folder of them")
     return parser

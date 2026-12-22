@@ -3,9 +3,21 @@
 Only an anonymized copy goes into the repository. Every Riot ID, summoner name, PUUID, account or
 summoner number and game id is replaced with a pseudonym, the same one wherever it appears: the
 player listed first in the game is `Player 1` everywhere, whether in the scoreboard, the kill feed
-or the League client's answers. Game content (champion, item, rune and spell names and their
-texts) is never touched, so a player who chose a champion's name as their own does not rename the
-champion.
+or the League client's answers. A whole number is an identity only where the game writes one, under
+the fields of `NUMBER_ID_FIELDS`: anywhere else it is a statistic and stays as it is, whatever it
+equals. Zero and below are no one's number (match history gives every other player an account
+number of 0), so they are never replaced. Game content (champion, item, rune and spell names and
+their texts) is never touched, so a player who chose a champion's name as their own does not rename
+the champion.
+
+The game hides every other player behind their champion's name: their `riotId` is `#`, and their
+`summonerName` and their name in the kill feed are the champion's. A champion's name there is not a
+player's, so it is neither collected nor replaced; and a name is replaced whole only where a
+player's name is written (`NAME_FIELDS`, `EVENT_NAME_FIELDS`), never under any other key, so a
+champion's alias, a skin's name or an item's required champion stays what it was.
+
+A token (a JWT) names the game and the account in base64, where no search finds them: a string that
+is one is blanked wherever it stands, and one left inside other text counts as an identity.
 
 The copy fails closed: after replacing, every string is searched again for every identity, and one
 found anywhere stops the copy before anything is written. A field this module does not know yet
@@ -39,16 +51,42 @@ logger = logging.getLogger(__name__)
 NAME_FIELDS: Final = frozenset(
     {"summonerName", "riotId", "riotIdGameName", "gameName", "summonerInternalName"}
 )
+# Of those, the fields in which the game writes the champion's name for a player whose own name it
+# hides. A champion's name there is not a player's.
+SUMMONER_NAME_FIELDS: Final = frozenset({"summonerName", "summonerInternalName"})
+# The fields of the game's events that name a player, by Riot name or, when hidden, by champion.
+EVENT_NAME_FIELDS: Final = frozenset({"KillerName", "VictimName", "Assisters", "Acer", "Recipient"})
 TAG_LINE_FIELDS: Final = frozenset({"riotIdTagLine", "tagLine"})
+# Where a champion's name is written, at any depth: by the game for each player, and as the alias
+# of the client's champion summary and champion files.
+CHAMPION_NAME_FIELDS: Final = frozenset({"championName", "alias"})
+# The client's champion summary and champion files, whose entries also give the shown name.
+CHAMPION_DATA_PATH_PATTERN: Final = re.compile(r"/champion-summary\.json|/champions/\d+\.json")
+CHAMPION_DATA_NAME_FIELD: Final = "name"
 PUUID_FIELDS: Final = frozenset({"puuid"})
 NUMBER_ID_FIELDS: Final = frozenset(
-    {"summonerId", "accountId", "currentAccountId", "gameId", "matchId"}
+    {"summonerId", "accountId", "currentAccountId", "gameId", "matchId", "reportGameId"}
 )
 # The gameflow session's game server address and the key to spectate the game: no one's name, but
 # per-game values the copy has no use for (audit DQ-08). Their values become "" or 0.
 SESSION_SECRET_FIELDS: Final = frozenset(
     {"serverIp", "serverPort", "observerServerIp", "observerServerPort", "spectatorKey"}
 )
+# The end-of-game block's chat token and chat password, which is that token. Blanked as well.
+CHAT_TOKEN_FIELDS: Final = frozenset({"jwt", "multiUserChatPassword"})
+# A JSON Web Token: three base64url parts, the first a JSON object's (`{"` is `eyJ`). Its payload
+# is not readable text, so no search for a name finds what it holds: the real game's id, the
+# region and the account. A string that is one is blanked; one inside other text is a leak.
+JWT_PATTERN: Final = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
+# What a leak is said to be. An error or a log names the kind of value and where it is, never the
+# value: on a raw recording that would print a real name or number.
+NAME_LEAK: Final = "a player's name"
+PUUID_LEAK: Final = "a PUUID"
+NUMBER_LEAK: Final = "an account, summoner or game number"
+JWT_LEAK: Final = "a JWT"
+# Shown in place of a pointer when a key on the way is itself an identity.
+HIDDEN_POINTER: Final = "(a place whose own name holds it)"
+MOST_LEAKS_SHOWN: Final = 5
 # Text that Riot writes about the game itself. It is neither changed nor searched: a champion
 # called like a player is still that champion.
 GAME_CONTENT_FIELDS: Final = frozenset(
@@ -67,6 +105,13 @@ GAME_CONTENT_FIELDS: Final = frozenset(
     }
 )
 TAG_LINE_PSEUDONYM: Final = "ANON"
+NAME_PSEUDONYM_PREFIX: Final = "Player "
+PUUID_PSEUDONYM_PREFIX: Final = "anonymous-puuid-"
+# How a copy is told from a recording: by what only this module writes. A PUUID's pseudonym, as a
+# value or in a client path, and a Riot ID made of a name's pseudonym and the tag line's.
+RIOT_ID_FIELD: Final = "riotId"
+PUUID_PSEUDONYM_PATTERN: Final = re.compile(rf"{PUUID_PSEUDONYM_PREFIX}\d+")
+RIOT_ID_PSEUDONYM_PATTERN: Final = re.compile(rf"{NAME_PSEUDONYM_PREFIX}\d+#{TAG_LINE_PSEUDONYM}")
 # Shorter names are replaced where they stand alone, but not searched for inside other text, where
 # two or three letters would match by chance.
 SHORTEST_SEARCHED_NAME_LENGTH: Final = 4
@@ -79,6 +124,10 @@ class IdentityLeakError(Exception):
     """An identity is still in a recording after anonymizing it, so no copy was written."""
 
 
+class AlreadyAnonymizedError(Exception):
+    """The file is an anonymized copy already; a copy is made from a recording, not from a copy."""
+
+
 @dataclass
 class IdentityMap:
     """Each identity found in a recording, and the pseudonym that replaces it."""
@@ -87,6 +136,9 @@ class IdentityMap:
     tag_lines: set[str] = field(default_factory=set)
     puuid_pseudonyms: dict[str, str] = field(default_factory=dict)
     number_pseudonyms: dict[int, int] = field(default_factory=dict)
+    # Every champion's name and alias the recording holds: never a player's name where the game
+    # writes a champion for a hidden player, and never searched for inside other text.
+    champion_names: frozenset[str] = frozenset()
 
     def add_player_name(self, name_or_riot_id: str) -> None:
         """Give a player's name a pseudonym, the next free one, unless it has one.
@@ -98,7 +150,9 @@ class IdentityMap:
         if not game_name:
             return
         if game_name not in self.name_pseudonyms:
-            self.name_pseudonyms[game_name] = f"Player {len(self.name_pseudonyms) + 1}"
+            self.name_pseudonyms[game_name] = (
+                f"{NAME_PSEUDONYM_PREFIX}{len(self.name_pseudonyms) + 1}"
+            )
         if separator and tag_line:
             self.tag_lines.add(tag_line)
 
@@ -109,26 +163,34 @@ class IdentityMap:
             puuid: The PUUID.
         """
         if puuid and puuid not in self.puuid_pseudonyms:
-            self.puuid_pseudonyms[puuid] = f"anonymous-puuid-{len(self.puuid_pseudonyms) + 1}"
+            self.puuid_pseudonyms[puuid] = (
+                f"{PUUID_PSEUDONYM_PREFIX}{len(self.puuid_pseudonyms) + 1}"
+            )
 
     def add_number(self, number_id: int) -> None:
         """Give an account, summoner or game number a pseudonym, unless it has one.
 
+        Zero and below stand for "no number": match history gives every other player an account
+        number of 0. Such a value identifies no one, so it gets no pseudonym and stays as it is.
+
         Args:
             number_id: The number.
         """
-        if number_id not in self.number_pseudonyms:
+        if number_id > 0 and number_id not in self.number_pseudonyms:
             self.number_pseudonyms[number_id] = len(self.number_pseudonyms) + 1
 
-    def replace_text(self, text: str) -> str:
+    def replace_text(self, text: str, field_name: str | None = None) -> str:
         """Return a string with every identity in it replaced.
 
-        A string that is a whole name, Riot ID, tag line or PUUID is replaced whole. Inside longer
-        text, PUUIDs and long numbers are replaced; names are not, so that the leak search catches
-        them instead of a guess at where one starts.
+        A whole Riot ID is replaced wherever it stands. A whole name is replaced only where a
+        player's name is written, and a whole tag line only where a tag line is: under any other
+        key the same letters are game content, such as a champion's alias. Inside longer text,
+        PUUIDs and long numbers are replaced; names are not, so that the leak search catches them
+        instead of a guess at where one starts.
 
         Args:
             text: The string.
+            field_name: The key the string sits under; None for a key itself, a path or the top.
 
         Returns:
             The string with its identities replaced.
@@ -136,9 +198,9 @@ class IdentityMap:
         game_name, separator, tag_line = text.partition("#")
         if separator and game_name in self.name_pseudonyms and tag_line in self.tag_lines:
             return f"{self.name_pseudonyms[game_name]}#{TAG_LINE_PSEUDONYM}"
-        if text in self.name_pseudonyms:
+        if self.is_player_name_at(text, field_name):
             return self.name_pseudonyms[text]
-        if text in self.tag_lines:
+        if field_name in TAG_LINE_FIELDS and text in self.tag_lines:
             return TAG_LINE_PSEUDONYM
         replaced_text = text
         for puuid, pseudonym in self.puuid_pseudonyms.items():
@@ -149,26 +211,71 @@ class IdentityMap:
             )
         return replaced_text
 
+    def is_player_name_at(self, text: str, field_name: str | None) -> bool:
+        """Return whether a whole string, under its key, is a player's name to replace.
+
+        The game writes a hidden player's champion where their name would be: as `summonerName`
+        and in the events. A champion's name there is left alone even when a player is called the
+        same, because nothing tells the two apart; under a field that only ever holds a player's
+        own name (`riotIdGameName`, `gameName`) the same letters are the player's.
+
+        Args:
+            text: The string.
+            field_name: The key it sits under, or None.
+
+        Returns:
+            Whether it is replaced with the name's pseudonym.
+        """
+        if text not in self.name_pseudonyms:
+            return False
+        is_champion_name = text in self.champion_names
+        if field_name in EVENT_NAME_FIELDS or field_name in SUMMONER_NAME_FIELDS:
+            return not is_champion_name
+        return field_name in NAME_FIELDS
+
     def leaks_in(self, text: str) -> list[str]:
-        """Return the identities that a string still holds.
+        """Return the kinds of identity that a string still holds.
 
         Args:
             text: The string, already replaced.
 
         Returns:
-            The identities found in it, empty when none is.
+            Each kind found in it once, never the identity itself; empty when none is.
         """
+        # A player called like a champion is not searched for: every skin, ability and tip of
+        # that champion would hold the name.
         searched_names = [
-            name for name in self.name_pseudonyms if len(name) >= SHORTEST_SEARCHED_NAME_LENGTH
+            name
+            for name in self.name_pseudonyms
+            if len(name) >= SHORTEST_SEARCHED_NAME_LENGTH and name not in self.champion_names
         ]
-        found_names = [name for name in searched_names if name in text]
-        found_puuids = [puuid for puuid in self.puuid_pseudonyms if puuid in text]
-        found_numbers = [
-            str(number_id)
+        has_name = any(name in text for name in searched_names)
+        has_puuid = any(puuid in text for puuid in self.puuid_pseudonyms)
+        has_number = any(
+            re.search(rf"(?<!\d){number_id}(?!\d)", text) is not None
             for number_id, _ in self._searched_numbers()
-            if re.search(rf"(?<!\d){number_id}(?!\d)", text)
-        ]
-        return [*found_names, *found_puuids, *found_numbers]
+        )
+        has_token = JWT_PATTERN.search(text) is not None
+        kinds_found = {
+            NAME_LEAK: has_name,
+            PUUID_LEAK: has_puuid,
+            NUMBER_LEAK: has_number,
+            JWT_LEAK: has_token,
+        }
+        return [kind for kind, is_found in kinds_found.items() if is_found]
+
+    def is_searched_number(self, number: int) -> bool:
+        """Return whether a number is an identity long enough to be one wherever it appears.
+
+        Args:
+            number: The number.
+
+        Returns:
+            Whether it is one of the identities and has at least the searched number of digits.
+        """
+        return (
+            number in self.number_pseudonyms and len(str(number)) >= SHORTEST_SEARCHED_NUMBER_DIGITS
+        )
 
     def _searched_numbers(self) -> Iterator[tuple[int, int]]:
         """Yield the numbers long enough to be searched for inside text, with their pseudonyms.
@@ -177,6 +284,8 @@ class IdentityMap:
             Each long number and its pseudonym.
         """
         for number_id, pseudonym_number in self.number_pseudonyms.items():
+            # Checked here and not through `is_searched_number`: this runs for every string of a
+            # recording, and the call alone doubled the time a copy takes.
             if len(str(number_id)) >= SHORTEST_SEARCHED_NUMBER_DIGITS:
                 yield number_id, pseudonym_number
 
@@ -189,7 +298,8 @@ def anonymize_recording(
     Args:
         source_path: The recording to copy.
         destination_plain_path: Where the copy is written while it is open; it ends in `.jsonl`
-            and is compressed to `.jsonl.xz` when complete.
+            and is compressed to `.jsonl.xz` when complete. A file already there, as a run that
+            was interrupted leaves one, is replaced whole.
         is_strict: Whether an identity left in the copy stops it. When not, the copy keeps it and
             the log says where it is, never what it is.
 
@@ -197,13 +307,23 @@ def anonymize_recording(
         The compressed copy's path.
 
     Raises:
+        AlreadyAnonymizedError: The source is an anonymized copy, strict or not; nothing is
+            written.
         IdentityLeakError: When strict, an identity would still be in the copy; nothing is left
             behind.
         ValueError: The destination does not end in `.jsonl`.
     """
     if not destination_plain_path.name.endswith(PLAIN_SUFFIX):
         raise ValueError(f"the copy is written to a {PLAIN_SUFFIX} file: {destination_plain_path}")
+    if is_anonymized_copy(source_path):
+        raise AlreadyAnonymizedError(
+            f"{source_path.name} is already an anonymized copy;"
+            " anonymize the recording it was made from"
+        )
     identity_map = collect_identities(source_path)
+    # The writer appends. What an interrupted run left at the destination is not part of this
+    # copy, so it is removed, not continued.
+    destination_plain_path.unlink(missing_ok=True)
     writer = RecordingWriter(destination_plain_path)
     try:
         _write_anonymized_lines(source_path, writer, identity_map, is_strict=is_strict)
@@ -212,6 +332,37 @@ def anonymize_recording(
         destination_plain_path.unlink()
         raise
     return writer.close()
+
+
+def is_anonymized_copy(recording_path: Path) -> bool:
+    """Return whether a recording is an anonymized copy, told by what only a copy holds.
+
+    A copy's pseudonyms are small numbers and `Player N` names, so taking one for a recording
+    would collect them as identities and number them afresh. A copy is known by its shape, not
+    by a marker in its first line: the copies made before this check existed carry no marker,
+    and one test that knows them all cannot disagree with a second. Every copy of a played game
+    holds one of the signs, because the player on the machine always has a Riot ID in the game's
+    answers and every client answer about a player holds a PUUID; no recording holds either,
+    short of a player whose real Riot ID is `Player 3#ANON`.
+
+    The game's whole answers and the client's answers are read; the answers written as changes
+    are not, as a sign in one of those is in the whole answer before it too.
+
+    Args:
+        recording_path: The recording.
+
+    Returns:
+        Whether it holds a PUUID's pseudonym or a Riot ID's.
+    """
+    for record in iter_recording_lines(recording_path):
+        if isinstance(record, SnapshotKeyframe) and _holds_pseudonym(record.payload, None):
+            return True
+        if isinstance(record, ClientResource) and (
+            PUUID_PSEUDONYM_PATTERN.search(record.path) is not None
+            or _holds_pseudonym(record.payload, None)
+        ):
+            return True
+    return False
 
 
 def collect_identities(source_path: Path) -> IdentityMap:
@@ -226,7 +377,7 @@ def collect_identities(source_path: Path) -> IdentityMap:
     Returns:
         The identities and their pseudonyms.
     """
-    identity_map = IdentityMap()
+    identity_map = IdentityMap(champion_names=collect_champion_names(source_path))
     for payload in _iter_payloads(source_path):
         all_players = payload.get(ALL_PLAYERS_KEY) if isinstance(payload, dict) else None
         if isinstance(all_players, list):
@@ -235,6 +386,31 @@ def collect_identities(source_path: Path) -> IdentityMap:
     for payload in _iter_payloads(source_path):
         _collect_from_value(payload, None, identity_map)
     return identity_map
+
+
+def collect_champion_names(source_path: Path) -> frozenset[str]:
+    """Find every champion's name and alias a recording holds.
+
+    They come from the players of the game's whole answers (`championName`), and from the client's
+    champion summary and champion files (`name` and `alias`). The answers written as changes are
+    not read: the players' champions are in the first whole answer and do not change.
+
+    Args:
+        source_path: The recording.
+
+    Returns:
+        The names and aliases.
+    """
+    champion_names: set[str] = set()
+    for record in iter_recording_lines(source_path):
+        if isinstance(record, SnapshotKeyframe):
+            _collect_champion_names(record.payload, None, champion_names, is_champion_data=False)
+        elif isinstance(record, ClientResource):
+            is_champion_data = CHAMPION_DATA_PATH_PATTERN.search(record.path) is not None
+            _collect_champion_names(
+                record.payload, None, champion_names, is_champion_data=is_champion_data
+            )
+    return frozenset(champion_names)
 
 
 def anonymize_value(
@@ -257,17 +433,23 @@ def anonymize_value(
         }
     if isinstance(value, list):
         return [anonymize_value(item, field_name, identity_map) for item in value]
-    if field_name in SESSION_SECRET_FIELDS and isinstance(value, str | int):
+    is_session_secret = (
+        field_name in SESSION_SECRET_FIELDS or field_name in CHAT_TOKEN_FIELDS
+    ) and isinstance(value, str | int)
+    is_token = isinstance(value, str) and JWT_PATTERN.fullmatch(value.strip()) is not None
+    if is_session_secret or is_token:
         return "" if isinstance(value, str) else 0
     if isinstance(value, str) and field_name not in GAME_CONTENT_FIELDS:
-        return identity_map.replace_text(value)
-    if isinstance(value, int) and not isinstance(value, bool):
+        return identity_map.replace_text(value, field_name)
+    # A whole number is replaced only where the game writes an identity: elsewhere a kill count
+    # or a price that happens to equal one is not that identity.
+    if field_name in NUMBER_ID_FIELDS and isinstance(value, int) and not isinstance(value, bool):
         return identity_map.number_pseudonyms.get(value, value)
     return value
 
 
 def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) -> list[str]:
-    """Return where in a JSON value an identity is still found, as JSON Pointers with the identity.
+    """Return where in a JSON value an identity is still found, as JSON Pointers with its kind.
 
     Args:
         value: The value, already anonymized.
@@ -275,16 +457,17 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
         identity_map: The identities.
 
     Returns:
-        One entry per leak, `<pointer>: <identity>`; empty when there is none.
+        One entry per leak, `<pointer>: <kind of identity>`; empty when there is none. A pointer
+        can itself hold an identity, when a key is one; `_handle_leaks` hides such a pointer.
     """
     if isinstance(value, dict):
         return [
             leak
             for key, item in value.items()
             for leak in (
-                [f"{path}/{key} (as a key): {found}" for found in identity_map.leaks_in(key)]
+                [f"{path}/{key} (as a key): {kind}" for kind in identity_map.leaks_in(key)]
                 + (
-                    []
+                    _jwt_leaks(item, f"{path}/{key}")
                     if key in GAME_CONTENT_FIELDS
                     else find_identity_leaks(item, f"{path}/{key}", identity_map)
                 )
@@ -297,14 +480,52 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
             for leak in find_identity_leaks(item, f"{path}/{index}", identity_map)
         ]
     if isinstance(value, str):
-        return [f"{path}: {found}" for found in identity_map.leaks_in(value)]
+        return [f"{path}: {kind}" for kind in identity_map.leaks_in(value)]
+    # Under an identity's field every number was replaced; anywhere else only a number long
+    # enough to be searched for in text is an identity, and a short one is a statistic.
     if (
         isinstance(value, int)
         and not isinstance(value, bool)
-        and value in identity_map.number_pseudonyms
+        and identity_map.is_searched_number(value)
     ):
-        return [f"{path}: {value}"]
+        return [f"{path}: {NUMBER_LEAK}"]
     return []
+
+
+def _jwt_leaks(value: JsonValue, path: str) -> list[str]:
+    """Return a leak for a string that holds a JWT, the one search made in game content too.
+
+    Args:
+        value: The value; anything but a string holds none.
+        path: The value's own pointer.
+
+    Returns:
+        One entry, `<pointer>: a JWT`, or none.
+    """
+    if isinstance(value, str) and JWT_PATTERN.search(value):
+        return [f"{path}: {JWT_LEAK}"]
+    return []
+
+
+def _holds_pseudonym(value: JsonValue, field_name: str | None) -> bool:
+    """Return whether a JSON value holds, at any depth, a pseudonym only a copy has.
+
+    Args:
+        value: The value.
+        field_name: The key it sits under, or None at the top.
+
+    Returns:
+        Whether a PUUID field holds a PUUID's pseudonym or a Riot ID field a Riot ID's.
+    """
+    if isinstance(value, dict):
+        return any(_holds_pseudonym(item, key) for key, item in value.items())
+    if isinstance(value, list):
+        return any(_holds_pseudonym(item, field_name) for item in value)
+    if not isinstance(value, str):
+        return False
+    if field_name in PUUID_FIELDS:
+        return PUUID_PSEUDONYM_PATTERN.fullmatch(value) is not None
+    return field_name == RIOT_ID_FIELD and RIOT_ID_PSEUDONYM_PATTERN.fullmatch(value) is not None
 
 
 def _collect_from_value(
@@ -326,7 +547,11 @@ def _collect_from_value(
             _collect_from_value(item, field_name, identity_map)
         return
     if field_name in NAME_FIELDS and isinstance(value, str):
-        identity_map.add_player_name(value)
+        is_hidden_players_champion = (
+            field_name in SUMMONER_NAME_FIELDS and value in identity_map.champion_names
+        )
+        if not is_hidden_players_champion:
+            identity_map.add_player_name(value)
     elif field_name in TAG_LINE_FIELDS and isinstance(value, str) and value:
         identity_map.tag_lines.add(value)
     elif field_name in PUUID_FIELDS and isinstance(value, str):
@@ -335,6 +560,35 @@ def _collect_from_value(
         identity_map.add_number(value)
     elif field_name in NUMBER_ID_FIELDS and isinstance(value, str) and value.isdigit():
         identity_map.add_number(int(value))
+
+
+def _collect_champion_names(
+    value: JsonValue, field_name: str | None, champion_names: set[str], *, is_champion_data: bool
+) -> None:
+    """Note the champions' names held by a JSON value and everything inside it.
+
+    Args:
+        value: The value.
+        field_name: The key it sits under, or None at the top.
+        champion_names: Where the names are noted.
+        is_champion_data: Whether the value is the client's champion summary or a champion's file,
+            whose `name` is a champion's too.
+    """
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _collect_champion_names(item, key, champion_names, is_champion_data=is_champion_data)
+        return
+    if isinstance(value, list):
+        for item in value:
+            _collect_champion_names(
+                item, field_name, champion_names, is_champion_data=is_champion_data
+            )
+        return
+    is_name_field = field_name in CHAMPION_NAME_FIELDS or (
+        is_champion_data and field_name == CHAMPION_DATA_NAME_FIELD
+    )
+    if is_name_field and isinstance(value, str) and value:
+        champion_names.add(value)
 
 
 def _iter_payloads(source_path: Path) -> Iterator[JsonValue]:
@@ -395,7 +649,7 @@ def _write_anonymized_lines(
         elif isinstance(record, ClientResource):
             anonymized_path = identity_map.replace_text(record.path)
             _handle_leaks(
-                identity_map.leaks_in(anonymized_path),
+                [f"(the path): {kind}" for kind in identity_map.leaks_in(anonymized_path)],
                 "client resource path",
                 identity_map,
                 is_strict=is_strict,
@@ -440,28 +694,35 @@ def _handle_leaks(
 ) -> None:
     """Stop the copy when there is any leak, or when not strict, log where each one is.
 
-    The log never holds an identity: each entry is cut to its pointer, and a pointer that itself
-    holds one (a key that is a name) is not shown.
+    Neither the error nor the log holds an identity: each says where a leak is and, in the error,
+    what kind of value it is; a pointer that itself holds one (a key that is a name) is not shown.
 
     Args:
-        leaks: What was found, one entry each, as `<pointer>: <identity>`.
+        leaks: What was found, one entry each, as `<pointer>: <kind of identity>`.
         where: What was searched, for the error message.
-        identity_map: The identities, to keep them out of the log.
+        identity_map: The identities, to keep them out of the message.
         is_strict: Whether a leak stops the copy rather than being logged.
 
     Raises:
         IdentityLeakError: When strict, there is at least one leak.
     """
-    if leaks and not is_strict:
-        pointers = [leak.split(": ", 1)[0] for leak in leaks[:5]]
+    if not leaks:
+        return
+    pointers_and_kinds = [leak.rpartition(": ") for leak in leaks[:MOST_LEAKS_SHOWN]]
+    shown_pointers_and_kinds = [
+        (HIDDEN_POINTER if identity_map.leaks_in(pointer) else pointer, kind)
+        for pointer, _, kind in pointers_and_kinds
+    ]
+    if not is_strict:
         logger.warning(
             "a name was left in the copy at %s",
-            ", ".join(
-                "(a pointer holding it)" if identity_map.leaks_in(pointer) else pointer
-                for pointer in pointers
-            ),
+            ", ".join(pointer for pointer, _ in shown_pointers_and_kinds),
         )
-    elif leaks:
-        raise IdentityLeakError(
-            f"an identity would stay in the copy ({where}): {'; '.join(leaks[:5])}"
-        )
+        return
+    shown_leaks = "; ".join(f"{pointer}: {kind}" for pointer, kind in shown_pointers_and_kinds)
+    more_leaks = (
+        f" (and {len(leaks) - MOST_LEAKS_SHOWN} more)" if len(leaks) > MOST_LEAKS_SHOWN else ""
+    )
+    raise IdentityLeakError(
+        f"an identity would stay in the copy ({where}): {shown_leaks}{more_leaks}"
+    )
