@@ -1030,6 +1030,58 @@ function withoutEstimates(card: PlayerCard): PlayerCard {
   return { ...card, gold: null, level_estimate: null, last_back: null, next_item: null, last_clue: null, location: null };
 }
 
+// When the enemy strip would reach the minimap layer or the window's bottom edge, these lines are
+// left out of every row, the first here first, until it fits. Last to go are what the strip
+// opens with; each enemy's own line, their marked spells and the buttons to mark them always stay.
+const ENEMY_STRIP_DROP_ORDER: readonly string[] = [
+  ".enemy-unspent",
+  ".enemy-stats",
+  ".enemy-intel",
+  ".enemy-seen",
+  ".enemy-jungle-path",
+  ".enemy-next-item",
+  ".enemy-back",
+  ".enemy-location",
+  ".enemy-power-level",
+  ".ward-list",
+  ".camp-timers",
+  ".gold-lead",
+  ".items",
+  ".fight-chance",
+  ".win-chance",
+];
+// The strip keeps this far above the minimap layer, or the window's bottom edge, in pixels.
+const ENEMY_STRIP_BOTTOM_GAP_PIXELS = 8;
+
+/**
+ * Return the lowest the enemy strip may reach, in pixels from the window's top: just above the
+ * minimap layer when the strip stands over it, the window's bottom edge otherwise.
+ */
+function enemyStripLowestBottomPixels(strip: HTMLElement): number {
+  const stripBox = strip.getBoundingClientRect();
+  const minimapBox = requireElement("minimap").getBoundingClientRect();
+  const isOverMinimap =
+    minimapBox.width > 0 && stripBox.left < minimapBox.right && stripBox.right > minimapBox.left;
+  return (isOverMinimap ? minimapBox.top : window.innerHeight) - ENEMY_STRIP_BOTTOM_GAP_PIXELS;
+}
+
+/**
+ * Leave lines out of the enemy strip until it ends above the minimap layer and inside the window.
+ * With every setting that shows more turned on, five enemies' rows are taller than a 1440-point
+ * window has room for under League's kill feed, and the last enemies were drawn under the minimap
+ * layer or past the window's bottom edge.
+ */
+function dropLinesUntilTheEnemyStripFits(strip: HTMLElement): void {
+  for (const lineSelector of ENEMY_STRIP_DROP_ORDER) {
+    if (strip.getBoundingClientRect().bottom <= enemyStripLowestBottomPixels(strip)) {
+      return;
+    }
+    for (const line of strip.querySelectorAll(lineSelector)) {
+      line.remove();
+    }
+  }
+}
+
 /** Draw the enemy strip: each enemy's champion, level and death timer. */
 function renderEnemyStrip(nowMilliseconds: number): void {
   const strip = requireElement("enemy-strip");
@@ -1062,6 +1114,7 @@ function renderEnemyStrip(nowMilliseconds: number): void {
   );
   if (isGlance) {
     strip.replaceChildren(...rows);
+    dropLinesUntilTheEnemyStripFits(strip);
     return;
   }
   const campTimersText = areEstimatesShown
@@ -1084,6 +1137,7 @@ function renderEnemyStrip(nowMilliseconds: number): void {
     campElements.push(wardsElement);
   }
   strip.replaceChildren(...leadElements(received.state), ...campElements, ...rows);
+  dropLinesUntilTheEnemyStripFits(strip);
 }
 
 /** Return the element that draws one callout. */
@@ -1403,9 +1457,10 @@ function render(): void {
   markEngineAway(nowMilliseconds);
   renderDragonWidget(nowMilliseconds);
   renderObjectivePills(nowMilliseconds);
+  // Before the enemy strip, which ends above the minimap layer when that shows.
+  renderMinimap(nowMilliseconds);
   renderEnemyStrip(nowMilliseconds);
   renderCallouts(nowMilliseconds);
-  renderMinimap(nowMilliseconds);
   renderYouPanel();
   renderOverview();
   keepWidgetsInWindow();
