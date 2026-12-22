@@ -10,7 +10,9 @@ skill has the format.
   positions, which Arena may send, no longer stops every answer. A player's record is known for one
   game and asked for again at the next, where it had stood still from the first game after the app
   started; the client answers no more questions for it while games are recorded, since the recorder
-  asks them all anyway. This ends "answers kept for the next game" of the phase 3 plan. A new game
+  asks them all anyway. That departs from two approved plans, whose words are left as they are until
+  the owner has been asked: "answers kept for the next game" (phase 3) and "once per player for the
+  engine's lifetime" (phase 9). The bound of about 70 requests a game holds either way. A new game
   stops the last one's lookups, and a client that lists no game is asked again. A reconnect is not
   followed by minutes of old callouts, a player first seen in another form gets their champion back,
   and an unknown name in `preferences.json` or `layout.json` costs that name alone.

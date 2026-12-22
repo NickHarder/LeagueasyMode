@@ -31,7 +31,7 @@ ITEM_TAKING_CHAMPION_ALIASES: Final = frozenset({"viego"})
 # recorded games was taken at 72 seconds.
 FORMS_FROM_SECONDS: Final = 60.0
 # A player shown on one champion for this long without a break plays it, when they were first seen
-# later than that: the longest of the 155 recorded forms lasted 24.2 seconds.
+# later than that: the longest form of the recorded games lasted 24.2 seconds.
 LONGEST_FORM_SECONDS: Final = 40.0
 
 
