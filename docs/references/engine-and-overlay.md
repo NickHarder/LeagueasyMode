@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:38:49Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:42:04Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -104,7 +104,7 @@ game API ─▶ GameApiClient ─▶ GameSnapshot ─▶ estimators ─▶ Overl
 - **`leagueasymode run`** starts the engine and the overlay's local server, records every game
   as `record` does (`LEAGUEASYMODE_RECORD_WHILE_RUNNING`), and prints one line,
   `LEAGUEASYMODE_OVERLAY_URL=http://127.0.0.1:<port>/`, which the macOS app reads to load the
-  page.[^cli]
+  page. An app that quits before the engine has printed it is an ordinary stop, not a crash.[^cli]
 - **The engine** asks the game twice a second, reads the answer into typed models, runs the
   estimators and, when the result differs from the last, hands it to every subscriber. A reader
   that falls behind gets the latest state only. The callouts are the one part that remembers:

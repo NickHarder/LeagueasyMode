@@ -4,13 +4,17 @@ import asyncio
 import contextlib
 import os
 import signal
+import subprocess
 import sys
 from pathlib import Path
 from typing import Final
 
+import pytest
 from aiohttp import web
 
 from game_payloads import all_game_data
+from leagueasymode import cli
+from leagueasymode.config import Settings
 from leagueasymode.parent_watch import is_reader_gone, stop_when_reader_is_gone
 from leagueasymode.recording.file_format import RecordingEnded
 from leagueasymode.recording.reader import iter_recording_lines
@@ -30,6 +34,22 @@ engine_process = subprocess.Popen(
 print(engine_process.pid, flush=True)
 print(engine_process.stdout.readline().strip(), flush=True)
 time.sleep(600)
+"""
+# The engine as the app starts it, and the same with the app's death not yet noticed: the watch
+# looks once a second, so the app can go between a look and the overlay's announcement.
+STARTING_ENGINE: Final = """
+from leagueasymode.cli import main
+raise SystemExit(main(["run"]))
+"""
+STARTING_ENGINE_BETWEEN_TWO_LOOKS: Final = """
+import asyncio
+from leagueasymode import cli
+
+async def see_nothing_yet(stop_requested):
+    await asyncio.sleep(600)
+
+cli.stop_when_reader_is_gone = see_nothing_yet
+raise SystemExit(cli.main(["run"]))
 """
 
 
@@ -128,3 +148,64 @@ async def test_the_engine_closes_its_recording_and_exits_when_its_app_is_killed(
     last_line = list(iter_recording_lines(recordings[0]))[-1]
     assert isinstance(last_line, RecordingEnded)
     assert last_line.reason == "recording stopped"
+
+
+@pytest.mark.parametrize(
+    ("engine_script", "unbuffered"),
+    [
+        pytest.param(STARTING_ENGINE, "", id="the watch sees it first"),
+        # The announcement fails when it is flushed or, with nothing kept back, when written.
+        pytest.param(STARTING_ENGINE_BETWEEN_TWO_LOOKS, "", id="the flush sees it first"),
+        pytest.param(STARTING_ENGINE_BETWEEN_TWO_LOOKS, "1", id="the write sees it first"),
+    ],
+)
+def test_an_app_that_quits_while_its_engine_starts_is_no_crash(
+    tmp_path: Path, engine_script: str, unbuffered: str
+) -> None:
+    recordings_directory = tmp_path / "recordings"
+    read_descriptor, write_descriptor = os.pipe()
+    os.close(read_descriptor)
+    try:
+        engine = subprocess.run(  # noqa: S603  the test's own interpreter and script
+            [sys.executable, "-c", engine_script],
+            stdout=write_descriptor,
+            stderr=subprocess.PIPE,
+            env={
+                **os.environ,
+                "HOME": str(tmp_path),
+                "PYTHONUNBUFFERED": unbuffered,
+                "LEAGUEASYMODE_GAME_API_BASE_URL": unused_local_url(),
+                "LEAGUEASYMODE_LEAGUE_CLIENT_BASE_URL": unused_local_url(),
+                "LEAGUEASYMODE_GITHUB_API_BASE_URL": unused_local_url(),
+                "LEAGUEASYMODE_DOWNLOAD_PATCH_STATS": "False",
+                "LEAGUEASYMODE_PATCH_DATA_DIRECTORY": str(tmp_path / "patch-data"),
+                "LEAGUEASYMODE_RECORDINGS_DIRECTORY": str(recordings_directory),
+            },
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    finally:
+        os.close(write_descriptor)
+    assert "the app that started the engine is gone" in engine.stderr
+    assert engine.stderr.rstrip().endswith("stopped")
+    assert "BrokenPipeError" not in engine.stderr
+    assert engine.returncode == 0
+    assert list(recordings_directory.rglob("crash-*.json")) == []
+
+
+async def test_the_overlay_is_not_announced_once_a_stop_is_requested(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = Settings(
+        game_api_base_url=unused_local_url(),
+        league_client_base_url=unused_local_url(),
+        download_patch_stats=False,
+        patch_data_directory=tmp_path / "patch-data",
+        recordings_directory=tmp_path / "recordings",
+        send_games_to="",
+    )
+    stop_requested = asyncio.Event()
+    stop_requested.set()
+    await asyncio.wait_for(cli._run_watched(settings, stop_requested, ()), timeout=30)
+    assert capsys.readouterr().out == ""

@@ -56,6 +56,16 @@ def is_reader_gone(output_descriptor: int) -> bool:
     return any(events & READER_GONE_EVENTS for _descriptor, events in poller.poll(0))
 
 
+def ask_for_a_stop(stop_requested: asyncio.Event) -> None:
+    """Ask for the ordinary stop because the app that started the engine is gone, and log it.
+
+    Args:
+        stop_requested: Set.
+    """
+    logger.warning("the app that started the engine is gone: stopping")
+    stop_requested.set()
+
+
 async def stop_when_reader_is_gone(
     stop_requested: asyncio.Event,
     output_descriptor: int = STANDARD_OUTPUT_DESCRIPTOR,
@@ -75,7 +85,6 @@ async def stop_when_reader_is_gone(
         return
     while not stop_requested.is_set():
         if is_reader_gone(output_descriptor):
-            logger.warning("the app that started the engine is gone: stopping")
-            stop_requested.set()
+            ask_for_a_stop(stop_requested)
             return
         await asyncio.sleep(check_interval_seconds)

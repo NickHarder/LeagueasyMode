@@ -79,7 +79,11 @@ from leagueasymode.league_settings import DEFAULT_GAME_CONFIG_PATH, read_minimap
 from leagueasymode.objective_rules_check import check_recorded_objectives
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.overlay_state import MinimapLayout
-from leagueasymode.parent_watch import stop_when_reader_is_gone
+from leagueasymode.parent_watch import (
+    STANDARD_OUTPUT_DESCRIPTOR,
+    ask_for_a_stop,
+    stop_when_reader_is_gone,
+)
 from leagueasymode.patch_data import GAME_VERSION_PATH, game_version_of
 from leagueasymode.player_intel import PLAYER_LOOKUP_PATH_PREFIXES
 from leagueasymode.preferences import load_layout, load_preferences
@@ -1142,9 +1146,21 @@ async def _run_watched(
         stop_requested: Set to stop; set here when the app is gone (`parent_watch.py`).
         setting_problems: The settings refused, which the overlay runs without.
     """
+
+    def announce_or_stop(overlay_url: str) -> None:
+        # An app that asked for a stop, or is gone, reads no more.
+        if stop_requested.is_set():
+            return
+        try:
+            _announce_overlay_url(overlay_url)
+        except BrokenPipeError:
+            # The app went since the watch last looked: an ordinary stop, not a crash.
+            ask_for_a_stop(stop_requested)
+            _drop_unread_output()
+
     parent_watch = asyncio.create_task(stop_when_reader_is_gone(stop_requested))
     try:
-        await run_overlay(settings, stop_requested, _announce_overlay_url, setting_problems)
+        await run_overlay(settings, stop_requested, announce_or_stop, setting_problems)
     finally:
         parent_watch.cancel()
 
@@ -1174,10 +1190,24 @@ def _announce_overlay_url(overlay_url: str) -> None:
 
     Args:
         overlay_url: The overlay page's address.
+
+    Raises:
+        BrokenPipeError: Nobody reads the output any more.
     """
     sys.stdout.write(f"{OVERLAY_URL_ANNOUNCEMENT}{overlay_url}\n")
     sys.stdout.flush()
     logger.info("overlay at %s", overlay_url)
+
+
+def _drop_unread_output() -> None:
+    """Send the output nowhere, once nobody reads it.
+
+    A line that could not be written is kept back, and Python tries it again as it exits, which
+    would fail the same way and turn an ordinary stop into a failing exit.
+    """
+    nowhere_descriptor = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(nowhere_descriptor, STANDARD_OUTPUT_DESCRIPTOR)
+    os.close(nowhere_descriptor)
 
 
 def _anonymize(recording_path: Path, output_path: Path | None) -> int:
