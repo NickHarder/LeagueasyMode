@@ -773,9 +773,12 @@ async def test_the_enemy_strip_shows_what_each_enemy_holds_and_the_gold_lead(
             ".enemy-unspent"
         )
         # At 23:15 Caitlyn has earned about 3.6k (starting and passive gold, and Baron's 300) and
-        # holds an Infinity Edge (3.4k): about 0.2k in hand, give or take 0.3k.
+        # holds an Infinity Edge (3.4k): about 0.2k in hand, give or take 0.5k. No League client
+        # answers here, so there is no item catalog, and without one a rise in an inventory's
+        # worth is not taken for a shopping trip (audit E3): the band stays as wide as the
+        # model's own, where a trip weighed against it had narrowed it to 0.3k.
         await expect(caitlyn_unspent).to_have_text(
-            re.compile(r"^0\.[23]k \u00b10\.3k unspent$"), timeout=5000
+            re.compile(r"^0\.[23]k \u00b10\.5k unspent$"), timeout=5000
         )
         await expect(caitlyn_unspent).to_have_attribute("data-source", "estimate")
         # The built game gives your Ahri 500 gold all game, so their team leads. The lead's band
