@@ -99,6 +99,27 @@ def test_unseen_for_long_only_the_roles_habits_remain() -> None:
     assert caitlyn.regions[0].region == "bot_lane"
 
 
+@pytest.mark.parametrize("role", ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY", ""])
+@pytest.mark.parametrize("champion_name", ["Zed", "Ahri"])
+def test_a_chance_is_never_below_0_or_above_1(champion_name: str, role: str) -> None:
+    farming = [
+        PositionClue(
+            kind="jungle" if region.endswith("jungle") else "lane",
+            game_time_seconds=600.0,
+            place="farming",
+            point_name=None,
+            region=region,
+        )
+        for region in ("top_lane", "mid_lane", "bot_lane", "order_jungle", "chaos_jungle")
+    ]
+    clues = [*farming, *(at_point(name, 600.0) for name in RIFT_MAP.points)]
+    for clue in clues:
+        for since_seconds in (0.0, 1.0, 7.0, 20.0, 60.0, 900.0):
+            found = estimate(champion_name, role, [clue], 600.0 + since_seconds)
+            assert 0.0 <= found.away_chance <= 1.0
+            assert all(0.0 <= region.chance <= 1.0 for region in found.regions)
+
+
 def test_a_jungler_seen_farming_is_somewhere_in_their_jungle() -> None:
     farming = PositionClue(
         kind="jungle",

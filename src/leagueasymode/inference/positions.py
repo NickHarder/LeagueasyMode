@@ -13,8 +13,7 @@ lane is the walk from the clue's place at full speed, less the time since.
 """
 
 import math
-from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict
@@ -161,8 +160,7 @@ def position_estimate(
     since_seconds = max(
         0.0, game_time_seconds - (last_clue.game_time_seconds if last_clue is not None else 0.0)
     )
-    chance_by_region: defaultdict[str, float] = defaultdict(float)
-    for name, chance in point_chances(
+    chances = point_chances(
         player.team,
         role,
         clues,
@@ -170,8 +168,13 @@ def position_estimate(
         game_time_seconds=game_time_seconds,
         four_minute_sides=four_minute_sides,
         rules=rules,
-    ).items():
-        chance_by_region[RIFT_MAP.points[name].region] += chance
+    )
+    chance_by_region = {
+        region: total_chance(
+            chance for name, chance in chances.items() if RIFT_MAP.points[name].region == region
+        )
+        for region in dict.fromkeys(RIFT_MAP.points[name].region for name in chances)
+    }
     home_regions = {
         _team_region(region, player.team) for region in HOME_REGIONS.get(role, frozenset())
     }
@@ -188,7 +191,11 @@ def position_estimate(
             for region, chance in likeliest[:SHOWN_REGION_COUNT]
         ],
         away_chance=(
-            1.0 - sum(chance_by_region.get(region, 0.0) for region in home_regions)
+            total_chance(
+                chance
+                for name, chance in chances.items()
+                if RIFT_MAP.points[name].region not in home_regions
+            )
             if home_regions
             else 0.0
         ),
@@ -259,6 +266,18 @@ def point_chances(
     )
     total_weight = sum(point_weights.values())
     return {name: weight / total_weight for name, weight in point_weights.items()}
+
+
+def total_chance(chances: Iterable[float]) -> float:
+    """Return the chance of any one of several places, a player being at one of them at most.
+
+    Args:
+        chances: Each place's chance.
+
+    Returns:
+        Their sum, at most 1: rounding can take the sum of every place a hair past it.
+    """
+    return min(1.0, math.fsum(chances))
 
 
 def reach_seconds_of(estimate: PositionEstimate, lane: str) -> float | None:
