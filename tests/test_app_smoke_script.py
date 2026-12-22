@@ -8,6 +8,7 @@ the way the app does, with or without a window that loads the overlay page.
 import asyncio
 import contextlib
 import os
+import signal
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -69,6 +70,16 @@ def make_stand_in_app(app_path: Path) -> None:
         resource_path.write_text("a stand-in\n")
 
 
+async def engines_left_running(process_group: int) -> str:
+    """The engines still running among everything a run of the script started, one a line."""
+    search = await asyncio.create_subprocess_exec(
+        *("pgrep", "-l", "-g", str(process_group), "-f", "leagueasymode.cli"),
+        stdout=asyncio.subprocess.PIPE,
+    )
+    engines, _ = await search.communicate()
+    return engines.decode()
+
+
 async def run_smoke_test(tmp_path: Path, *, loads_the_page: bool) -> tuple[int, str]:
     make_stand_in_app(tmp_path / "LeagueasyMode.app")
     # The Mac's own tools, which have nothing to check in a stand-in.
@@ -95,8 +106,15 @@ async def run_smoke_test(tmp_path: Path, *, loads_the_page: bool) -> tuple[int, 
             "LEAGUEASYMODE_PATCH_DATA_DIRECTORY": str(tmp_path / "patch-data"),
             "LEAGUEASYMODE_RECORDINGS_DIRECTORY": str(tmp_path / "recordings"),
         },
+        # A group of its own holds all it starts, the app's engine too, whoever has let go of it.
+        start_new_session=True,
     )
-    output, _ = await asyncio.wait_for(smoke_test.communicate(), timeout=60)
+    try:
+        output, _ = await asyncio.wait_for(smoke_test.communicate(), timeout=60)
+        assert await engines_left_running(smoke_test.pid) == ""
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(smoke_test.pid, signal.SIGKILL)
     assert smoke_test.returncode is not None
     return smoke_test.returncode, output.decode()
 

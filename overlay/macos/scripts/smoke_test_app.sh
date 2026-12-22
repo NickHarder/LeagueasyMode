@@ -65,11 +65,24 @@ HOME="$work_directory/home" "$contents/Helpers/uv" tool run --from "$wheel" \
 engine_pid=$!
 app_pid=""
 app_home="$work_directory/home"
+# Ask the app to quit, and end it for good if it has not after QUIT_SECONDS, so that the wait below
+# always returns; its exit status, in app_status, then says which of the two ended it (137 is the
+# kill). Asked first, on a failure too: an app that quits stops its engine, a killed one cannot.
+quit_app() {
+  kill -TERM "$app_pid" 2>/dev/null || true
+  ( sleep "$QUIT_SECONDS"; kill -9 "$app_pid" ) > /dev/null 2>&1 &
+  watchdog_pid=$!
+  app_status=0
+  wait "$app_pid" || app_status=$?
+  app_pid=""
+  kill "$watchdog_pid" 2>/dev/null || true
+  wait "$watchdog_pid" 2>/dev/null || true
+}
 # Whatever happens, nothing this script started is left running.
 stop_everything() {
   kill "$engine_pid" 2>/dev/null || true
   if [ -n "$app_pid" ]; then
-    kill -9 "$app_pid" 2>/dev/null || true
+    quit_app
   fi
   pkill -f "$app_home" 2>/dev/null || true
 }
@@ -202,15 +215,7 @@ if ! kill -0 "$app_pid" 2>/dev/null; then
   exit 1
 fi
 
-# Ask the app to quit, and end it for good if it has not after QUIT_SECONDS, so that the wait below
-# always returns; its exit status then says which of the two ended it (137 is the kill).
-kill -TERM "$app_pid"
-( sleep "$QUIT_SECONDS"; kill -9 "$app_pid" ) > /dev/null 2>&1 &
-watchdog_pid=$!
-app_status=0
-wait "$app_pid" || app_status=$?
-kill "$watchdog_pid" 2>/dev/null || true
-wait "$watchdog_pid" 2>/dev/null || true
+quit_app
 if [ "$app_status" -ne 0 ]; then
   echo "smoke_test_app: FAILED: the app did not quit cleanly when asked (exit $app_status; 137 means it had to be killed after ${QUIT_SECONDS}s)" >&2
   show_app_output
