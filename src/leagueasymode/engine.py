@@ -62,7 +62,11 @@ from leagueasymode.overlay_state import (
     PositionEstimate,
 )
 from leagueasymode.patch_data import GAME_VERSION_PATH, ITEMS_PATH, ItemCatalog, game_version_of
-from leagueasymode.player_forms import PlayerIdentity, champions_by_identity
+from leagueasymode.player_forms import (
+    PlayerFormTracker,
+    PlayerIdentity,
+    champions_by_identity,
+)
 from leagueasymode.player_intel import (
     DEFAULT_PAUSE_SECONDS,
     PlayerRecord,
@@ -86,7 +90,7 @@ logger = logging.getLogger(__name__)
 
 
 def compute_overlay_state(
-    payload: JsonValue | None,
+    payload: JsonValue | GameSnapshot | None,
     item_catalog: ItemCatalog | None = None,
     *,
     patch_stats: PatchStats | None = None,
@@ -110,7 +114,8 @@ def compute_overlay_state(
     """Return what the overlay shows for one answer of the game's API.
 
     Args:
-        payload: The answer, or None when no game answered.
+        payload: The answer, as it came or read already, or None when no game answered. The engine
+            gives it read, with every player as themselves (`player_forms.py`).
         item_catalog: The patch's items, for the item facts; None while unknown.
         patch_stats: The patch's champion and item stats, for the combat stats; None while
             unknown.
@@ -329,6 +334,7 @@ def _locations_by_key(
 class GameTrackers:
     """What follows one game from answer to answer: made anew when a new game starts."""
 
+    player_forms: PlayerFormTracker
     gold: GoldTracker
     experience: ExperienceTracker
     backs: BackTracker
@@ -349,6 +355,7 @@ class GameTrackers:
             The trackers.
         """
         return cls(
+            player_forms=PlayerFormTracker(),
             gold=GoldTracker(rules=tuning.gold),
             experience=ExperienceTracker(rules=tuning.experience),
             backs=BackTracker(rules=tuning.backs),
@@ -476,7 +483,7 @@ class OverlayEngine:
         self._record_cache: Final[dict[str, PlayerRecord]] = {}
         self._game_data_task: asyncio.Task[None] | None = None
         # The last answer of the game, which a mark is read against.
-        self._last_payload: JsonValue | None = None
+        self._last_snapshot: GameSnapshot | None = None
         self._cooldown_timers: list[CooldownTimer] = []
         # The game last answered from, and how many polls in a row have had no answer since.
         self._game_seen: GameSeen | None = None
@@ -606,13 +613,9 @@ class OverlayEngine:
             The timer, or None when no game runs, there is no such enemy, or the patch's
             cooldowns are not known yet.
         """
-        if self._last_payload is None:
+        if self._last_snapshot is None:
             return None
-        try:
-            snapshot = GameSnapshot.model_validate(self._last_payload)
-        except ValidationError:
-            return None
-        timer = marked_cooldown(snapshot, enemy_slot, spell, self._patch_stats)
+        timer = marked_cooldown(self._last_snapshot, enemy_slot, spell, self._patch_stats)
         if timer is not None:
             self._cooldown_timers = [*self._cooldown_timers, timer]
             logger.info("marked %s's %s", timer.champion_name, timer.spell_name)
@@ -663,17 +666,19 @@ class OverlayEngine:
         no_answer = self.game_api.last_no_answer
         if payload is None and no_answer is not None:
             self.status.note_no_answer(no_answer)
-        snapshot = _snapshot_or_none(payload)
-        is_new_game = snapshot is not None and (
+        answer = _snapshot_or_none(payload)
+        is_new_game = answer is not None and (
             self._game_seen is None
             or self._game_seen.is_another_game_than(
-                snapshot, is_after_a_silence=not self._current_state.is_game_running
+                answer, is_after_a_silence=not self._current_state.is_game_running
             )
         )
         if is_new_game:
             self._forget_the_last_game()
+        # Every player as themselves, before anything is worked out or remembered about them.
+        snapshot = self._trackers.player_forms.in_own_forms(answer) if answer is not None else None
         computed_state = compute_overlay_state(
-            payload,
+            snapshot if snapshot is not None else payload,
             self._item_catalog,
             patch_stats=self._patch_stats,
             player_records=self._player_records,
@@ -713,7 +718,7 @@ class OverlayEngine:
                 champion_by_player=champions_by_identity(snapshot)
                 or (self._game_seen.champion_by_player if self._game_seen is not None else {}),
             )
-        self._last_payload = payload if answer_state.is_game_running else None
+        self._last_snapshot = snapshot if answer_state.is_game_running else None
         if answer_state.is_game_running and (
             is_new_game or not self._current_state.is_game_running
         ):
@@ -922,7 +927,7 @@ class OverlayEngine:
 
 
 def _snapshot_or_none(payload: JsonValue | None) -> GameSnapshot | None:
-    """Return the game's answer as a snapshot, for the moments.
+    """Return the game's answer as a snapshot.
 
     Args:
         payload: The answer.

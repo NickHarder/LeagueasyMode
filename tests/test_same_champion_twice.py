@@ -1,7 +1,8 @@
 """Two players on one champion in one team stay two players (One for All, Practice Tool bots).
 
 A player was known by team and champion alone, so two Zeds on a team shared one gold figure, one
-experience estimate and one trip to base. None of the 47 recorded games has such a team.
+experience estimate and one trip to base. None of the 47 recorded games has such a team; one has a
+Neeko who looks like a teammate, who is given back her own champion first (`test_player_forms.py`).
 """
 
 import dataclasses
