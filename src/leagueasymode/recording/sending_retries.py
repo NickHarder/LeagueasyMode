@@ -124,7 +124,7 @@ async def retry_failed_rounds(
                 pause_seconds = _pause_after(refusals_in_a_row, timings)
             due_at_seconds = now_seconds + pause_seconds
             said_when = ""
-            logger.info("sending games: another round in %s", _minutes_text(pause_seconds))
+            logger.info("sending games: another round in %.0f seconds", pause_seconds)
         seconds_left = due_at_seconds - now_seconds
         if seconds_left > 0:
             when = f"in {_minutes_text(seconds_left)}"
