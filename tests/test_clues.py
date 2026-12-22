@@ -124,12 +124,19 @@ def test_a_respawn_puts_them_in_base() -> None:
 
 def test_a_trip_to_base_puts_them_in_base_when_they_shopped() -> None:
     back = BackEstimate(shopped_at_game_time_seconds=455.0, returns_at_game_time_seconds=480.0)
-    clue = latest(observe(ClueTracker(), 460.0, last_backs={ZED: back}), ZED)
+    clue = latest(observe(ClueTracker(), 460.0, last_backs={AHRI: back}), AHRI)
     assert (clue.kind, clue.game_time_seconds, clue.point_name) == (
         "fountain",
         455.0,
-        "chaos_fountain",
+        "order_fountain",
     )
+
+
+def test_an_enemys_new_item_does_not_put_them_in_base() -> None:
+    # The scoreboard shows an enemy's items as your team last saw them, so that a new one shows
+    # once they are back in sight: they shopped some time before, and are out on the map now.
+    back = BackEstimate(shopped_at_game_time_seconds=455.0, returns_at_game_time_seconds=480.0)
+    assert ZED not in observe(ClueTracker(), 460.0, last_backs={ZED: back})
 
 
 def test_creep_score_rising_puts_a_laner_in_their_lane() -> None:
@@ -142,6 +149,15 @@ def test_creep_score_rising_puts_a_laner_in_their_lane() -> None:
         "mid_lane",
         "in the mid lane",
     )
+
+
+def test_once_the_lanes_open_creep_score_names_no_lane() -> None:
+    # From 14:00 on, laners farm whichever lane is free.
+    tracker = ClueTracker()
+    observe(tracker, 830.0, Zed={"creep_score": 90})
+    assert latest(observe(tracker, 839.5, Zed={"creep_score": 100}), ZED).kind == "lane"
+    clue = latest(observe(tracker, 900.0, Zed={"creep_score": 110}), ZED)
+    assert clue.game_time_seconds == 839.5
 
 
 def test_a_junglers_creep_score_puts_them_in_the_jungle() -> None:

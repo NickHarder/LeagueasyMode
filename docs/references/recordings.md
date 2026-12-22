@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T17:19:16Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T18:36:48Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -63,9 +63,11 @@ should, about 4 times in 5), each player's predicted next item at the end of eac
 the next finished item the timeline shows them buy, and the trips to base seen against the
 timeline's purchases made alive, both ways; each player's likely regions at the start of each
 minute against the region nearest their timeline position (how often the likeliest was right, and
-the chance on the true one); each jungler's decoded camp, by how far the timeline puts them from
+the chance on the true one; the enemies' apart too, the only ones the overlay draws, beside what
+their roles' habits alone would say); each jungler's decoded camp, by how far the timeline puts them from
 it at a minute that came within 30 seconds of it, decoded with each jungler's usual start as the
-engine has it; each jungler's habits from their past games (the side they usually start on, and
+engine has it (the enemy jungler's apart too, the only path written out, beside the middle of
+their jungle); each jungler's habits from their past games (the side they usually start on, and
 the half of the map they are usually on at 4:00) against where this game's timeline puts them,
 the players' records rebuilt from the client's recorded answers as the engine had them; the
 control wards seen placed against the

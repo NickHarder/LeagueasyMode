@@ -3,9 +3,13 @@
 - An objective's takers were at it: a turret's or an inhibitor's killer and assisters at it, an
   epic monster's at its pit.
 - A champion a turret kills was at that turret.
-- A respawn, or the shopping of a trip to base (`backs.py`), is in base.
-- Creep score rising is a laner in their lane, or a jungler in a jungle: their own, or the other
-  team's when invading, which the score cannot tell.
+- A respawn is in base, and so is the shopping of a trip to base (`backs.py`) of your own team. An
+  enemy's items show as your team last saw them, so that a new one comes up once they are back in
+  sight: in five recorded games, within 12 seconds of it 26 of 28 enemies stood too far from base
+  to have walked, and none of 32 allies.
+- Creep score rising is a laner in their lane until 14:00 (78 of 86 rises there), or a jungler in a
+  jungle: their own, or the other team's when invading, which the score cannot tell. Later the
+  lanes are open, and a rise names none (25 of 88 were in the laner's own).
 
 A kill between champions names no place, so it is no clue here; the position filter (4.3) reads it
 as the two having been together.
@@ -44,6 +48,9 @@ PIT_BY_EVENT: Final[Mapping[str, tuple[str, str]]] = {
 }
 LANE_BY_ROLE: Final = {"TOP": "top", "MIDDLE": "mid", "BOTTOM": "bot", "UTILITY": "bot"}
 JUNGLE_ROLE: Final = "JUNGLE"
+# From here laners farm any lane. In past standard games, of the laners who took six minions in the
+# last minute, 71% stand in their own lane at 13:00, 57% at 16:00 and 37% at 20:00.
+LANES_OPEN_SECONDS: Final = 840.0
 # The clues of the scoreboard kept for each player, the latest ones.
 KEPT_SCOREBOARD_CLUES: Final = 20
 
@@ -100,6 +107,7 @@ class ClueTracker:
         if game_time_seconds < self._last_game_time_seconds - NEW_GAME_SLACK_SECONDS:
             self._players.clear()
         self._last_game_time_seconds = game_time_seconds
+        ally_team = snapshot.ally_team()
         from_feed = feed_clues(snapshot)
         clues: dict[PlayerKey, list[PositionClue]] = {}
         for player, role_guess in zip(snapshot.players, assign_roles(snapshot), strict=True):
@@ -114,7 +122,9 @@ class ClueTracker:
             state.was_dead = player.is_dead
             last_back = last_backs.get(key)
             back_clues = (
-                [_in_base(player.team, last_back.shopped_at_game_time_seconds)] if last_back else []
+                [_in_base(player.team, last_back.shopped_at_game_time_seconds)]
+                if last_back is not None and player.team == ally_team
+                else []
             )
             player_clues = sorted(
                 [*from_feed.get(key, []), *state.scoreboard_clues, *back_clues],
@@ -176,7 +186,8 @@ def _farming(team: str, role: str, game_time_seconds: float) -> PositionClue | N
         game_time_seconds: When.
 
     Returns:
-        The clue, or None when their role, and so their lane, is unknown.
+        The clue, or None when their role, and so their lane, is unknown, and for a laner once the
+        lanes are open.
     """
     if role == JUNGLE_ROLE:
         return PositionClue(
@@ -187,7 +198,7 @@ def _farming(team: str, role: str, game_time_seconds: float) -> PositionClue | N
             region=f"{TEAM_PREFIX.get(team, 'order')}_jungle",
         )
     lane = LANE_BY_ROLE.get(role)
-    if lane is None:
+    if lane is None or game_time_seconds >= LANES_OPEN_SECONDS:
         return None
     return PositionClue(
         kind="lane",

@@ -7,18 +7,22 @@ from the fountain to their lane's outer turret, or the middle of their jungle, a
 (`rift_map.py`), at their move speed: the game's own for you, the estimate (`combat_stats.py`) for
 the others, and 380 without the patch's stats.
 
-A purchase is read from a rise in the inventory's worth at the patch's prices. Without the
+A purchase is read from a rise in the inventory's worth at the patch's prices, over the items its
+store sells: what a rune gives (biscuits at 2:00, 4:00 and 6:00, an elixir at a level, Slightly
+Magical Footwear) has a price there too, and comes wherever the player is. Nor does what an item is
+made of count when the store does not sell it: the support item's last upgrade is free. Without the
 patch's item catalog no trip is read: the scoreboard's own prices are the combine costs, by which
 an item built from its parts is worth less than the parts were.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
 from leagueasymode.data_dragon import PatchStats
-from leagueasymode.game_state import GameSnapshot, ScoreboardPlayer
+from leagueasymode.game_state import GameSnapshot, ScoreboardItem, ScoreboardPlayer
 from leagueasymode.inference.combat_stats import move_speed_of
 from leagueasymode.inference.gold import (
     NEW_GAME_SLACK_SECONDS,
@@ -109,7 +113,7 @@ class BackTracker:
         self._last_item_catalog = item_catalog
         for player, role_guess in zip(snapshot.players, assign_roles(snapshot), strict=True):
             key = player_key(player)
-            worth = inventory_worth(player.items, item_catalog)
+            worth = _bought_worth(player.items, item_catalog)
             state = self._players.setdefault(
                 key, _PlayerBacks(inventory_worth=worth, was_dead=player.is_dead)
             )
@@ -167,3 +171,30 @@ class BackTracker:
                 > rules.same_trip_seconds
             )
         )
+
+
+def _bought_worth(items: Iterable[ScoreboardItem], item_catalog: ItemCatalog | None) -> float:
+    """Return what the part of an inventory that the store sells cost.
+
+    Args:
+        items: The inventory.
+        item_catalog: The patch's items; None while unknown, when every item counts.
+
+    Returns:
+        The gold; an item the catalog does not have counts, one its store does not sell does not,
+        nor does such an item's price in what is made from it.
+    """
+    items_by_id = item_catalog.items_by_id if item_catalog is not None else {}
+    sold_items = [
+        item
+        for item in items
+        if (known_item := items_by_id.get(item.item_id)) is None or known_item.is_in_store
+    ]
+    given_parts_gold = sum(
+        part.price_total * item.count
+        for item in sold_items
+        if (sold_item := items_by_id.get(item.item_id)) is not None
+        for part_id in sold_item.builds_from
+        if (part := items_by_id.get(part_id)) is not None and not part.is_in_store
+    )
+    return inventory_worth(sold_items, item_catalog) - given_parts_gold

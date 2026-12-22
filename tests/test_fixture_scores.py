@@ -5,7 +5,8 @@ of it spent copying each answer whole, working the roles out again for every ans
 feed name's player by searching the scoreboard. Those were cut without changing what is worked
 out: `expected-scores.json` holds what each fixture scores, and every estimator must score the
 same, to the last digit. Its numbers were taken anew on 2026-12-22, when both fixtures were made
-again from sound copies: the damaged ones had left a tenth of the samples to score.
+again from sound copies: the damaged ones had left a tenth of the samples to score. A repair of an
+estimator that moves a score writes the new one in its own commit, which says why.
 """
 
 import json

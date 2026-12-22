@@ -168,6 +168,7 @@ def player_cards(
                 role_guesses[player_key(player)].role,
                 patch_stats,
                 position_clues,
+                sightings=sightings,
                 player_records=player_records,
                 rules=position_rules,
             ),
@@ -245,6 +246,7 @@ def _location(
     patch_stats: PatchStats | None,
     position_clues: Mapping[PlayerKey, list[PositionClue]] | None,
     *,
+    sightings: Mapping[PlayerKey, float] | None,
     player_records: PlayerRecords | None,
     rules: PositionRules,
 ) -> PositionEstimate | None:
@@ -256,6 +258,7 @@ def _location(
         role: Their role, given or worked out.
         patch_stats: The patch's stats, for their move speed; None while unknown.
         position_clues: Each player's clues, oldest first; None while they are not gathered.
+        sightings: When your team last saw each enemy; None while not followed.
         player_records: Each player's record, for a jungler's 4:00 habit; None while unknown.
         rules: The positions' hand-set thresholds.
 
@@ -272,6 +275,8 @@ def _location(
         move_speed=move_speed_of(snapshot, player, patch_stats),
         game_time_seconds=snapshot.game_data.game_time_seconds,
         ally_team=snapshot.ally_team(),
+        is_swiftplay=snapshot.game_data.is_swiftplay,
+        seen_at_seconds=(sightings or {}).get(player_key(player)),
         four_minute_sides=game_record.record.four_minute_sides if game_record else None,
         rules=rules,
     )

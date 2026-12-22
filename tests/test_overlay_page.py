@@ -58,7 +58,7 @@ pytestmark = pytest.mark.browser
 
 ENEMY_JUNGLER: Final = DEFAULT_PLAYERS[6].riot_id_game_name
 VI_SEED: Final = DEFAULT_PLAYERS[6]
-# Vi's recent jungle games, newest first: her team's id and where she was at 2:00 and at 4:00.
+# Vi's recent jungle games, newest first: her team's id and where she was at 1:00 and at 4:00.
 VI_STARTS: Final = (
     (100, "order_red_buff", "top_river_scuttle"),
     (200, "chaos_red_buff", "bot_river_scuttle"),
@@ -253,7 +253,7 @@ def has_happened(event: dict[str, JsonValue], game_time_seconds: float) -> bool:
 
 
 def vis_jungle_starts() -> list[tuple[str, JsonValue]]:
-    """Each of Vi's past jungle games' timelines: at a buff at 2:00, and somewhere at 4:00."""
+    """Each of Vi's past jungle games' timelines: at a buff at 1:00, and somewhere at 4:00."""
     answers: list[tuple[str, JsonValue]] = []
     for index, (_, start_point_name, four_minute_point_name) in enumerate(VI_STARTS):
         start_point = RIFT_MAP.points[start_point_name]
@@ -633,6 +633,8 @@ async def test_jungler_and_roamers_only_leaves_laners_in_lane_off_the_minimap(
         snapshot_count=60,
         speed=1.0,
         preferences=OverlayPreferences(show_experimental_estimates=True, minimap_roamers_only=True),
+        # In the laning phase: after 21:00 a laner is likelier away from their lane than in it.
+        first_game_time_seconds=600.0,
     ) as page:
         minimap = page.locator("#minimap")
         # The jungler always shows.

@@ -1,5 +1,6 @@
 import dataclasses
 import datetime
+import math
 import re
 from pathlib import Path
 from typing import Final
@@ -12,6 +13,7 @@ from game_payloads import (
     CHAMPION_IDS,
     DEFAULT_PLAYERS,
     GAME_ID,
+    RANKED_SOLO_QUEUE_ID,
     PastGame,
     all_game_data,
     champion_summary,
@@ -38,6 +40,8 @@ from leagueasymode.refit import MIN_GAMES_TO_FIT, load_model_weights
 from leagueasymode.scoring import (
     ESTIMATOR_NAMES,
     counts_toward_thresholds,
+    lines_on_enemy_jungler,
+    lines_on_enemy_places,
     read_recorded_game,
     score_backs,
     score_combat_stats,
@@ -312,12 +316,12 @@ def vi_jungling_answers() -> dict[str, JsonValue]:
 
 
 def timeline_with_vi_at(start_point_name: str, four_minute_point_name: str) -> JsonValue:
-    """This game's timeline, with Vi (participant 7) at one point at 2:00 and one at 4:00."""
+    """This game's timeline, with Vi (participant 7) at one point at 1:00 and one at 4:00."""
     timeline = game_timeline()
     assert isinstance(timeline, dict)
     frames = timeline["frames"]
     assert isinstance(frames, list)
-    for minute, point_name in ((2, start_point_name), (4, four_minute_point_name)):
+    for minute, point_name in ((1, start_point_name), (4, four_minute_point_name)):
         frame = frames[minute]
         assert isinstance(frame, dict)
         participant_frames = frame["participantFrames"]
@@ -357,6 +361,46 @@ def test_a_habit_broken_this_game_scores_a_miss(tmp_path: Path) -> None:
     start, four_minutes = score_jungle_habits(read_recorded_game(recording))
     assert (start.sample_count, start.value) == (1, 0.0)
     assert (four_minutes.sample_count, four_minutes.value) == (1, 0.0)
+
+
+def test_a_jungler_in_another_role_this_game_has_no_habit_scored(tmp_path: Path) -> None:
+    # The scoreboard gives Vi top this game; the game's details call her a jungler, as they do
+    # half of the top laners.
+    positions = {"Vi": "TOP", "Darius": "JUNGLE"}
+    recording = write_scored_recording(
+        tmp_path,
+        tuple(
+            dataclasses.replace(seed, position=positions.get(seed.champion_name, seed.position))
+            if seed.team == "CHAOS"
+            else seed
+            for seed in DEFAULT_PLAYERS
+        ),
+        timeline=timeline_with_vi_at("chaos_red_buff", "bot_river_scuttle"),
+        client_answers=vi_jungling_answers(),
+    )
+    assert score_jungle_habits(read_recorded_game(recording)) == []
+
+
+def test_without_positions_the_details_give_each_players_place_in_their_team(
+    tmp_path: Path,
+) -> None:
+    # A queue that gives positions, on a scoreboard without them: the details' lane and role call
+    # everyone a support without a lane, as they do in a game too short to tell.
+    details = game_details({seed.champion_name: seed.position for seed in DEFAULT_PLAYERS})
+    assert isinstance(details, dict)
+    participants = details["participants"]
+    assert isinstance(participants, list)
+    for participant in participants:
+        assert isinstance(participant, dict)
+        participant["timeline"] = {"lane": "NONE", "role": "SUPPORT"}
+    recording = write_scored_recording(
+        tmp_path,
+        players_at(are_positions_given=False),
+        details={**details, "queueId": RANKED_SOLO_QUEUE_ID},
+    )
+    score = score_roles(read_recorded_game(recording))
+    assert score is not None
+    assert (score.sample_count, score.value) == (10, 1.0)
 
 
 def test_without_a_jungler_record_no_habit_is_scored(tmp_path: Path) -> None:
@@ -541,8 +585,41 @@ def test_positions_are_scored_against_the_timelines(tmp_path: Path) -> None:
     assert 0.0 < chance_on_truth.value < 1.0
 
 
-def write_jungle_recording(directory: Path, timeline: JsonValue | None) -> Path:
-    """A game in which Vi (participant 7) farms one burst, finished at 1:42."""
+def test_enemies_places_are_judged_apart_beside_their_roles_habits(tmp_path: Path) -> None:
+    # The overlay draws the places of enemies alone. Ahri (3), Zed (8) and Caitlyn (9) stand in the
+    # middle of the map at 5:00 and 6:00: likeliest for Zed, not for Caitlyn. Zed was seen at 5:00,
+    # with a new item, and so was unseen for a minute at 6:00; nobody else was ever seen.
+    at_center: JsonValue = {"x": 7400, "y": 7400}
+    frames: JsonValue = {
+        "frames": [
+            {
+                "timestamp": minute * 60000,
+                "participantFrames": {
+                    str(participant_id): {"participantId": participant_id, "position": at_center}
+                    for participant_id in (3, 8, 9)
+                },
+            }
+            for minute in (5, 6)
+        ]
+    }
+    recording = write_scored_recording(
+        tmp_path, DEFAULT_PLAYERS, timeline=frames, zed_buys_at_minute=5
+    )
+    # Zed is away 24.3% of the time by then, Caitlyn 27.7%: 0.243 and 0.723 off, squared.
+    assert lines_on_enemy_places(read_recorded_game(recording)) == [
+        "enemies' places: likeliest region 2/4 correct, their role's usual one 2/4; "
+        "away from their lane: Brier score 0.291 over 4 player-minutes, "
+        "their role's usual share 0.291",
+        "enemies' places, unseen 0:10 or more: likeliest region 1/1 correct, "
+        "their role's usual one 1/1; away from their lane: Brier score 0.059 over 1 "
+        "player-minutes, their role's usual share 0.059",
+    ]
+
+
+def write_jungle_recording(
+    directory: Path, timeline: JsonValue | None, farming_champion: str = "Vi"
+) -> Path:
+    """A game in which a jungler (Vi, participant 7) farms one burst, finished at 1:42."""
     directory.mkdir()
     writer = RecordingWriter(directory / "game.jsonl", keyframe_interval_seconds=60.0)
     writer.write_started(
@@ -558,7 +635,7 @@ def write_jungle_recording(directory: Path, timeline: JsonValue | None) -> Path:
     for game_time_seconds in (0.0, 60.0, 102.0, 115.0, 120.0):
         players = tuple(
             dataclasses.replace(seed, creep_score=4 if game_time_seconds >= 102.0 else 0)
-            if seed.champion_name == "Vi"
+            if seed.champion_name == farming_champion
             else seed
             for seed in DEFAULT_PLAYERS
         )
@@ -609,6 +686,47 @@ def test_the_jungle_path_is_scored_by_how_far_the_timeline_puts_the_jungler_from
     assert score is not None
     assert score.sample_count == 1
     assert score.value == pytest.approx(300.0, abs=1)
+    # Vi is an enemy, whose path alone the overlay shows: said apart, beside a guess that needs no
+    # path, the middle of her jungle.
+    jungle_points = [
+        point
+        for point in RIFT_MAP.points.values()
+        if point.region in {"chaos_top_jungle", "chaos_bot_jungle"}
+    ]
+    middle_distance = math.dist(
+        (camp_point.x_position + 300, camp_point.y_position),
+        (
+            sum(point.x_position for point in jungle_points) / len(jungle_points),
+            sum(point.y_position for point in jungle_points) / len(jungle_points),
+        ),
+    )
+    assert lines_on_enemy_jungler(game) == [
+        "enemy jungler's path: 300 units off on average over 1 positions, "
+        f"the middle of their jungle {middle_distance:.0f}"
+    ]
+
+
+def test_your_own_junglers_path_says_nothing_of_the_enemys(tmp_path: Path) -> None:
+    # Lee Sin (participant 2), your jungler, farms the burst instead.
+    recording = write_jungle_recording(tmp_path / "ally", None, farming_champion="LeeSin")
+    camp, _ = read_recorded_game(recording).minute_jungle_camps[2][("ORDER", "leesin")]
+    camp_point = RIFT_MAP.points[camp]
+    position: JsonValue = {"x": round(camp_point.x_position), "y": round(camp_point.y_position)}
+    frames: JsonValue = {
+        "frames": [
+            {
+                "timestamp": 120000,
+                "participantFrames": {"2": {"participantId": 2, "position": position}},
+            }
+        ]
+    }
+    game = read_recorded_game(
+        write_jungle_recording(tmp_path / "timed", frames, farming_champion="LeeSin")
+    )
+    score = score_jungle_path(game)
+    assert score is not None
+    assert score.sample_count == 1
+    assert lines_on_enemy_jungler(game) == []
 
 
 def ward_placed(participant_id: int, game_time_seconds: float, ward_type: str) -> JsonValue:
