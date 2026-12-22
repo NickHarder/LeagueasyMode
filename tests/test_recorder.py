@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -215,6 +216,56 @@ async def test_stopping_mid_game_keeps_what_was_recorded(tmp_path: Path) -> None
     assert isinstance(last_line, RecordingEnded)
     assert last_line.reason == "recording stopped"
     assert len(list(iter_game_frames(recording_path))) > 3
+
+
+async def test_a_stop_early_in_a_game_does_not_wait_for_the_questions_about_its_players(
+    tmp_path: Path,
+) -> None:
+    # An engine asked to stop in the game's first minute went through all its questions first, up
+    # to 40 seconds of them, while the app's next engine recorded the same game beside it.
+    client_application = stand_in_client(timeline_misses=0)
+    asked_about: list[str] = []
+    is_asking_about_players = asyncio.Event()
+
+    async def about_a_player_route(request: web.Request) -> web.Response:
+        asked_about.append(request.path)
+        is_asking_about_players.set()
+        # The stop comes while this one is being answered.
+        await asyncio.sleep(0.05)
+        return web.json_response(ranked_stats("GOLD", "I", 75, 20, 18))
+
+    client_application.router.add_get("/lol-ranked/v1/ranked-stats/{puuid}", about_a_player_route)
+    client_application.router.add_get(
+        "/lol-match-history/v1/products/lol/{puuid}/matches", about_a_player_route
+    )
+    status = StatusBoard()
+    stop_requested = asyncio.Event()
+    async with (
+        serve(an_endless_game()) as game_url,
+        serve(client_application) as client_url,
+        aiohttp.ClientSession() as session,
+    ):
+        recording_task = asyncio.create_task(
+            record_one_game(
+                GameApiClient(session, game_url, tls_context=None),
+                client_at(session, client_url),
+                tmp_path,
+                dataclasses.replace(FAST_TIMINGS, lookup_pause_seconds=0.02),
+                stop_requested,
+                status=status,
+            )
+        )
+        await asyncio.wait_for(is_asking_about_players.wait(), timeout=5)
+        stop_requested.set()
+        recording_path = await asyncio.wait_for(recording_task, timeout=5)
+    assert len(asked_about) == 1
+    assert recording_path is not None
+    lines = list(iter_recording_lines(recording_path))
+    assert isinstance(lines[-1], RecordingEnded)
+    assert lines[-1].reason == "recording stopped"
+    # The answer the stop came upon is kept.
+    recorded_paths = [line.path for line in lines if isinstance(line, ClientResource)]
+    assert asked_about[0] in recorded_paths
 
 
 async def test_nothing_is_written_until_a_game_answers(tmp_path: Path) -> None:

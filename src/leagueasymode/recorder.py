@@ -440,9 +440,7 @@ async def _record_open_game(
     recording.note("recording", "ok", f"Recording this game to {recording.writer.plain_path.name}")
     await recording.write_snapshot(first_payload)
     start_task = asyncio.create_task(
-        _record_client_data_at_start(
-            recording, first_payload, timings.lookup_pause_seconds, timings.lookup_rules
-        )
+        _record_client_data_at_start(recording, first_payload, timings, stop_requested)
     )
     try:
         reason = await _record_snapshots(
@@ -527,49 +525,62 @@ async def _record_snapshots(
 async def _record_client_data_at_start(
     recording: _SharedRecording,
     first_payload: JsonValue,
-    lookup_pause_seconds: float,
-    lookup_rules: LookupRules,
+    timings: RecorderTimings,
+    stop_requested: asyncio.Event,
 ) -> int | None:
     """Write what the League client knows at the start of a game, and return the game's id.
 
     That is the gameflow session, the patch's data, each champion's details, and each player's
     ranked stats and recent games, and their newest games' timelines (and a likely jungler's
-    jungle games'): the answers the engine's loading-screen intel reads.
+    jungle games'): the answers the engine's loading-screen intel reads. All of it can take most
+    of a minute, so once a stop is requested nothing more is asked for: the engine closes the
+    recording and exits, and the app's next one does not record the same game beside it.
 
     Args:
         recording: The open recording.
         first_payload: The game's first answer, which names the champions in the game.
-        lookup_pause_seconds: The pause after each question about a player.
-        lookup_rules: Which past games' timelines to ask for.
+        timings: The pause after each question about a player, and which past games' timelines
+            to ask for.
+        stop_requested: Set to stop asking.
 
     Returns:
-        The game's id, or None when the client is not running or does not say.
+        The game's id, or None when the client is not running or does not say, or the stop came
+        before it was asked.
     """
     client = recording.client
     if client is None:
         return None
-    session = await _record_client_resource(recording, client, GAMEFLOW_SESSION_PATH)
-    static_resources = {
-        path: await _record_client_resource(recording, client, path) for path in STATIC_CLIENT_PATHS
-    }
+
+    async def ask(path: str) -> JsonValue | None:
+        """Record one resource of the client, unless a stop is requested.
+
+        The question a stop comes upon is seen out, 5 seconds at most: cancelling it could cut
+        its answer's line, being written in another thread, or the engine's own share of it.
+
+        Args:
+            path: The resource's path.
+
+        Returns:
+            The resource, or None when the client did not give it or was not asked.
+        """
+        if stop_requested.is_set():
+            return None
+        return await _record_client_resource(recording, client, path)
+
+    session = await ask(GAMEFLOW_SESSION_PATH)
+    static_resources = {path: await ask(path) for path in STATIC_CLIENT_PATHS}
     for champion_id in _champion_ids_in_game(
         static_resources[CHAMPION_SUMMARY_PATH], first_payload, session
     ):
-        await _record_client_resource(
-            recording, client, CHAMPION_DETAILS_PATH_TEMPLATE.format(champion_id=champion_id)
-        )
+        await ask(CHAMPION_DETAILS_PATH_TEMPLATE.format(champion_id=champion_id))
     for puuid in puuids_in_game(session):
-        await _record_client_resource(
-            recording, client, RANKED_STATS_PATH_TEMPLATE.format(puuid=puuid)
-        )
-        await asyncio.sleep(lookup_pause_seconds)
-        history = await _record_client_resource(
-            recording, client, MATCH_HISTORY_PATH_TEMPLATE.format(puuid=puuid)
-        )
-        await asyncio.sleep(lookup_pause_seconds)
-        for timeline_path in timeline_paths(recent_games_of(history, puuid), lookup_rules):
-            await _record_client_resource(recording, client, timeline_path)
-            await asyncio.sleep(lookup_pause_seconds)
+        await ask(RANKED_STATS_PATH_TEMPLATE.format(puuid=puuid))
+        await _sleep_unless_stopped(timings.lookup_pause_seconds, stop_requested)
+        history = await ask(MATCH_HISTORY_PATH_TEMPLATE.format(puuid=puuid))
+        await _sleep_unless_stopped(timings.lookup_pause_seconds, stop_requested)
+        for timeline_path in timeline_paths(recent_games_of(history, puuid), timings.lookup_rules):
+            await ask(timeline_path)
+            await _sleep_unless_stopped(timings.lookup_pause_seconds, stop_requested)
     return game_id_of(session)
 
 
@@ -602,13 +613,13 @@ async def _finish_after_game(
             "problem",
             "Not asked for: the League client was not found when the game started",
         )
-    elif game_over.game_id is None:
-        recording.note(
-            "timeline", "problem", "Not asked for: the League client did not give the game's id"
-        )
     elif not is_worth_waiting:
         recording.note(
             "timeline", "waiting", "Not asked for: the recording stopped before the game ended"
+        )
+    elif game_over.game_id is None:
+        recording.note(
+            "timeline", "problem", "Not asked for: the League client did not give the game's id"
         )
     else:
         end_of_game_stats = await _record_client_resource(recording, client, END_OF_GAME_STATS_PATH)
