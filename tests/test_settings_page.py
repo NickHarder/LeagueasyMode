@@ -184,6 +184,33 @@ async def test_the_layout_sliders_place_and_size_each_widget_as_they_move(tmp_pa
             await section.screenshot(path=str(Path(screenshot_directory) / "settings-layout.png"))
 
 
+async def test_a_layout_slider_shows_the_place_the_engine_kept(tmp_path: Path) -> None:
+    # The sliders run a whole screen each way, and the engine keeps a widget in the window or close
+    # to it: the page said "Saved" beside a place that was not kept.
+    async with open_settings(tmp_path / "preferences.json") as (page, engine):
+        section = page.locator(".settings-layout")
+        for name, output_id, asked, kept in (
+            ("Callouts X", "callouts-x", "80", "50"),
+            ("Enemy strip X", "enemy_strip-x", "60", "2"),
+            ("Enemy strip Y", "enemy_strip-y", "90", "68"),
+        ):
+            await section.get_by_label(name).fill(asked, timeout=5000)
+            await expect(section.get_by_label(name)).to_have_value(kept)
+            await expect(section.locator(f"output[for='{output_id}']")).to_have_text(f"{kept}%")
+            await expect(section.locator(".settings-layout-status")).to_have_text("Saved")
+        # A place the engine keeps as asked stays as it was typed, the pulled back ones with it.
+        await section.get_by_label("You panel X").fill("25")
+        moved = OverlayLayout(
+            offsets={
+                "callouts": WidgetOffset(x_share=0.5, y_share=0.0),
+                "enemy_strip": WidgetOffset(x_share=0.02, y_share=0.68),
+                "you_panel": WidgetOffset(x_share=0.25, y_share=0.0),
+            }
+        )
+        assert await layout_when(engine, moved) == moved
+        await expect(section.get_by_label("You panel X")).to_have_value("25")
+
+
 async def test_the_minimap_layer_is_fitted_from_the_settings(tmp_path: Path) -> None:
     async with open_settings(tmp_path / "preferences.json") as (page, engine):
         section = page.locator(".settings-layout")
