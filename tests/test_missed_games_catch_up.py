@@ -541,6 +541,42 @@ async def test_a_page_that_does_not_come_leaves_the_rest_for_later(tmp_path: Pat
         assert machine.kept_names() == names_of(games[:-1])
 
 
+@pytest.mark.parametrize(
+    ("is_the_other_recorded", "said"),
+    [
+        (
+            False,
+            "Fetched 1 game played without the app since 28 October; 1 game in the League"
+            " client's list could not be read",
+        ),
+        (
+            True,
+            "Fetched no game played without the app since 28 October; 1 game in the League"
+            " client's list could not be read",
+        ),
+    ],
+)
+async def test_a_listed_game_that_cannot_be_read_is_said_and_asked_for_again(
+    tmp_path: Path, is_the_other_recorded: bool, said: str
+) -> None:
+    [third, second, first] = games_since(FIRST_GAME, 2)
+    long_before = PlayedGame(5000000001, FIRST_GAME.created_at - datetime.timedelta(days=100))
+    client = StandInLeagueClient([third, second, first, long_before])
+    # Neither game's length can be read; the older one is from before the first recording.
+    client.lengths_instead = {third.game_id: None, long_before.game_id: None}
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded(machine.recordings, first, *([second] if is_the_other_recorded else []))
+        async with running(machine.fetcher()):
+            await until(lambda: machine.part()[0] == "problem")
+            assert machine.part()[1] == said
+            assert machine.kept_names() == names_of([] if is_the_other_recorded else [second])
+            # The page after the first starts where the first ended, unread games counted.
+            assert page_path(4) in client.asked_paths
+            client.lengths_instead = {}
+            await until(lambda: machine.part()[0] == "ok")
+        assert set(names_of([third])) <= set(machine.kept_names())
+
+
 async def test_a_game_whose_details_do_not_come_is_left_for_the_next_time(tmp_path: Path) -> None:
     [third, second, first] = games_since(FIRST_GAME, 2)
     other_game = {**third.details(), "gameId": 1}

@@ -240,6 +240,8 @@ class StandInLeagueClient:
     is_summoner_known: bool = True
     # Answered in place of a page, a game or a timeline of the history, by path; None is a 404.
     answers_instead: dict[str, JsonValue] = field(default_factory=dict)
+    # The length the list gives a game, by its id, in place of its own.
+    lengths_instead: dict[int, JsonValue] = field(default_factory=dict)
     # The questions, by path, that break the connection off instead of an answer.
     broken_off_paths: set[str] = field(default_factory=set)
     # The questions, by path, that an error of the client's own answers instead.
@@ -286,7 +288,10 @@ class StandInLeagueClient:
 
     def _page(self, first_index: int, last_index: int) -> JsonValue:
         page_games: list[JsonValue] = [
-            game.listed() for game in self.games[first_index : last_index + 1]
+            {**game.listed(), "gameDuration": self.lengths_instead[game.game_id]}
+            if game.game_id in self.lengths_instead
+            else game.listed()
+            for game in self.games[first_index : last_index + 1]
         ]
         return {
             "accountId": OWN_ACCOUNT_NUMBER,

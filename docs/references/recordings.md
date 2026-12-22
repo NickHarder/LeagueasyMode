@@ -268,7 +268,9 @@ prints `?` for the mode, the map and the patch, which it looks for in the live a
 
 **On the status page** "Missed games" says what it waits for, how many games were fetched and since
 when, or what the client did not give. If the client's list ends after the first recording, it says
-so: "the League client lists no game before 4 November". The games before that are out of reach.
+so: "the League client lists no game before 4 November". The games before that are out of reach. A
+listed game whose id, creation or length is not worded as in the recordings cannot be fetched: the
+part is a problem then, "1 game in the League client's list could not be read", until it can be.
 
 # Anonymized copies
 

@@ -161,17 +161,10 @@ def games_on_page(page: JsonValue) -> list[ListedGame] | None:
         The games, in the page's order; one that is not worded as a game is left out, and counted
         in the log. None when the answer is not a list of games, or holds none worded as one.
     """
-    games = page.get("games") if isinstance(page, dict) else None
-    entries = games.get("games") if isinstance(games, dict) else None
-    if not isinstance(entries, list):
+    entries = _entries_on_page(page)
+    if entries is None:
         return None
-    listed_games: list[ListedGame] = []
-    for entry in entries:
-        try:
-            listed_games.append(ListedGame.model_validate(entry))
-        except ValidationError:
-            # One game the client words otherwise must not hide the others: it is counted below.
-            continue
+    listed_games = [game for game in map(_listed_game, entries) if game is not None]
     if len(listed_games) < len(entries):
         logger.warning(
             "%d of %d games of the match history could not be read",
@@ -179,6 +172,55 @@ def games_on_page(page: JsonValue) -> list[ListedGame] | None:
             len(entries),
         )
     return listed_games if listed_games or not entries else None
+
+
+def unread_game_count(page: JsonValue, since: datetime.datetime) -> int:
+    """Return how many games of one answer of the match history could be missed, but not be read.
+
+    Args:
+        page: The client's answer, or None when there was none.
+        since: A game known to be created before this is none that could be missed.
+
+    Returns:
+        The number of games not worded as one.
+    """
+    since_milliseconds = since.timestamp() * 1000
+    unread_count = 0
+    for entry in _entries_on_page(page) or []:
+        created = entry.get("gameCreation") if isinstance(entry, dict) else None
+        is_older = isinstance(created, int) and 0 < created < since_milliseconds
+        if _listed_game(entry) is None and not is_older:
+            unread_count += 1
+    return unread_count
+
+
+def _entries_on_page(page: JsonValue) -> list[JsonValue] | None:
+    """Return what one answer of the match history lists, each entry as it is.
+
+    Args:
+        page: The client's answer, or None when there was none.
+
+    Returns:
+        The entries, in the page's order; None when the answer is not a list of games.
+    """
+    games = page.get("games") if isinstance(page, dict) else None
+    entries = games.get("games") if isinstance(games, dict) else None
+    return entries if isinstance(entries, list) else None
+
+
+def _listed_game(entry: JsonValue) -> ListedGame | None:
+    """Return one entry of the match history as a game.
+
+    Args:
+        entry: The entry.
+
+    Returns:
+        The game; None when it is not worded as one, which must not hide the others.
+    """
+    try:
+        return ListedGame.model_validate(entry)
+    except ValidationError:
+        return None
 
 
 def recorded_starts(recordings_directory: Path) -> list[datetime.datetime]:
@@ -521,6 +563,8 @@ class _CatchUp:
     earliest_listed_at: datetime.datetime | None = None
     # Whether a page of the list did not come, so that the list may go on.
     is_page_missing: bool = False
+    # The listed games that may be missed, but are not worded as a game is.
+    unread_count: int = 0
     # Whether more games are missed than are fetched at once.
     is_capped: bool = False
 
@@ -688,7 +732,7 @@ class MissedGamesFetcher:
             refused_in_a_row = 0
             if await self._keep_with_timeline(questions, game, (details_path, details)):
                 catch_up.fetched_count += 1
-        is_all_there = not catch_up.is_capped and not catch_up.is_page_missing
+        is_all_there = not (catch_up.is_capped or catch_up.is_page_missing or catch_up.unread_count)
         is_all_fetched = catch_up.fetched_count == catch_up.to_fetch_count
         return _End.FINISHED if is_all_there and is_all_fetched else _End.INCOMPLETE
 
@@ -734,22 +778,22 @@ class MissedGamesFetcher:
         missed: list[ListedGame] = []
         given_count = 0
         while len(missed) <= MOST_GAMES_AT_ONCE:
-            page = games_on_page(
-                await questions.ask(
-                    HISTORY_PAGE_PATH_TEMPLATE.format(
-                        player=player_name,
-                        first_index=given_count,
-                        last_index=given_count + GAMES_A_PAGE,
-                    )
+            page = await questions.ask(
+                HISTORY_PAGE_PATH_TEMPLATE.format(
+                    player=player_name,
+                    first_index=given_count,
+                    last_index=given_count + GAMES_A_PAGE,
                 )
             )
-            catch_up.is_page_missing = page is None
-            new_games = [game for game in page or [] if game.game_id not in games_by_id]
+            games = games_on_page(page)
+            catch_up.is_page_missing = games is None
+            new_games = [game for game in games or [] if game.game_id not in games_by_id]
             if not new_games:
                 earliest_at = min((game.created_at for game in games_by_id.values()), default=since)
                 catch_up.earliest_listed_at = earliest_at if earliest_at > since else None
                 break
-            given_count += len(page or [])
+            given_count += len(_entries_on_page(page) or [])
+            catch_up.unread_count += unread_game_count(page, since)
             games_by_id.update((game.game_id, game) for game in new_games)
             missed = [
                 game
@@ -908,18 +952,21 @@ class MissedGamesFetcher:
         fetched_count = len(catch_up.fetched_before) + catch_up.fetched_count
         left_count = catch_up.to_fetch_count - catch_up.fetched_count
         if catch_up.is_capped:
-            self._note(
-                "waiting",
+            detail = (
                 f"Fetched {games_text(fetched_count)} played without the app; no more than "
-                f"{MOST_GAMES_AT_ONCE} are fetched at once, and the others come later",
+                f"{MOST_GAMES_AT_ONCE} are fetched at once, and the others come later"
             )
         elif left_count:
-            self._note("waiting", _left_text(fetched_count, left_count, end))
+            detail = _left_text(fetched_count, left_count, end)
         else:
+            detail = _caught_up_text(catch_up, fetched_count, self.clock())
+        if catch_up.unread_count:
+            unread_games = games_text(catch_up.unread_count)
             self._note(
-                "ok" if end is _End.FINISHED else "waiting",
-                _caught_up_text(catch_up, fetched_count, self.clock()),
+                "problem", f"{detail}; {unread_games} in the League client's list could not be read"
             )
+        else:
+            self._note("ok" if end is _End.FINISHED else "waiting", detail)
 
     def _note_not_written(self, error: OSError) -> None:
         """Say that the folder of the fetched games could not be written to.
@@ -1040,7 +1087,11 @@ def _caught_up_text(catch_up: _CatchUp, fetched_count: int, now: datetime.dateti
     Returns:
         The line for the status page.
     """
-    games_words = f"Fetched {games_text(fetched_count)}" if fetched_count else "No game was"
+    if fetched_count:
+        games_words = f"Fetched {games_text(fetched_count)}"
+    else:
+        # Of a game that could not be read, it is not known whether it was one.
+        games_words = "Fetched no game" if catch_up.unread_count else "No game was"
     limit_text = (
         "; the League client lists no game before " + _day_text(catch_up.earliest_listed_at, now)
         if catch_up.earliest_listed_at is not None
