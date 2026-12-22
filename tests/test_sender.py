@@ -12,8 +12,12 @@ from pathlib import Path
 from typing import Final
 
 import aiohttp
+import pytest
 from aiohttp import web
+from pydantic import SecretStr
 
+from leagueasymode.cli import run_overlay
+from leagueasymode.config import Settings
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.engine_status import StatusBoard
 from leagueasymode.game_api import GameApiClient
@@ -327,3 +331,145 @@ async def test_a_game_left_open_by_a_stopped_engine_is_closed_and_sent(tmp_path:
     assert set(github.puts) == {"games/game-old-anonymized.jsonl.xz"}
     assert (recordings / "game-old.jsonl.xz").exists()
     assert recent.exists()
+
+
+async def test_files_that_cannot_be_read_are_skipped_and_the_rest_of_the_round_is_sent(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    recordings = tmp_path / "recordings"
+    whole_game = write_games(recordings, ["game-whole"])[0]
+    # Left open long ago and poisoned, each in its way: cut inside a character, empty, not a
+    # recording; and a compressed one cut short.
+    cut_inside_a_character = write_unfinished_game(recordings, "game-cut", minutes_ago=30)
+    cut_inside_a_character.write_bytes(
+        cut_inside_a_character.read_bytes()
+        + '{"kind": "client_resource", "path": "/caf\u00e9'.encode()[:-1]
+    )
+    long_ago_seconds = time.time() - 30 * 60
+    os.utime(cut_inside_a_character, (long_ago_seconds, long_ago_seconds))
+    for name, file_bytes in (("game-empty.jsonl", b""), ("game-junk.jsonl", b"\xff\xfe junk\n")):
+        (recordings / name).write_bytes(file_bytes)
+        os.utime(recordings / name, (long_ago_seconds, long_ago_seconds))
+    (recordings / "game-short.jsonl.xz").write_bytes(whole_game.read_bytes()[:-40])
+    github = FakeGitHub()
+    board = StatusBoard(home_directory=tmp_path)
+    with caplog.at_level("WARNING"):
+        for _ in range(2):
+            await send_with(github, recordings, TOKEN, board)
+    assert set(github.puts) == {
+        "games/game-whole-anonymized.jsonl.xz",
+        "games/game-cut-anonymized.jsonl.xz",
+    }
+    assert sending_part(board)[1].startswith("Nothing new to send; 2 sent")
+    assert "game-empty.jsonl left open could not be closed (RecordingFormatError" in caplog.text
+    assert "game-junk.jsonl left open could not be closed (RecordingFormatError" in caplog.text
+    assert "withheld game-short.jsonl.xz" in caplog.text
+    assert json.loads((recordings / SENT_LOG_NAME).read_text())["withheld"] == ["game-short"]
+
+
+async def test_a_send_that_github_never_answers_does_not_keep_the_engine_from_stopping(
+    tmp_path: Path,
+) -> None:
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-one"])
+    request_arrived = asyncio.Event()
+    test_is_over = asyncio.Event()
+    github = web.Application()
+
+    async def never_answer(_request: web.Request) -> web.Response:
+        request_arrived.set()
+        await test_is_over.wait()
+        return web.json_response({}, status=201)
+
+    github.router.add_put("/repos/owner/games/contents/{path:.*}", never_answer)
+    async with serve(github) as github_url:
+        settings = Settings(
+            game_api_base_url=unused_local_url(),
+            league_client_base_url=unused_local_url(),
+            download_patch_stats=False,
+            patch_data_directory=tmp_path / "patch-data",
+            recordings_directory=recordings,
+            send_games_to=REPOSITORY,
+            github_token=SecretStr(TOKEN),
+            github_api_base_url=github_url,
+        )
+        stop_requested = asyncio.Event()
+        overlay_task = asyncio.create_task(run_overlay(settings, stop_requested, lambda _url: None))
+        try:
+            await asyncio.wait_for(request_arrived.wait(), timeout=20)
+            stop_requested.set()
+            await asyncio.wait_for(overlay_task, timeout=5)
+        finally:
+            test_is_over.set()
+            overlay_task.cancel()
+    # Not sent, and not marked as sent: the next start sends it.
+    assert not (recordings / SENT_LOG_NAME).exists()
+
+
+def github_answering(status: int, message: str) -> web.Application:
+    """A stand-in that answers every put the same way."""
+    application = web.Application()
+
+    async def put_contents(_request: web.Request) -> web.Response:
+        return web.json_response({"message": message}, status=status)
+
+    application.router.add_put("/repos/owner/games/contents/{path:.*}", put_contents)
+    return application
+
+
+async def send_to(application: web.Application, recordings: Path, board: StatusBoard) -> None:
+    async with serve(application) as github_url, aiohttp.ClientSession() as session:
+        sender = GameSender(
+            session,
+            recordings,
+            REPOSITORY,
+            token_source=lambda: TOKEN,
+            api_base_url=github_url,
+            status=board,
+        )
+        await sender.send_unsent()
+
+
+async def test_a_422_for_a_file_already_there_as_github_words_it_counts_as_sent(
+    tmp_path: Path,
+) -> None:
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-1"])
+    board = StatusBoard(home_directory=tmp_path)
+    already_there = github_answering(422, 'Invalid request.\n\n"sha" wasn\'t supplied.')
+    await send_to(already_there, recordings, board)
+    assert json.loads((recordings / SENT_LOG_NAME).read_text())["sent"] == ["game-1"]
+
+
+async def test_a_422_for_another_reason_is_not_taken_for_sent(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-1"])
+    board = StatusBoard(home_directory=tmp_path)
+    await send_to(github_answering(422, "content is not valid Base64"), recordings, board)
+    assert not (recordings / SENT_LOG_NAME).exists()
+    assert sending_part(board) == (
+        "problem",
+        "GitHub answered 422: it would not take game-1-anonymized.jsonl.xz; sending again later",
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"),
+    [
+        (
+            403,
+            f"GitHub answered 403: the token may not write to {REPOSITORY}, or too many requests",
+        ),
+        (404, f"GitHub answered 404: the token cannot see {REPOSITORY}, or it does not exist"),
+        (409, "GitHub answered 409: sending again later"),
+        (429, "GitHub answered 429: too many requests; sending again later"),
+        (503, "GitHub answered 503: sending again later"),
+    ],
+)
+async def test_each_refusal_is_said_as_what_it_is(tmp_path: Path, status: int, detail: str) -> None:
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-1"])
+    board = StatusBoard(home_directory=tmp_path)
+    await send_to(github_answering(status, "no"), recordings, board)
+    assert not (recordings / SENT_LOG_NAME).exists()
+    assert sending_part(board) == ("problem", detail)

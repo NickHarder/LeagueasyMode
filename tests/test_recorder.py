@@ -1,9 +1,11 @@
 import asyncio
+import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Final
 
 import aiohttp
+import pytest
 from aiohttp import web
 from pydantic import JsonValue
 
@@ -22,11 +24,16 @@ from game_payloads import (
     puuid_of,
     ranked_stats,
 )
+from leagueasymode import recorder
+from leagueasymode.crash_reports import ErrorReporter, keep_running
+from leagueasymode.engine_status import StatusBoard
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.league_client import LeagueClient
-from leagueasymode.recorder import RecorderTimings, record_one_game
+from leagueasymode.recorder import RecorderTimings, record_games, record_one_game
 from leagueasymode.recording.file_format import ClientResource, RecordingEnded
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
+from leagueasymode.recording.sender import finish_interrupted_recordings
+from leagueasymode.recording.writer import RecordingWriter
 from local_servers import serve, unused_local_url
 
 FAST_TIMINGS: Final = RecorderTimings(
@@ -380,3 +387,242 @@ async def test_champion_details_are_asked_for_when_the_first_answer_is_the_loadi
         f"/lol-game-data/assets/v1/champions/{CHAMPION_IDS[seed.champion_name]}.json"
         for seed in DEFAULT_PLAYERS
     } <= paths
+
+
+def a_game_that_answers_for_good_after_its_end(snapshot_count: int) -> web.Application:
+    """A game whose victory screen stays up: after its snapshots, the ended game answers on."""
+    snapshots = [
+        all_game_data(float(index), [game_start_event()]) for index in range(snapshot_count)
+    ]
+    ended_game = all_game_data(
+        float(snapshot_count), [game_start_event(), game_end_event(float(snapshot_count))]
+    )
+    application = web.Application()
+
+    async def all_game_data_route(_request: web.Request) -> web.Response:
+        return web.json_response(snapshots.pop(0) if snapshots else ended_game)
+
+    application.router.add_get("/liveclientdata/allgamedata", all_game_data_route)
+    return application
+
+
+async def test_a_game_that_answers_on_past_the_post_game_window_is_one_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(recorder, "POST_GAME_RECORDING_SECONDS", 0.1)
+    async with (
+        serve(a_game_that_answers_for_good_after_its_end(3)) as game_url,
+        aiohttp.ClientSession() as session,
+    ):
+        stop_requested = asyncio.Event()
+        recording_task = asyncio.create_task(
+            record_games(
+                GameApiClient(session, game_url, tls_context=None),
+                no_client(),
+                tmp_path,
+                FAST_TIMINGS,
+                stop_requested,
+            )
+        )
+        await asyncio.sleep(1.0)
+        stop_requested.set()
+        recording_paths = await recording_task
+    assert len(recording_paths) == 1
+    assert await asyncio.to_thread(os.listdir, tmp_path) == [recording_paths[0].name]
+    last_line = list(iter_recording_lines(recording_paths[0]))[-1]
+    assert isinstance(last_line, RecordingEnded)
+    assert last_line.reason == "game ended"
+
+
+async def test_the_next_game_after_a_lingering_victory_screen_is_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(recorder, "POST_GAME_RECORDING_SECONDS", 0.1)
+    ended_game = all_game_data(3.0, [game_start_event(), game_end_event(3.0)])
+    first_game: list[JsonValue | None] = [all_game_data(1.0, [game_start_event()])]
+    lingering_screen: list[JsonValue | None] = [ended_game] * 40
+    next_game: list[JsonValue | None] = [
+        all_game_data(float(index), [game_start_event()]) for index in range(3)
+    ]
+    async with (
+        serve(scripted_game([*first_game, *lingering_screen, *next_game])) as game_url,
+        aiohttp.ClientSession() as session,
+    ):
+        stop_requested = asyncio.Event()
+        recording_task = asyncio.create_task(
+            record_games(
+                GameApiClient(session, game_url, tls_context=None),
+                no_client(),
+                tmp_path,
+                FAST_TIMINGS,
+                stop_requested,
+            )
+        )
+        await asyncio.sleep(1.5)
+        stop_requested.set()
+        recording_paths = await recording_task
+    assert len(recording_paths) == 2
+    next_game_times = [
+        game_time_of(frame.payload) for frame in iter_game_frames(recording_paths[1])
+    ]
+    assert next_game_times == [0.0, 1.0, 2.0]
+
+
+def an_endless_game() -> web.Application:
+    application = web.Application()
+    answer_count: list[int] = []
+
+    async def all_game_data_route(_request: web.Request) -> web.Response:
+        answer_count.append(1)
+        return web.json_response(all_game_data(float(len(answer_count)), [game_start_event()]))
+
+    application.router.add_get("/liveclientdata/allgamedata", all_game_data_route)
+    return application
+
+
+def fail_each_nth_snapshot(monkeypatch: pytest.MonkeyPatch, nth: int, error: Exception) -> None:
+    real_write_snapshot = RecordingWriter.write_snapshot
+    write_count: list[int] = []
+
+    def write_or_fail(
+        writer: RecordingWriter, received_at_seconds: float, payload: JsonValue
+    ) -> None:
+        write_count.append(1)
+        if len(write_count) % nth == 0:
+            raise error
+        real_write_snapshot(writer, received_at_seconds, payload)
+
+    monkeypatch.setattr(RecordingWriter, "write_snapshot", write_or_fail)
+
+
+async def test_an_error_in_the_middle_of_a_game_closes_its_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fail_each_nth_snapshot(monkeypatch, 5, RuntimeError("a bug met on the fifth answer"))
+    board = StatusBoard(home_directory=tmp_path)
+    async with serve(an_endless_game()) as game_url, aiohttp.ClientSession() as session:
+        with pytest.raises(RuntimeError, match="fifth answer"):
+            await record_games(
+                GameApiClient(session, game_url, tls_context=None),
+                no_client(),
+                tmp_path,
+                FAST_TIMINGS,
+                asyncio.Event(),
+                status=board,
+            )
+    file_names = await asyncio.to_thread(os.listdir, tmp_path)
+    assert len(file_names) == 1 and file_names[0].endswith(".jsonl.xz")
+    lines = list(iter_recording_lines(tmp_path / file_names[0]))
+    assert isinstance(lines[-1], RecordingEnded)
+    assert lines[-1].reason == "recording failed"
+    assert len(list(iter_game_frames(tmp_path / file_names[0]))) == 4
+    recording_part = next(part for part in board.report().parts if part.key == "recording")
+    assert recording_part.state == "problem"
+    assert recording_part.detail == (
+        f"Recording {file_names[0].removesuffix('.xz')} stopped on an error (RuntimeError); "
+        "it starts again by itself"
+    )
+
+
+async def test_a_recording_that_cannot_even_be_closed_is_let_go_for_a_later_start_to_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    disk_full = OSError(28, "No space left on device")
+    fail_each_nth_snapshot(monkeypatch, 5, disk_full)
+
+    def fail_to_write_the_end(
+        _writer: RecordingWriter, _received_at_seconds: float, _reason: str
+    ) -> None:
+        raise disk_full
+
+    monkeypatch.setattr(RecordingWriter, "write_ended", fail_to_write_the_end)
+    async with serve(an_endless_game()) as game_url, aiohttp.ClientSession() as session:
+        with pytest.raises(OSError, match="No space left"):
+            await record_games(
+                GameApiClient(session, game_url, tls_context=None),
+                no_client(),
+                tmp_path,
+                FAST_TIMINGS,
+                asyncio.Event(),
+            )
+    # Let go of, so what finishes leftovers may take it: nothing holds it any more.
+    finished = await asyncio.to_thread(finish_interrupted_recordings, tmp_path)
+    assert len(finished) == 1
+    assert len(list(iter_game_frames(finished[0]))) == 4
+
+
+async def test_an_error_that_keeps_coming_does_not_start_a_recording_every_few_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fail_each_nth_snapshot(monkeypatch, 3, RuntimeError("met on every third answer"))
+    reporter = ErrorReporter(tmp_path / "crash-reports", None)
+    stop_requested = asyncio.Event()
+    recordings_directory = tmp_path / "recordings"
+    async with serve(an_endless_game()) as game_url, aiohttp.ClientSession() as session:
+
+        async def record_in_background() -> None:
+            await record_games(
+                GameApiClient(session, game_url, tls_context=None),
+                no_client(),
+                recordings_directory,
+                FAST_TIMINGS,
+                stop_requested,
+            )
+
+        recorder_task = asyncio.create_task(
+            keep_running(
+                "the recorder",
+                record_in_background,
+                reporter,
+                stop_requested,
+                restart_pause_seconds=0.05,
+            )
+        )
+        await asyncio.sleep(2.0)
+        stop_requested.set()
+        await recorder_task
+    # Each try fails after 0.03 s; at one try every 0.08 s there would be about 25 recordings.
+    # The pause doubles while the same error comes back: 0.05, 0.1, 0.2, 0.4, 0.8, 1.6.
+    recording_names = await asyncio.to_thread(os.listdir, recordings_directory)
+    assert 2 <= len(recording_names) <= 7
+    assert all(name.endswith(".jsonl.xz") for name in recording_names)
+
+
+async def test_a_failure_to_close_a_finished_game_shows_at_once_and_stops_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail_to_close(_writer: RecordingWriter) -> Path:
+        raise FileNotFoundError("the plain file is gone")
+
+    monkeypatch.setattr(RecordingWriter, "close", fail_to_close)
+    board = StatusBoard(home_directory=tmp_path)
+    reported: list[tuple[str, str]] = []
+    stop_requested = asyncio.Event()
+    async with (
+        serve(scripted_game(a_game_of(3, ends_with_game_end=True))) as game_url,
+        aiohttp.ClientSession() as session,
+    ):
+        recording_task = asyncio.create_task(
+            record_games(
+                GameApiClient(session, game_url, tls_context=None),
+                no_client(),
+                tmp_path,
+                FAST_TIMINGS,
+                stop_requested,
+                status=board,
+                on_error=lambda where, error: reported.append((where, type(error).__name__)),
+            )
+        )
+        for _ in range(200):
+            if reported:
+                break
+            await asyncio.sleep(0.02)
+        # The recorder still runs, waiting for the next game, and the failure already shows.
+        assert not recording_task.done()
+        recording_part = next(part for part in board.report().parts if part.key == "recording")
+        stop_requested.set()
+        assert await recording_task == []
+    assert reported == [("closing a recording", "FileNotFoundError")]
+    assert recording_part.state == "problem"
+    assert recording_part.detail.startswith("Could not close game-")
+    assert recording_part.detail.endswith(".jsonl (FileNotFoundError): it is closed later")

@@ -8,13 +8,21 @@ refused, so that a web page elsewhere cannot reach it by pointing its own domain
 import asyncio
 import dataclasses
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from importlib import resources
 from pathlib import Path
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 
 from aiohttp import web
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StringConstraints,
+    ValidationError,
+)
 
 from leagueasymode.accuracy_history import read_accuracy_history
 from leagueasymode.engine import OverlayEngine
@@ -26,6 +34,8 @@ from leagueasymode.roast.case_view import CaseView, case_options_of, case_view
 from leagueasymode.roast.claude_take import ClaudeTakeSettings, save_claude_take_settings
 from leagueasymode.roast.last_game import LastGameRoast, roast_path_beside
 from leagueasymode.roast.suggestions import roast_suggestions
+
+logger = logging.getLogger(__name__)
 
 ALLOWED_HOST_NAMES: Final = frozenset({"127.0.0.1", "localhost"})
 # The header the macOS app sends with a mark.
@@ -42,6 +52,11 @@ SEND_GAMES_REQUEST_VALUE: Final = "send-games"
 # And for a problem report, from the macOS app.
 REPORT_REQUEST_VALUE: Final = "report"
 LONGEST_NOTE: Final = 4000
+# The app's lines are a few words each (a build, a state, a window's place); these are far above
+# any of them, and keep one request from writing a megabyte into a report that is then sent.
+LONGEST_APP_LINE_NAME: Final = 100
+LONGEST_APP_LINE: Final = 2000
+MOST_APP_LINES: Final = 20
 
 
 class ReportRequest(BaseModel):
@@ -50,7 +65,10 @@ class ReportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     note: str = Field(default="", max_length=LONGEST_NOTE)
-    app: dict[str, str] = Field(default_factory=dict, max_length=20)
+    app: dict[
+        Annotated[str, StringConstraints(max_length=LONGEST_APP_LINE_NAME)],
+        Annotated[str, StringConstraints(max_length=LONGEST_APP_LINE)],
+    ] = Field(default_factory=dict, max_length=MOST_APP_LINES)
 
 
 # And for a move of the widgets, from the overlay page in edit mode.
@@ -166,9 +184,14 @@ def create_overlay_application(
         summary_text = await asyncio.to_thread(_text_or_none, summary_path)
         if summary_text is None:
             return web.json_response({"message": "no game recorded yet"}, status=404)
+        try:
+            kept_summary: JsonValue = json.loads(summary_text)
+        except ValueError:
+            # A cut file is no summary: the window shows none, as before any game.
+            return web.json_response({"message": "the last game's summary is damaged"}, status=404)
         if engine.preferences.show_experimental_estimates:
-            return web.json_response(text=summary_text)
-        return web.json_response(_without_the_win_chance(summary_text))
+            return web.json_response(kept_summary)
+        return web.json_response(_without_the_win_chance(kept_summary))
 
     async def history(_request: web.Request) -> web.Response:
         games = (
@@ -600,17 +623,20 @@ def _text_or_none(file_path: Path | None) -> str | None:
         file_path: The file; None for none.
 
     Returns:
-        The text; None when there is no file.
+        The text; None when there is no file, or its bytes are not UTF-8 text.
     """
     if file_path is None:
         return None
     try:
-        return file_path.read_text()
+        return file_path.read_text(encoding="utf-8")
     except FileNotFoundError:
+        return None
+    except UnicodeDecodeError:
+        logger.warning("could not read %s: it is not UTF-8 text", file_path.name)
         return None
 
 
-def _without_the_win_chance(summary_text: str) -> JsonValue:
+def _without_the_win_chance(summary: JsonValue) -> JsonValue:
     """Return the last game's summary with its win chance and the swings read from it emptied.
 
     The win chance has not beaten a coin flip on the owner's recorded games (an independent
@@ -618,12 +644,11 @@ def _without_the_win_chance(summary_text: str) -> JsonValue:
     experimental estimates" is on. The file keeps it, so turning the setting on shows it again.
 
     Args:
-        summary_text: The summary, as `last-game.json` holds it.
+        summary: The summary, as `last-game.json` holds it.
 
     Returns:
         The summary, the win chance and the swings empty where it has them.
     """
-    summary: JsonValue = json.loads(summary_text)
     if not isinstance(summary, dict):
         return summary
     return {

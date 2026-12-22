@@ -70,6 +70,7 @@ from leagueasymode.league_client import (
 from leagueasymode.league_settings import DEFAULT_GAME_CONFIG_PATH, read_minimap_layout
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.overlay_state import MinimapLayout
+from leagueasymode.parent_watch import stop_when_reader_is_gone
 from leagueasymode.patch_data import GAME_VERSION_PATH, game_version_of
 from leagueasymode.player_intel import PLAYER_LOOKUP_PATH_PREFIXES
 from leagueasymode.preferences import load_layout, load_preferences
@@ -80,7 +81,11 @@ from leagueasymode.recording.anonymize import (
     IdentityLeakError,
     anonymize_recording,
 )
-from leagueasymode.recording.file_format import COMPRESSED_SUFFIX, PLAIN_SUFFIX
+from leagueasymode.recording.file_format import (
+    COMPRESSED_SUFFIX,
+    PLAIN_SUFFIX,
+    RecordingFormatError,
+)
 from leagueasymode.recording.sender import (
     GameSender,
     finish_interrupted_recordings,
@@ -164,12 +169,28 @@ def main(arguments: Sequence[str] | None = None) -> int:
     }
     if parsed.command in commands:
         return commands[parsed.command]()
-    replay = RecordingReplay(Path(parsed.recording), speed=parsed.speed)
+    try:
+        replay = RecordingReplay(Path(parsed.recording), speed=parsed.speed)
+    except RecordingFormatError as error:
+        return _refuse_unreadable_recording(error)
     return asyncio.run(
         _until_interrupted(
             lambda stop_requested: _serve_replay(replay, parsed.port, stop_requested)
         )
     )
+
+
+def _refuse_unreadable_recording(error: RecordingFormatError) -> int:
+    """Say in one line that a file is not a recording this version can read.
+
+    Args:
+        error: What the reader found, which names the file.
+
+    Returns:
+        The exit code of a failure.
+    """
+    sys.stderr.write(f"leagueasymode: {error}\n")
+    return EXIT_FAILURE
 
 
 async def run_overlay(
@@ -277,7 +298,7 @@ async def run_overlay(
                 raise
             finally:
                 # Scored or not, the game goes to the games' repository, anonymized.
-                await game_sender.send_unsent()
+                await _send_until_stopped(game_sender, stop_requested)
             status.set_part(
                 "scoring",
                 "ok",
@@ -299,6 +320,7 @@ async def run_overlay(
                 on_recorded=score_recorded_game,
                 on_end_of_game=_quick_case_keeper(summary_path, engine),
                 status=status,
+                on_error=reporter.report,
             )
 
         background_tasks = [
@@ -308,7 +330,7 @@ async def run_overlay(
                 )
             ),
             # The games recorded before this start, or before a token was set up, go too.
-            asyncio.create_task(game_sender.send_unsent()),
+            asyncio.create_task(_send_until_stopped(game_sender, stop_requested)),
         ]
         if settings.record_while_running:
             background_tasks.append(
@@ -320,6 +342,28 @@ async def run_overlay(
             await asyncio.gather(*background_tasks)
         finally:
             await runner.cleanup()
+
+
+async def _send_until_stopped(game_sender: GameSender, stop_requested: asyncio.Event) -> None:
+    """Send the games not yet sent, giving the round up when a stop is requested.
+
+    A round can wait two minutes for one answer of GitHub's; an engine asked to stop does not
+    wait for it. What the round had sent is in the sent log; the rest goes at the next start.
+
+    Args:
+        game_sender: Sends the games.
+        stop_requested: Set to stop; a round is not started once it is set.
+    """
+    if stop_requested.is_set():
+        return
+    sending_round = asyncio.ensure_future(game_sender.send_unsent())
+    stop_wait = asyncio.ensure_future(stop_requested.wait())
+    try:
+        await asyncio.wait({sending_round, stop_wait}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stop_wait.cancel()
+        sending_round.cancel()
+    await asyncio.gather(sending_round, return_exceptions=True)
 
 
 def _report_maker(
@@ -560,9 +604,12 @@ def _score(recording_path: Path, settings: Settings, *, should_keep: bool) -> in
         should_keep: Whether to add the scores to the accuracy history.
 
     Returns:
-        The exit code.
+        The exit code: 1, after one line saying why, when the file is not a readable recording.
     """
-    game = read_recorded_game(recording_path, _tuning_of(settings))
+    try:
+        game = read_recorded_game(recording_path, _tuning_of(settings))
+    except RecordingFormatError as error:
+        return _refuse_unreadable_recording(error)
     game_version = game_version_of(game.client_resources.get(GAME_VERSION_PATH))
     patch_stats = asyncio.run(_load_patch_stats_once(settings, game_version))
     scores = score_game(game, patch_stats)
@@ -987,13 +1034,25 @@ def _run_and_report_a_crash(settings: Settings) -> int:
     """
     try:
         return asyncio.run(
-            _until_interrupted(
-                lambda stop_requested: run_overlay(settings, stop_requested, _announce_overlay_url)
-            )
+            _until_interrupted(lambda stop_requested: _run_watched(settings, stop_requested))
         )
     except Exception as error:
         ErrorReporter(_crash_reports_directory(settings), None).report("running the engine", error)
         raise
+
+
+async def _run_watched(settings: Settings, stop_requested: asyncio.Event) -> None:
+    """Run the overlay until stopped, or until the app reading its output is gone.
+
+    Args:
+        settings: The settings.
+        stop_requested: Set to stop; set here when the app is gone (`parent_watch.py`).
+    """
+    parent_watch = asyncio.create_task(stop_when_reader_is_gone(stop_requested))
+    try:
+        await run_overlay(settings, stop_requested, _announce_overlay_url)
+    finally:
+        parent_watch.cancel()
 
 
 async def _until_interrupted(
@@ -1048,6 +1107,8 @@ def _anonymize(recording_path: Path, output_path: Path | None) -> int:
     except (IdentityLeakError, AlreadyAnonymizedError) as error:
         logger.error("%s", error)
         return EXIT_FAILURE
+    except RecordingFormatError as error:
+        return _refuse_unreadable_recording(error)
     logger.info("wrote %s", written_path)
     return EXIT_SUCCESS
 

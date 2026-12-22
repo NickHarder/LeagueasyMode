@@ -37,7 +37,7 @@ from leagueasymode.player_intel import (
     recent_games_of,
     timeline_paths,
 )
-from leagueasymode.recording.file_format import PLAIN_SUFFIX
+from leagueasymode.recording.file_format import PLAIN_SUFFIX, RecordingFormatError
 from leagueasymode.recording.writer import DEFAULT_KEYFRAME_INTERVAL_SECONDS, RecordingWriter
 
 # This patch's game data, as the client serves it. A path the client does not have is skipped.
@@ -62,11 +62,14 @@ REASON_GAME_ENDED: Final = "game ended"
 REASON_GAME_STOPPED_ANSWERING: Final = "the game stopped answering"
 REASON_RECORDING_STOPPED: Final = "recording stopped"
 REASON_RECORDING_CANCELLED: Final = "recording cancelled"
+REASON_RECORDING_FAILED: Final = "recording failed"
 
 # Given a recording once it is closed, to score it or show it.
 type RecordingHandler = Callable[[Path], Awaitable[None]]
 # Given the end-of-game stats as soon as they come, before the timeline (phase 11.7).
 type EndOfGameHandler = Callable[[JsonValue], Awaitable[None]]
+# Told of an error that stops no job: where it happened, in words, and the error.
+type ErrorHandler = Callable[[str, BaseException], None]
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +162,48 @@ class _SharedRecording:
             await asyncio.to_thread(self.writer.write_ended, self.elapsed_seconds(), reason)
             return await asyncio.to_thread(self.writer.close)
 
+    async def close_after_error(self) -> None:
+        """Close the recording with what it has after an error, or at least let go of it.
+
+        A recording that can still be written gets its last line and is compressed, so it is
+        sent like any other. One that cannot (a full disk) is closed as it is, which frees it
+        for whatever finishes leftovers later (`writer.claimed_leftover`); an empty one, which
+        not even its first line reached, is removed.
+        """
+        async with self._lock:
+            try:
+                await asyncio.to_thread(
+                    self.writer.write_ended, self.elapsed_seconds(), REASON_RECORDING_FAILED
+                )
+                await asyncio.to_thread(self.writer.close)
+            except (OSError, RecordingFormatError) as error:
+                logger.warning(
+                    "could not close %s after an error (%s): left as it is",
+                    self.writer.plain_path.name,
+                    type(error).__name__,
+                )
+                await asyncio.to_thread(_let_go_of, self.writer)
+
+    async def abandon(self) -> None:
+        """Close the plain file as it is, so that it can be finished later."""
+        async with self._lock:
+            await asyncio.to_thread(self.writer.abandon)
+
+
+def _let_go_of(writer: RecordingWriter) -> None:
+    """Close a recording's plain file as it is, and remove it when it holds nothing.
+
+    Args:
+        writer: The recording's writer.
+    """
+    writer.abandon()
+    try:
+        if writer.plain_path.stat().st_size == 0:
+            writer.plain_path.unlink()
+    except OSError:
+        # Gone already, or not to be removed: nothing is lost either way.
+        return
+
 
 @dataclass(frozen=True)
 class _GameOver:
@@ -214,8 +259,13 @@ async def record_games(
     on_recorded: RecordingHandler | None = None,
     on_end_of_game: EndOfGameHandler | None = None,
     status: StatusBoard | None = None,
+    on_error: ErrorHandler | None = None,
 ) -> list[Path]:
     """Record every game until stopped; a game's timeline is waited for while the next is awaited.
+
+    A failure after a game is over (while waiting for its timeline, or closing its recording)
+    is shown and reported when it happens and stops nothing: the next game is recorded all the
+    same, and the recording left open is finished later.
 
     Args:
         game_api: The game's API.
@@ -227,11 +277,12 @@ async def record_games(
         on_end_of_game: Given each game's end-of-game stats as soon as they come, for a quick
             case before the timeline; None for nothing.
         status: Told how the recording and the timeline stand; None to tell nothing.
+        on_error: Told of a failure after a game is over; None to log it only.
 
     Returns:
-        The paths of the recordings made.
+        The paths of the recordings made and closed.
     """
-    finishing_tasks: list[asyncio.Task[Path]] = []
+    finishing_tasks: list[asyncio.Task[Path | None]] = []
     while not stop_requested.is_set():
         game_over = await _record_until_game_over(
             game_api,
@@ -245,10 +296,64 @@ async def record_games(
             break
         finishing_tasks.append(
             asyncio.create_task(
-                _finish_after_game(game_over, timings, stop_requested, on_recorded, on_end_of_game)
+                _finish_and_tell_of_a_failure(
+                    game_over,
+                    timings,
+                    stop_requested,
+                    on_recorded=on_recorded,
+                    on_end_of_game=on_end_of_game,
+                    on_error=on_error,
+                )
             )
         )
-    return list(await asyncio.gather(*finishing_tasks))
+    finished_paths = await asyncio.gather(*finishing_tasks)
+    return [recording_path for recording_path in finished_paths if recording_path is not None]
+
+
+async def _finish_and_tell_of_a_failure(
+    game_over: _GameOver,
+    timings: RecorderTimings,
+    stop_requested: asyncio.Event,
+    *,
+    on_recorded: RecordingHandler | None,
+    on_end_of_game: EndOfGameHandler | None,
+    on_error: ErrorHandler | None,
+) -> Path | None:
+    """Finish a game's recording after the game; a failure is shown at once and stops nothing.
+
+    The task this runs in is looked at again only when the recorder stops, so an error raised
+    here would show hours later, the status meanwhile saying nothing went wrong.
+
+    Args:
+        game_over: The finished game's recording.
+        timings: How long to wait for the timeline, and how often to ask.
+        stop_requested: Set to stop waiting for the timeline.
+        on_recorded: Given the closed recording.
+        on_end_of_game: Given the end-of-game stats when they come.
+        on_error: Told of the failure; None to log it only.
+
+    Returns:
+        The compressed recording's path, or None when it could not be closed.
+    """
+    recording = game_over.recording
+    try:
+        return await _finish_after_game(
+            game_over, timings, stop_requested, on_recorded, on_end_of_game
+        )
+    except Exception as error:
+        # One game's failure must not wait for the recorder's stop, nor end the other games'.
+        await recording.abandon()
+        recording.note(
+            "recording",
+            "problem",
+            f"Could not close {recording.writer.plain_path.name} ({type(error).__name__}): "
+            "it is closed later",
+        )
+        if on_error is not None:
+            on_error("closing a recording", error)
+        else:
+            logger.exception("could not close %s", recording.writer.plain_path.name)
+        return None
 
 
 async def _record_until_game_over(
@@ -276,15 +381,62 @@ async def _record_until_game_over(
     first_payload = await _wait_for_game(game_api, timings, stop_requested)
     if first_payload is None:
         return None
+    client = await connect_to_client()
     started_at = datetime.datetime.now(datetime.UTC)
     recording_path = await asyncio.to_thread(_new_recording_path, recordings_directory, started_at)
     writer = RecordingWriter(recording_path, timings.keyframe_interval_seconds)
+    recording = _SharedRecording(writer, client, status)
+    try:
+        return await _record_open_game(
+            game_api,
+            recording,
+            first_payload,
+            started_at=started_at,
+            timings=timings,
+            stop_requested=stop_requested,
+        )
+    except asyncio.CancelledError:
+        await recording.finish(REASON_RECORDING_CANCELLED)
+        raise
+    except Exception as error:
+        # Whatever starts the recorder again finds this recording closed, not held open.
+        await recording.close_after_error()
+        recording.note(
+            "recording",
+            "problem",
+            f"Recording {recording_path.name} stopped on an error ({type(error).__name__}); "
+            "it starts again by itself",
+        )
+        raise
+
+
+async def _record_open_game(
+    game_api: GameApiClient,
+    recording: _SharedRecording,
+    first_payload: JsonValue,
+    *,
+    started_at: datetime.datetime,
+    timings: RecorderTimings,
+    stop_requested: asyncio.Event,
+) -> _GameOver:
+    """Write a game into its open recording until the game is over or a stop is requested.
+
+    Args:
+        game_api: The game's API.
+        recording: The open recording, nothing written to it yet.
+        first_payload: The game's first answer.
+        started_at: When the recording started.
+        timings: How often to ask and how long to wait.
+        stop_requested: Set to stop.
+
+    Returns:
+        The finished game's recording, still open.
+    """
     await asyncio.to_thread(
-        writer.write_started, started_at, __version__, timings.poll_interval_seconds
+        recording.writer.write_started, started_at, __version__, timings.poll_interval_seconds
     )
-    recording = _SharedRecording(writer, await connect_to_client(), status)
-    logger.info("recording a game to %s", recording_path)
-    recording.note("recording", "ok", f"Recording this game to {recording_path.name}")
+    logger.info("recording a game to %s", recording.writer.plain_path)
+    recording.note("recording", "ok", f"Recording this game to {recording.writer.plain_path.name}")
     await recording.write_snapshot(first_payload)
     start_task = asyncio.create_task(
         _record_client_data_at_start(
@@ -296,17 +448,20 @@ async def _record_until_game_over(
             game_api, recording, first_payload, timings, stop_requested
         )
         game_id = await start_task
-    except asyncio.CancelledError:
+    finally:
+        # Done already unless the game's recording stopped on an error or was cancelled.
         start_task.cancel()
-        await recording.finish(REASON_RECORDING_CANCELLED)
-        raise
     return _GameOver(recording=recording, reason=reason, game_id=game_id)
 
 
 async def _wait_for_game(
     game_api: GameApiClient, timings: RecorderTimings, stop_requested: asyncio.Event
 ) -> JsonValue | None:
-    """Ask the game's API until a game answers.
+    """Ask the game's API until a game that has not ended answers.
+
+    A game that has ended and still answers is its victory screen, which the recording of that
+    game has seen out for `POST_GAME_RECORDING_SECONDS`: it is not another game, however long it
+    stays up, and starts no recording.
 
     Args:
         game_api: The game's API.
@@ -318,7 +473,8 @@ async def _wait_for_game(
     """
     while not stop_requested.is_set():
         payload = await game_api.fetch_all_game_data()
-        if isinstance(payload, dict) and isinstance(payload.get("gameData"), dict):
+        is_game_answer = isinstance(payload, dict) and isinstance(payload.get("gameData"), dict)
+        if is_game_answer and not _has_game_ended(payload):
             return payload
         await _sleep_unless_stopped(timings.idle_poll_interval_seconds, stop_requested)
     return None

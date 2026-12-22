@@ -168,3 +168,78 @@ def test_a_recording_that_ended_but_was_not_compressed_keeps_its_end(tmp_path: P
     compressed_path = close_unfinished_recording(plain_path, "closed after the engine stopped")
     records = list(iter_recording_lines(compressed_path))
     assert records[-1] == RecordingEnded(received_at_seconds=3.0, reason="game ended")
+
+
+def write_game_cut_inside_a_character(plain_path: Path) -> None:
+    """A recording a kill left cut in the middle of a two-byte character of its last line."""
+    writer = RecordingWriter(plain_path, keyframe_interval_seconds=60.0)
+    writer.write_started(started_at=STARTED_AT, recorder_version="test", poll_interval_seconds=0.5)
+    writer.write_snapshot(received_at_seconds=0.0, payload=game_state(0.0, 0))
+    writer.write_snapshot(received_at_seconds=0.5, payload=game_state(0.5, 1))
+    writer.abandon()
+    cut_line = '{"kind": "client_resource", "received_at_seconds": 1.0, "path": "/caf\u00e9'
+    with plain_path.open("ab") as plain_file:
+        plain_file.write(cut_line.encode("utf-8")[:-1])
+
+
+def test_a_recording_cut_inside_a_character_reads_up_to_the_cut(tmp_path: Path) -> None:
+    plain_path = tmp_path / "game.jsonl"
+    write_game_cut_inside_a_character(plain_path)
+    frames = list(iter_game_frames(plain_path))
+    assert [frame.payload for frame in frames] == [game_state(0.0, 0), game_state(0.5, 1)]
+
+
+def test_a_recording_cut_inside_a_character_and_compressed_as_it_is_still_reads(
+    tmp_path: Path,
+) -> None:
+    plain_path = tmp_path / "game.jsonl"
+    write_game_cut_inside_a_character(plain_path)
+    compressed_path = tmp_path / "game.jsonl.xz"
+    compressed_path.write_bytes(lzma.compress(plain_path.read_bytes()))
+    frames = list(iter_game_frames(compressed_path))
+    assert [frame.payload for frame in frames] == [game_state(0.0, 0), game_state(0.5, 1)]
+
+
+def test_a_recording_cut_inside_a_character_is_closed_with_what_it_has(tmp_path: Path) -> None:
+    plain_path = tmp_path / "game.jsonl"
+    write_game_cut_inside_a_character(plain_path)
+    compressed_path = close_unfinished_recording(plain_path, "closed after the engine stopped")
+    records = list(iter_recording_lines(compressed_path))
+    assert records[-1] == RecordingEnded(
+        received_at_seconds=0.5, reason="closed after the engine stopped"
+    )
+
+
+def test_a_character_damaged_before_the_last_line_is_an_error(tmp_path: Path) -> None:
+    plain_path = tmp_path / "game.jsonl"
+    write_game_cut_inside_a_character(plain_path)
+    with plain_path.open("ab") as plain_file:
+        plain_file.write(
+            b'\n{"kind": "recording_ended", "received_at_seconds": 2.0, "reason": "x"}\n'
+        )
+    with pytest.raises(RecordingFormatError, match=r"game\.jsonl:4"):
+        list(iter_recording_lines(plain_path))
+
+
+def test_a_compressed_recording_cut_short_is_refused_as_no_recording(tmp_path: Path) -> None:
+    whole_path = write_game(
+        tmp_path / "game.jsonl", snapshot_count=30, keyframe_interval_seconds=5.0
+    )
+    cut_path = tmp_path / "cut.jsonl.xz"
+    cut_path.write_bytes(whole_path.read_bytes()[:-40])
+    with pytest.raises(RecordingFormatError, match="cut short or damaged"):
+        list(iter_recording_lines(cut_path))
+
+
+def test_a_compressed_file_of_anything_else_is_refused_as_no_recording(tmp_path: Path) -> None:
+    garbage_path = tmp_path / "garbage.jsonl.xz"
+    garbage_path.write_bytes(b"not xz data at all, only its name says so\n" * 4)
+    with pytest.raises(RecordingFormatError, match="cut short or damaged"):
+        list(iter_recording_lines(garbage_path))
+
+
+@pytest.mark.parametrize("file_name", ["empty.jsonl", "empty.jsonl.xz"])
+def test_an_empty_file_is_refused_as_no_recording(tmp_path: Path, file_name: str) -> None:
+    (tmp_path / file_name).write_bytes(b"")
+    with pytest.raises(RecordingFormatError):
+        list(iter_recording_lines(tmp_path / file_name))

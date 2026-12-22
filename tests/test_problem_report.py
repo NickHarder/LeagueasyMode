@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Final
 
 import aiohttp
+import pytest
 
 from game_payloads import DEFAULT_PLAYERS, all_game_data
 from leagueasymode.engine import OverlayEngine
@@ -128,3 +129,38 @@ async def test_the_app_asks_for_a_report_and_nothing_else_can() -> None:
     assert (refused_status, made_status, malformed_status) == (403, 201, 400)
     assert made_body == {"report": "report-2026-10-28T21-40-00Z"}
     assert asked == [("keys stopped", {"engine": "Engine: running"})]
+
+
+@pytest.mark.parametrize(
+    "app_lines",
+    [
+        {"engine": "x" * 2001},
+        {"k" * 101: "Engine: running"},
+    ],
+)
+async def test_a_report_request_with_a_line_of_the_apps_too_long_is_refused(
+    app_lines: dict[str, str],
+) -> None:
+    asked: list[str] = []
+
+    async def make_report(note: str, _app_facts: dict[str, str]) -> str:
+        asked.append(note)
+        return "report-2026-10-28T21-40-00Z"
+
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None), poll_interval_seconds=1
+        )
+        async with serve(create_overlay_application(engine, make_report=make_report)) as url:
+            headers = {"X-LeagueasyMode-Request": "report"}
+            async with session.post(
+                url + "/report", json={"note": "too long", "app": app_lines}, headers=headers
+            ) as too_long:
+                too_long_status = too_long.status
+            longest_taken = {"k" * 100: "x" * 2000}
+            async with session.post(
+                url + "/report", json={"note": "fits", "app": longest_taken}, headers=headers
+            ) as fitting:
+                fitting_status = fitting.status
+    assert (too_long_status, fitting_status) == (400, 201)
+    assert asked == ["fits"]

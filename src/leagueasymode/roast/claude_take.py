@@ -338,10 +338,11 @@ def load_claude_take_settings(settings_path: Path) -> ClaudeTakeSettings:
         settings_path: The file.
 
     Returns:
-        The choices; off when the file is missing or cannot be read.
+        The choices; off when the file is missing or cannot be read, as one that is cut or
+        is not UTF-8.
     """
     try:
-        return ClaudeTakeSettings.model_validate_json(settings_path.read_text())
+        return ClaudeTakeSettings.model_validate_json(settings_path.read_bytes())
     except FileNotFoundError:
         return ClaudeTakeSettings()
     except (OSError, ValidationError):

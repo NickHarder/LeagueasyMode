@@ -116,10 +116,11 @@ def read_accuracy_history(history_path: Path) -> list[GameAccuracy]:
         history_path: The history file.
 
     Returns:
-        The games; none when the file is missing. A line that cannot be read is left out.
+        The games; none when the file is missing. A line that cannot be read, one that is not
+        UTF-8 among them, is left out.
     """
     try:
-        lines = history_path.read_text().splitlines()
+        lines = history_path.read_bytes().splitlines()
     except FileNotFoundError:
         return []
     games: list[GameAccuracy] = []

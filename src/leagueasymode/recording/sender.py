@@ -20,7 +20,6 @@ import asyncio
 import base64
 import json
 import logging
-import lzma
 import ssl
 import subprocess
 import sys
@@ -43,7 +42,11 @@ from leagueasymode.recording.file_format import (
     PLAIN_SUFFIX,
     RecordingFormatError,
 )
-from leagueasymode.recording.writer import close_unfinished_recording
+from leagueasymode.recording.writer import (
+    claimed_leftover,
+    close_unfinished_recording,
+    compress_recording,
+)
 
 GITHUB_API_BASE_URL: Final = "https://api.github.com"
 # The owner's private repository for the games (2026-10-28).
@@ -56,9 +59,15 @@ GAMES_FOLDER: Final = "games"
 REQUEST_TIMEOUT_SECONDS: Final = 120.0
 HTTP_CREATED: Final = 201
 HTTP_OK: Final = 200
-# The contents API's answer when the file is already there.
+# The contents API's answer when the file is already there, and when it cannot take the request.
 HTTP_UNPROCESSABLE: Final = 422
 HTTP_UNAUTHORIZED: Final = 401
+HTTP_FORBIDDEN: Final = 403
+HTTP_NOT_FOUND: Final = 404
+HTTP_TOO_MANY_REQUESTS: Final = 429
+# What GitHub's 422 says when the file is already there: a file is replaced only with its "sha".
+# A 422 for anything else (content it cannot take) has put no file there.
+ALREADY_THERE_WORDS: Final = ("sha", "wasn't supplied")
 # A recording left open this long is written by no engine: the timeline is waited for ten minutes.
 STALE_RECORDING_SECONDS: Final = 20 * 60.0
 REASON_CLOSED_LATER: Final = "closed later: the engine stopped before it closed the recording"
@@ -129,7 +138,13 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
 
     A recording is written plain and compressed when it is closed; one a crash left plain is
     never closed. Its lines are kept as they are, the reader skipping a last one cut off part
-    way. Only call this while no recording is being written.
+    way. A recording a live engine holds, this one or another, is left alone
+    (`writer.claimed_leftover`): a second engine on the same folder cuts no game in two.
+
+    The compressed file gets its name only when it is complete (`writer.compress_recording`), so
+    a stop in the middle leaves the plain file and nothing under the recording's name. A
+    compressed file found beside its plain file is made again from it: the plain file holds
+    all there is, and the other may be one cut short before this was so.
 
     Args:
         directory: The recordings' folder.
@@ -141,13 +156,21 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
         return []
     finished = []
     for plain_path in sorted(directory.glob(f"*{PLAIN_SUFFIX}")):
-        compressed_path = plain_path.with_name(plain_path.name + ".xz")
-        if compressed_path.exists():
-            continue
-        with lzma.open(compressed_path, "wb") as compressed_file:
-            compressed_file.write(plain_path.read_bytes())
-        plain_path.unlink()
-        finished.append(compressed_path)
+        with claimed_leftover(plain_path) as is_claimed:
+            if not is_claimed:
+                logger.info("left %s alone: a running engine is writing it", plain_path.name)
+                continue
+            try:
+                finished.append(compress_recording(plain_path))
+            except OSError as error:
+                # A leftover that cannot be finished now (a full disk) must not keep the engine
+                # from starting: it stays plain, whole, for the next start.
+                logger.warning(
+                    "could not finish %s (%s): left as it is",
+                    plain_path.name,
+                    type(error).__name__,
+                )
+                continue
         logger.info("finished %s, which a stop of the engine had left open", plain_path.name)
     return finished
 
@@ -177,7 +200,9 @@ def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
 
     A recording stays open after its game until the League client gives the match timeline, up to
     ten minutes; an app quit or updated in that time left it open for good, and none of the owner's
-    games was sent. One untouched for `STALE_RECORDING_SECONDS` is written by no engine any more.
+    games was sent. One untouched for `STALE_RECORDING_SECONDS` is taken to be written by no
+    engine any more, and is closed only when no live engine holds it (`writer.claimed_leftover`):
+    a game paused for longer than that stays its engine's.
 
     Args:
         directory: The recordings' folder.
@@ -196,9 +221,17 @@ def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
         try:
             if now_seconds - plain_path.stat().st_mtime < STALE_RECORDING_SECONDS:
                 continue
-            closed.append(close_unfinished_recording(plain_path, REASON_CLOSED_LATER))
-        except (OSError, RecordingFormatError):
-            logger.warning("could not close the recording %s left open", plain_path.name)
+            with claimed_leftover(plain_path) as is_claimed:
+                if not is_claimed:
+                    continue
+                closed.append(close_unfinished_recording(plain_path, REASON_CLOSED_LATER))
+        except (OSError, RecordingFormatError) as error:
+            # One file that cannot be read must not stop the round: it is named, and passed over.
+            logger.warning(
+                "the recording %s left open could not be closed (%s): passed over",
+                plain_path.name,
+                type(error).__name__,
+            )
             continue
         logger.info("closed %s, which an engine had left open", plain_path.name)
     return closed
@@ -383,6 +416,9 @@ class GameSender:
     async def _put(self, repository_path: str, file_bytes: bytes, token: str) -> None:
         """Put a file in the repository, unless it is there already.
 
+        Only a created or replaced file, and GitHub's 422 for a file already there, count as
+        there; any other answer is a refusal said as what it is.
+
         Args:
             repository_path: Its path in the repository.
             file_bytes: Its content.
@@ -411,20 +447,47 @@ class GameSender:
                 ssl=self.tls_context if self.tls_context is not None else True,
             ) as response:
                 answer_status = response.status
+                answer_message = (
+                    await _message_of(response) if answer_status == HTTP_UNPROCESSABLE else ""
+                )
         except (aiohttp.ClientError, TimeoutError) as error:
             raise SendRefusedError(
                 f"Could not reach GitHub ({type(error).__name__}): sending again later"
             ) from None
-        if answer_status in {HTTP_CREATED, HTTP_OK, HTTP_UNPROCESSABLE}:
-            return
-        if answer_status == HTTP_UNAUTHORIZED:
-            raise SendRefusedError(
-                f"GitHub refused the token (401): nothing sent to {self.repository}"
-            )
-        raise SendRefusedError(
-            f"GitHub answered {answer_status}: the token cannot write to {self.repository}, "
-            "or it does not exist"
+        is_already_there = answer_status == HTTP_UNPROCESSABLE and all(
+            words in answer_message for words in ALREADY_THERE_WORDS
         )
+        if answer_status in {HTTP_CREATED, HTTP_OK} or is_already_there:
+            return
+        raise SendRefusedError(self._refusal_text(answer_status, repository_path))
+
+    def _refusal_text(self, answer_status: int, repository_path: str) -> str:
+        """Say what an answer of GitHub's that took no file means, for the status page.
+
+        Args:
+            answer_status: The answer's HTTP status.
+            repository_path: The file's path in the repository.
+
+        Returns:
+            The line.
+        """
+        if answer_status == HTTP_UNAUTHORIZED:
+            return f"GitHub refused the token (401): nothing sent to {self.repository}"
+        if answer_status == HTTP_FORBIDDEN:
+            return (
+                f"GitHub answered 403: the token may not write to {self.repository}, "
+                "or too many requests"
+            )
+        if answer_status == HTTP_NOT_FOUND:
+            return (
+                f"GitHub answered 404: the token cannot see {self.repository}, or it does not exist"
+            )
+        if answer_status == HTTP_UNPROCESSABLE:
+            file_name = repository_path.rpartition("/")[2]
+            return f"GitHub answered 422: it would not take {file_name}; sending again later"
+        if answer_status == HTTP_TOO_MANY_REQUESTS:
+            return "GitHub answered 429: too many requests; sending again later"
+        return f"GitHub answered {answer_status}: sending again later"
 
     def _note_round(
         self, sent_count: int, withheld_count: int, total_sent: int, *, report_count: int = 0
@@ -463,6 +526,23 @@ class GameSender:
         logger.info("sending games: %s", detail)
         if self.status is not None:
             self.status.set_part("sending", state, detail)
+
+
+async def _message_of(response: aiohttp.ClientResponse) -> str:
+    """Return the message of an answer of GitHub's API.
+
+    Args:
+        response: The answer.
+
+    Returns:
+        Its `message`; empty when the answer is no JSON object, or has none.
+    """
+    try:
+        answer = await response.json(content_type=None)
+    except ValueError:
+        return ""
+    message = answer.get("message") if isinstance(answer, dict) else None
+    return message if isinstance(message, str) else ""
 
 
 def _read_sent_log(log_path: Path) -> SentLog:

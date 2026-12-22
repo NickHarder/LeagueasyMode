@@ -316,3 +316,18 @@ def test_a_patch_with_its_own_growth_keeps_it() -> None:
     stats = PatchStats.from_data_dragon("16.19.1", FIXTURE_FILES)
     assert stats is not None
     assert stats.growth_version is None
+
+
+async def test_a_patch_that_cannot_be_kept_on_disk_is_still_used(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A folder under a regular file fails like a full or read-only disk does: with an OSError.
+    blocking_file = tmp_path / "not-a-folder"
+    blocking_file.write_text("in the way")
+    store = PatchStatsStore(blocking_file / "patch-data")
+    requested_paths: list[str] = []
+    async with data_dragon_client(requested_paths) as client:
+        stats = await load_patch_stats(client, store, "16.19.712.1234")
+    assert stats is not None
+    assert stats.version == "16.19.1"
+    assert "could not keep patch 16.19.1's stats on disk (NotADirectoryError)" in caplog.text
