@@ -13,11 +13,10 @@ from leagueasymode.doctor import examine_recordings
 from leagueasymode.engine_status import StatusBoard
 from leagueasymode.finished_games import recordings_in
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH
+from leagueasymode.match_history import ListedGame, games_on_page
 from leagueasymode.missed_games import (
     REASON_FETCHED,
-    ListedGame,
     fetched_stems,
-    games_on_page,
     missed_game_stem,
     missed_games,
     recorded_game_ids,

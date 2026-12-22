@@ -21,8 +21,16 @@ from leagueasymode.league_client import ClientCredentials
 from leagueasymode.missed_games import MissedGamesTimings
 from leagueasymode.recording.sending_retries import RETRY_TIMINGS, RetryTimings
 from local_servers import serve, unused_local_url
-from match_history_client import PlayedGame, StandInLeagueClient, history_identities, time_zone
+from match_history_client import (
+    OWN_PUUID,
+    PlayedGame,
+    StandInLeagueClient,
+    history_identities,
+    puuid_of_player,
+    time_zone,
+)
 from test_engine_status import part_of
+from test_match_history import recording_of
 from test_sender import REPOSITORY, TOKEN, FakeGitHub, write_games
 from test_sending_retries import GitHubThatRefuses, HandClock
 
@@ -141,6 +149,51 @@ async def test_three_games_played_without_the_app_arrive_anonymized_and_only_onc
         assert part_of(second_status, "sending")[1].startswith("Nothing new to send; 4 sent")
         assert not [path for path in client.asked_paths if "/v1/games/" in path]
     assert json.loads((recordings / "sent-games.json").read_text())["sent"] == [RECORDED_NAME]
+
+
+async def test_a_game_the_client_lists_no_more_arrives_too_when_a_recording_names_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "MISSED_GAMES_TIMINGS", FAST_TIMINGS)
+    recordings = tmp_path / "recordings"
+    [first, older, gone] = [
+        PlayedGame(5200000001 + days, RECORDED.created_at - datetime.timedelta(days=10 - days))
+        for days in (0, 3, 6)
+    ]
+    strangers_game = PlayedGame(6000000001, older.created_at + datetime.timedelta(hours=1))
+    recording_of(recordings, first, {}).close()
+    # What was looked up when the last recorded game started: the player's games, and another's.
+    lists = {puuid_of_player(2): [strangers_game], OWN_PUUID: [gone, older, first]}
+    recording_of(recordings, RECORDED, lists).close()
+    # The client lists the latest four alone, and answers for an older one by its id.
+    client = StandInLeagueClient(
+        [*reversed(MISSED), RECORDED, older, first, strangers_game], window_game_count=4
+    )
+    github = FakeGitHub()
+    async with (
+        serve(client.application()) as client_url,
+        serve(github.application()) as github_url,
+    ):
+        settings = settings_for(tmp_path, client_url, github_url, records=True)
+        async with running_app(settings) as app:
+            status = await app.status_when(
+                lambda status: "6 sent in all" in part_of(status, "sending")[1]
+            )
+    state, detail = part_of(status, "missed")
+    assert state == "waiting"
+    assert detail == (
+        "Fetched 4 games played without the app; the League client did not give 1 more:"
+        " asked for again later"
+    )
+    assert part_of(status, "errors") == ("waiting", "None so far")
+    older_copy = f"missed-games/missed-{older.created_at:%Y-%m-%dT%H-%M-%SZ}-anonymized.jsonl.xz"
+    assert [name for name in github.puts if name.startswith("missed-games/")] == [
+        older_copy,
+        *MISSED_COPIES,
+    ]
+    copy_text = lzma.decompress(github.puts[older_copy]).decode()
+    identities = [*history_identities(), str(older.game_id)]
+    assert not [identity for identity in identities if identity in copy_text]
 
 
 async def test_the_games_missed_arrive_by_themselves_after_github_refused_some_rounds(

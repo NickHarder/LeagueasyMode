@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T19:43:53Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T21:15:54Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -22,6 +22,8 @@ sources:
     resource: ../../src/leagueasymode/recording/resend.py
   - id: missed-games
     resource: ../../src/leagueasymode/missed_games.py
+  - id: match-history
+    resource: ../../src/leagueasymode/match_history.py
   - id: writer
     resource: ../../src/leagueasymode/recording/writer.py
   - id: doctor
@@ -197,7 +199,8 @@ recordings.[^writer]
   at most the latest 80 are kept, so that past timelines do not pile up over a long session). After the game: the end-of-game stats, then the match timeline
   every 15 seconds for up to 10 minutes, and the game's details once the timeline has come. The
   scoring finds this game's timeline and details by the session's game id, never a past game's. A path
-  the client does not have is skipped. Without the client, the game is recorded alone.
+  the client does not have is skipped; where the engine's log names a path, a player's PUUID in it is
+  `<player>`. Without the client, the game is recorded alone.
 
 Both are HTTPS. The connection trusts Riot's "LoL Game Engineering Certificate Authority" root and
 nothing else, and does not check the host name, since both listen only on 127.0.0.1.[^riot-tls]
@@ -212,13 +215,25 @@ the app starts, fetches the missing games from there by itself (the owner, 2026-
 should upload games even if it wasn't active as soon as I come back / start it back up"). It does so
 whenever it records (`LEAGUEASYMODE_RECORD_WHILE_RUNNING`); `leagueasymode record` does not.[^missed-games]
 
-**Not yet seen working with a real League client.** It was built against the answers in the owner's
-47 recordings and a stand-in client made in their shape. The list of games by PUUID, the game's own
-answer and its timeline are in those recordings. Four things are not, and are taken on trust:
-`/lol-summoner/v1/current-summoner`, which gives the PUUID; the same list with `current-summoner` in
-the PUUID's place, asked for when the first gives none; the list's pages after the first; and how
-far back the list goes. An answer in another shape fetches nothing, says so on the status page, and
-is asked for again later.
+**Seen working once, on the owner's Mac** (2026-12-22, build 270): the status page said "Fetched 21
+games played without the app since 27 October; the League client lists no game before 14 December",
+and all 21 reached the recordings repository, each with its ten players and its timeline. What is
+known since then of the client's match history, and what is not:
+
+| What | How it is known |
+|---|---|
+| The player's list, a listed game's own answer and its timeline come | Seen that day |
+| A list comes by a player's PUUID | Seen in the recorded games, which ask for it while a game runs; not known of that day |
+| The client says who is signed in, with a PUUID (`/lol-summoner/v1/current-summoner`) | Not known: held against a stand-in, build 270's line reads the same with one and without, and no recording holds that answer |
+| The list held the latest 21 games, and the page after the first brought no other | Seen that day, once |
+| The client ignores the indices a page is asked for by, and lists a window of about 20 games | Reported by other developers; what was seen fits it |
+| It still answers for a game that has left the list, and gives its timeline, by the game's id | Reported by other developers; not seen |
+| The list comes with `current-summoner` in the PUUID's place, as it is asked for when the client gives no PUUID | Not known: that day's list came by this name or by the PUUID |
+
+**So a game played without the app is lost once some 20 newer ones were played**, unless its id is
+known, and the client says who is signed in: without a PUUID no game is asked for by its id alone,
+and the status page says so ("On the status page", below). An answer in another shape fetches
+nothing, says so on the status page, and is asked for again later.
 
 **When.** Once a minute it looks whether the client runs, and catches up once with each start of the
 client, never while anything listens on the game's port. A game that starts in the middle stops it
@@ -236,6 +251,47 @@ first recording is fetched; for a player without a recording, none older than th
 looked. The list is read 20 games at a time until a page brings nothing new or is older than that,
 and at most 200 games are fetched at once.
 
+**Games the client lists no more** are asked for by their ids, where those are known, and all that is
+said here holds for them as for the others. The ids come from two places:[^match-history]
+
+- **The client's own list, seen before.** Each game it lists is written down before anything else is
+  asked: its id, its creation and its length, in `known-games.json`. So a game is not lost that was
+  not fetched while it was listed: the app was closed or a game began in the middle, more were missed
+  than are fetched at once, or the client refused it.
+- **The raw recordings.** At the start of each recorded game the last 20 games of all ten players are
+  asked for ("What is asked, and when", above), the player's own among them. A game played without
+  the app is named there if one of the next 20 or so was recorded, and the client gave the list
+  then: 45 of the 47 recordings hold the owner's (one of the others holds no list, one only
+  other players').
+
+Only lists asked for by the PUUID that the client gives for the player signed in count, never
+another player's. When it gives none, no game is asked for by its id alone. If its list ends after
+the first recording, so that there may be older ones, the same client is then asked again after 1,
+2, 4 and 8 minutes, for it may be still starting; after the fifth time it is let be until the next
+start of the client or the app. The status page says so, and the engine's log with which HTTP
+status. A game named by neither is out of reach.
+
+The recordings are looked through after the client gave its list, one at a time, each no further than
+the player's list, and not during a game. Each is read once, and again only if its size or time has
+changed; `known-games.json` says which were. Measured on 2026-12-22 in the cloud, not on the Mac, over
+the 47 recordings (20 MB, 275 MB unpacked): 1.0 second in all the first time, 22 ms for the usual
+recording and 71 for the slowest, then 3 ms at the next start. The event loop, which serves the
+overlay, was never late by more than 3 ms for it. The owner's lists in those recordings name 66 games
+since the first recording, 25 of them never recorded, from 2026-10-28 to 2026-11-14.
+
+How far back the client answers by id is not known, so such a game is given up once it has not come
+five times, whatever the reason. If the client says each time that it has no such game (a 404), that
+takes some two hours of the same client running, however many the games. With any other answer, or
+none, a catch-up stops after five of them, so it takes about one catch-up for each game, an hour
+apart at most: some 18 hours for 21 games. Which of the two the client gives is not known. Each
+start of the client or of the app is a catch-up too, so five starts can use the five tries up. The
+tries are counted in `catch-up.json` and so over any number of starts, apart from those made while
+the game was listed, so that one refused often then has all five to come. Fewer could lose a game to
+one bad evening of Riot's servers; asking without end would leave the status page waiting for good.
+`MOST_TRIES_BY_ID` in the code changes it. The status page says how many games were given up, and
+the engine's log which, and with what HTTP status the client refused each the last time, or that no
+answer came, so that a real refusal can be told from a failure.
+
 Held on 2026-12-22 against the 47 recordings, the 45 with their own game's answer were all taken for
 recorded, and with its own recording left out exactly that game was missed in 44 of the 45 (the other
 was recorded in two parts). The id matters when the list does not hold the next game, not yet or
@@ -246,23 +302,35 @@ too. The history lists every mode, so Practice Tool games, custom games and rema
 well: their `gameType`, `gameMode` and length say so. And the player is whoever is signed in to the
 client: with another account signed in, a second one of the owner's or a guest's, that account's
 games since the first recording here are fetched and sent too, wherever they were played, and
-nothing in a copy sent or on the status page says that they are of another account.
+nothing in a copy sent or on the status page says that they are of another account. Of a guest who
+was in games recorded here, those are not only the 21 or so that the client lists: the recordings
+hold that player's lists as well, each naming up to 21 games more.
 
 **How gently.** One question at a time, at least a second apart: one for each 20 games of the list,
-two for each missed game, the latest game first. What the client does not give is left for a later
-try, after 10 minutes (a minute when it gave no list at all), then twice as long each time, up to an
-hour; a game that did not come is asked for after those that did not less often. After five games in
-a row whose answer does not come it stops asking for that time. A game is kept without its timeline
-once the client has said twice that it has none, or has not given it five times in all: an answer
-too late, an error of the client's own and a connection broken off do not say that there is none.
+two for each missed game, those the client lists before the older ones, and of each the latest
+first. What the client does not give is left for a later try, after 10 minutes (a minute when it
+gave no list at all, or did not say who is signed in), then twice as long each time, up to an hour;
+a game that did not come is asked for after those that did not less often. After five listed games
+in a row whose answer does not come it asks for no more of these that time, and likewise for the
+older ones, so that neither kind holds up the other; a 404 for a game asked for by its id alone does
+not count there, for the client answers, and only the game is gone. A game is kept without its
+timeline once the client has said twice that it has none, or has not given it five times in all: an
+answer too late, an error of the client's own and a connection broken off do not say that there is
+none.
 
 **What is kept.** A file a game in `missed-games/`, a folder of its own in the recordings' folder:
 `missed-<gameCreation in UTC>.jsonl.xz`, in the format above, written whole or not at all. It has
 four lines: the start, which is the game's `gameCreation`; the game's answer
 (`/lol-match-history/v1/games/<id>`); its timeline (`/lol-match-history/v1/game-timelines/<id>`);
-and the end, which says it was fetched. Two small files lie beside them: `sent-games.json`, what was
-sent of these, and `catch-up.json`, since when a player without recordings is looked after and what
-the client did not give of which game.
+and the end, which says it was fetched. Three small files lie beside them: `sent-games.json`, what
+was sent of these; `catch-up.json`, since when a player without recordings is looked after and what
+the client did not give of which game; and `known-games.json`, the games seen in a list of the
+player's, who is named there by a digest of the PUUID alone. The last is a file of its own because a
+build that does not know a field of `catch-up.json` takes the whole of it for empty. An older build
+leaves `known-games.json` alone, and this one keeps in it what a newer build adds: a field of the
+file, of a player, of a game or of a recording read (until that recording changes and is read
+again), and a game in another wording. A player's part that cannot be read hides no other player's,
+and is written anew once games of that player are known. None of the three leaves the Mac.
 
 | A fetched game has | It does not have |
 |---|---|
@@ -279,9 +347,14 @@ prints `?` for the mode, the map and the patch, which it looks for in the live a
 
 **On the status page** "Missed games" says what it waits for, how many games were fetched and since
 when, or what the client did not give. If the client's list ends after the first recording, it says
-so: "the League client lists no game before 4 November". The games before that are out of reach. A
-listed game whose id, creation or length is not worded as in the recordings cannot be fetched: the
-part is a problem then, "1 game in the League client's list could not be read", until it can be.
+so: "the League client lists no game before 4 November". Of the games before that only those whose
+ids are known can be fetched; "older games are not asked for, as the client does not say who is
+signed in" means that none can, and "3 older games asked for by their ids did not come, and are
+asked for no more", that these were given up. "No game was played without the app" means that none
+is known; "Fetched no game played without the app", that there was one the client did not give by
+its id, or may have been one that could not be read. A listed game whose id, creation or length is
+not worded as in the recordings cannot be fetched: the part is a problem then, "1 game in the League
+client's list could not be read", until it can be.
 
 # Anonymized copies
 
@@ -481,6 +554,7 @@ in the middle.
 [^sending-retries]: `src/leagueasymode/recording/sending_retries.py`
 [^resend]: `src/leagueasymode/recording/resend.py`
 [^missed-games]: `src/leagueasymode/missed_games.py`
+[^match-history]: `src/leagueasymode/match_history.py`
 [^writer]: `src/leagueasymode/recording/writer.py`
 [^doctor]: `src/leagueasymode/doctor.py`
 [^objective-rules-check]: `src/leagueasymode/objective_rules_check.py`

@@ -105,6 +105,25 @@ def test_a_recording_cut_off_mid_line_reads_up_to_the_cut(tmp_path: Path) -> Non
     assert [frame.payload for frame in frames] == [game_state(0.0, 0), game_state(0.5, 1)]
 
 
+def test_only_the_lines_that_hold_a_text_are_read_when_one_is_given(tmp_path: Path) -> None:
+    writer = RecordingWriter(tmp_path / "game.jsonl")
+    writer.write_started(STARTED_AT, "0.1.0", 0.5)
+    writer.write_client_resource(0.1, "/one", {"wanted": 1})
+    writer.write_client_resource(0.2, "/two", {"wanted": 2})
+    writer.abandon()
+    # A line damaged in the middle is not looked at, and a last one cut off is skipped.
+    with writer.plain_path.open("ab") as plain_file:
+        plain_file.write(b'{"kind": damaged}\n')
+        plain_file.write(b'{"kind":"client_resource","received_at_seconds":0.3,"path":"/two')
+    held = list(iter_recording_lines(writer.plain_path, holding=b'"/two'))
+    assert held == [ClientResource(received_at_seconds=0.2, path="/two", payload={"wanted": 2})]
+    # A file that is no recording is refused all the same.
+    not_a_recording = tmp_path / "notes.jsonl"
+    not_a_recording.write_text('{"path": "/two"}\n')
+    with pytest.raises(RecordingFormatError):
+        list(iter_recording_lines(not_a_recording, holding=b'"/two'))
+
+
 def test_a_file_that_is_not_a_recording_is_refused(tmp_path: Path) -> None:
     not_a_recording = tmp_path / "notes.jsonl"
     not_a_recording.write_text('{"hello": "world"}\n')
