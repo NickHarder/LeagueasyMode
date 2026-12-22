@@ -219,11 +219,13 @@ def test_their_damage_mix_is_scored_against_the_damage_they_dealt(
     assert shown_share > 0.25
     score = score_damage_mix(game, fixture_patch_stats())
     assert score is not None
-    assert (score.estimator, score.sample_count) == ("damage mix (theirs)", 16)
+    # One sample, not one for each of the 16 minutes: all are held against the whole game's damage,
+    # so a long game counts no more than a short one in the accuracy history.
+    assert (score.estimator, score.sample_count) == ("damage mix (theirs)", 1)
     # They dealt a quarter of it as physical damage, and the same share was shown every minute.
     assert score.value == pytest.approx((shown_share - 0.25) * 100)
     assert score.describe() == (
-        f"damage mix (theirs): 16 minutes, {score.value:.0f} points off on average"
+        f"damage mix (theirs): {score.value:.0f} points off on average over the game"
     )
     assert score in score_game(game, fixture_patch_stats())
 

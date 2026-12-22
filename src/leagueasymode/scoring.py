@@ -215,9 +215,7 @@ SCORE_DESCRIPTIONS: Final = {
     "mean_absolute_percent_error": (
         "{estimator}: {sample_count} moments, {value:.1f}% off on average"
     ),
-    "mean_absolute_error_points": (
-        "{estimator}: {sample_count} minutes, {value:.0f} points off on average"
-    ),
+    "mean_absolute_error_points": "{estimator}: {value:.0f} points off on average over the game",
     "mean_absolute_error_gold": (
         "{estimator}: {sample_count} player-minutes, {value:.0f} gold off on average"
     ),
@@ -594,7 +592,8 @@ def score_damage_mix(game: RecordedGame, patch_stats: PatchStats | None) -> Esti
     Returns:
         How many percentage points the physical share shown each minute was from the one of the
         damage they dealt to champions over the whole game, on average; None when the details hold
-        no damage of theirs or no share was shown. True damage is in neither share.
+        no damage of theirs or no share was shown. True damage is in neither share. The game is one
+        sample however long it was, since every minute is held against the same truth.
     """
     details = _game_details(game)
     if details is None or not game.minute_snapshots:
@@ -617,7 +616,7 @@ def score_damage_mix(game: RecordedGame, patch_stats: PatchStats | None) -> Esti
     dealt_share = physical_damage / damage
     return EstimatorScore(
         estimator="damage mix (theirs)",
-        sample_count=len(shown_shares),
+        sample_count=1,
         value=sum(abs(share - dealt_share) for share in shown_shares) / len(shown_shares) * PERCENT,
         measure="mean_absolute_error_points",
     )
