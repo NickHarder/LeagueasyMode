@@ -29,10 +29,17 @@ everyone; a PUUID, a token and a long number are, as Riot's words hold no player
 known yet may be called `id` as an item's is. A player called like a champion is not searched for at
 all, as nothing tells the two apart in a text: their name is replaced where names are written, and
 only there.
+
+The recording is read several times: to find the identities, then to write the copy. One still being
+written is read as it stood at the start (`_as_it_stands`), so that no line reaches the copy which
+the readings that find the identities did not see.
 """
 
+import contextlib
 import logging
 import re
+import shutil
+import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,6 +52,7 @@ from leagueasymode.recording.file_format import (
     PLAIN_SUFFIX,
     ClientResource,
     RecordingEnded,
+    RecordingFormatError,
     RecordingLine,
     RecordingStarted,
     SnapshotDelta,
@@ -438,6 +446,9 @@ def anonymize_recording(
 ) -> Path:
     """Write an anonymized copy of a recording, compressed, and return its path.
 
+    A recording still being written is copied as it stands when this is called: what its recorder
+    adds meanwhile, and its being closed, change nothing.
+
     A copy is made in a thread that nothing outside can end: `is_stop_requested` is asked before
     each line of the recording, each time it is read, so that an engine asked to stop does
     not live on until the copy is made.
@@ -476,29 +487,61 @@ def anonymize_recording(
             f"the copy would be written over {source_path.name}, the recording it is made from;"
             " give it another name"
         )
-    if is_anonymized_copy(source_path, is_stop_requested):
-        raise AlreadyAnonymizedError(
-            f"{source_path.name} is already an anonymized copy;"
-            " anonymize the recording it was made from"
-        )
-    identity_map = collect_identities(source_path, is_stop_requested)
-    # The writer appends. What an interrupted run left at the destination is not part of this
-    # copy, so it is removed, not continued.
-    destination_plain_path.unlink(missing_ok=True)
-    writer = RecordingWriter(destination_plain_path)
-    try:
-        _write_anonymized_lines(
-            _lines_until_stopped(source_path, is_stop_requested),
-            source_path,
-            writer,
-            identity_map,
-            is_strict=is_strict,
-        )
-    except (IdentityLeakError, CopyStoppedError):
-        writer.abandon()
-        destination_plain_path.unlink()
-        raise
+    with _as_it_stands(source_path) as standing_path:
+        if is_anonymized_copy(standing_path, is_stop_requested):
+            raise AlreadyAnonymizedError(
+                f"{source_path.name} is already an anonymized copy;"
+                " anonymize the recording it was made from"
+            )
+        identity_map = collect_identities(standing_path, is_stop_requested)
+        # The writer appends. What an interrupted run left at the destination is not part of this
+        # copy, so it is removed, not continued.
+        destination_plain_path.unlink(missing_ok=True)
+        writer = RecordingWriter(destination_plain_path)
+        try:
+            _write_anonymized_lines(
+                _lines_until_stopped(standing_path, is_stop_requested),
+                standing_path,
+                writer,
+                identity_map,
+                is_strict=is_strict,
+            )
+        except (IdentityLeakError, CopyStoppedError):
+            writer.abandon()
+            destination_plain_path.unlink()
+            raise
     return writer.close()
+
+
+@contextlib.contextmanager
+def _as_it_stands(recording_path: Path) -> Iterator[Path]:
+    """Give a file that holds a recording as it is now, whatever happens to the recording meanwhile.
+
+    A compressed recording is complete, and is that file itself. A plain one may still be written:
+    it is copied, in one go, to a folder of its own that is removed at the end.
+
+    Args:
+        recording_path: The recording.
+
+    Yields:
+        The file to read, in the place of the recording.
+
+    Raises:
+        RecordingFormatError: What was read in the block is no recording; the message names the
+            recording, not the file read for it.
+        OSError: The recording cannot be read, or there is no room for a second one.
+    """
+    if recording_path.name.endswith(COMPRESSED_SUFFIX):
+        yield recording_path
+        return
+    with tempfile.TemporaryDirectory(prefix="leagueasymode-anonymize-") as temporary_directory:
+        standing_path = Path(temporary_directory) / recording_path.name
+        shutil.copyfile(recording_path, standing_path)
+        try:
+            yield standing_path
+        except RecordingFormatError as error:
+            message = str(error).replace(str(standing_path), str(recording_path))
+            raise RecordingFormatError(message) from error
 
 
 def _compressed_path_of(plain_path: Path) -> Path:

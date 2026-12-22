@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, and how a copy is anonymized before it may enter the repository.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:06:26Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:07:27Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -165,6 +165,8 @@ A recording holds other players' names, so only an anonymized copy is committed:
   problem report do not (`is_strict=False`): the copy keeps it, and the log gives only the pointer,
   never the name (the owner, 2026-10-29: "i dont care about player names being anonmized tbh").
   A new field holding a name still belongs in `anonymize.py`.
+- A game still being recorded, as in a problem report, is copied as it stands when the copy starts:
+  a line the recorder adds meanwhile is not in it.
 
 `recordings/` and `*.lgrec` are in `.gitignore`.
 

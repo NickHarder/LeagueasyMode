@@ -1,6 +1,7 @@
 """Problem reports: one click on the Mac sends what is needed to find what went wrong."""
 
 import datetime
+import itertools
 import json
 import lzma
 from pathlib import Path
@@ -22,7 +23,13 @@ from leagueasymode.problem_report import (
 )
 from leagueasymode.recording.anonymize import anonymize_recording
 from local_servers import serve, unused_local_url
-from test_anonymize import identity_strings, write_source_recording
+from test_anonymize import (
+    LATE_IDENTITIES,
+    identity_strings,
+    late_line,
+    plain_recording,
+    write_source_recording,
+)
 
 NOW: Final = datetime.datetime(2026, 10, 28, 21, 40, tzinfo=datetime.UTC)
 SHADOW_STEP: Final = DEFAULT_PLAYERS[7]
@@ -123,6 +130,37 @@ def test_a_report_made_while_the_engine_stops_goes_without_its_game(
     assert [record.getMessage() for record in caplog.records] == [
         "left the game out of the report: the engine was asked to stop"
     ]
+
+
+def test_a_report_made_while_the_game_is_recorded_holds_no_name_added_meanwhile(
+    tmp_path: Path,
+) -> None:
+    recordings = tmp_path / "recordings"
+    plain_path = plain_recording(recordings)
+    line_count = len(plain_path.read_bytes().splitlines())
+    questions = itertools.count()
+
+    def add_a_line_while_the_copy_is_written() -> bool:
+        # The passes that find the identities come first; from the fourth on, any line will do.
+        if next(questions) == 4 * line_count:
+            with plain_path.open("a", encoding="utf-8") as recording_file:
+                recording_file.write(late_line())
+        return False
+
+    report_directory = make_problem_report(
+        recordings_directory=recordings,
+        note="",
+        app_facts={},
+        status_report=StatusBoard(home_directory=tmp_path).report(),
+        engine_log=None,
+        identities=set(),
+        home_directory=tmp_path,
+        now=NOW,
+        is_stop_requested=add_a_line_while_the_copy_is_written,
+    )
+    assert "Late Heron" in plain_path.read_text()
+    game_text = lzma.decompress((report_directory / "game-so-far.jsonl.xz").read_bytes()).decode()
+    assert not [identity for identity in LATE_IDENTITIES if identity in game_text]
 
 
 def test_a_copy_lying_among_the_recordings_is_left_out_of_a_report_for_what_it_is(

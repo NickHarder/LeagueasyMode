@@ -31,9 +31,9 @@ from leagueasymode.recording.anonymize import (
     anonymize_recording,
     is_anonymized_copy,
 )
-from leagueasymode.recording.file_format import ClientResource
+from leagueasymode.recording.file_format import ClientResource, RecordingFormatError
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
-from leagueasymode.recording.writer import RecordingWriter
+from leagueasymode.recording.writer import RecordingWriter, compress_recording
 from synthetic_recordings import (
     CHAMPION_FILE_PATH,
     CHAMPION_SUMMARY_PATH,
@@ -660,6 +660,89 @@ def test_a_stop_ends_the_copy_at_whatever_line_it_is(tmp_path: Path) -> None:
             break
     # Asked at each line of the pass that writes the copy, and of each pass before it.
     assert questions_asked >= 4 * line_count
+
+
+def plain_recording(directory: Path) -> Path:
+    """A raw recording as it is while it is written: not compressed, in its own folder."""
+    directory.mkdir()
+    compressed_path = write_raw_recording(directory)
+    plain_path = directory / "game.jsonl"
+    plain_path.write_bytes(lzma.decompress(compressed_path.read_bytes()))
+    compressed_path.unlink()
+    return plain_path
+
+
+def late_line() -> str:
+    """A line the recorder adds while a copy is made: identities nothing before it holds."""
+    answer = ClientResource(
+        received_at_seconds=906.0,
+        path="/lol-test/v1/late",
+        payload={"gameName": "Late Heron", "puuid": "raw-puuid-late", "gameId": 7399999999},
+    )
+    return answer.model_dump_json() + "\n"
+
+
+LATE_IDENTITIES: Final = ("Late Heron", "raw-puuid-late", "7399999999")
+
+
+@pytest.mark.parametrize("is_strict", [True, False])
+def test_what_the_recorder_adds_while_a_copy_is_made_is_never_copied_as_it_is(
+    tmp_path: Path, *, is_strict: bool
+) -> None:
+    # The recording is read several times, to find the identities and then to write the copy. A
+    # line added between the two was copied with its names and numbers, and the leak search, which
+    # knows what the first reading found, passed it, strict or not.
+    source_path = plain_recording(tmp_path / "recordings")
+    recorded_bytes = source_path.read_bytes()
+    copies_with_an_identity: list[int] = []
+    for question_of_the_addition in itertools.count():
+        source_path.write_bytes(recorded_bytes)
+        questions = itertools.count()
+
+        def add_a_line_at_one_question() -> bool:
+            if next(questions) == question_of_the_addition:  # noqa: B023  called before the loop goes on
+                with source_path.open("a", encoding="utf-8") as recording_file:
+                    recording_file.write(late_line())
+            return False
+
+        copy_path = anonymize_recording(
+            source_path,
+            tmp_path / "copy.jsonl",
+            is_strict=is_strict,
+            is_stop_requested=add_a_line_at_one_question,
+        )
+        copy_text = recording_text(copy_path)
+        if any(identity in copy_text for identity in LATE_IDENTITIES):
+            copies_with_an_identity.append(question_of_the_addition)
+        if source_path.read_bytes() == recorded_bytes:
+            break
+    assert copies_with_an_identity == []
+
+
+def test_a_recording_closed_while_a_copy_is_made_is_copied_all_the_same(tmp_path: Path) -> None:
+    # Closing it compresses it and removes the plain file the copy is made from.
+    source_path = plain_recording(tmp_path / "recordings")
+    questions = itertools.count()
+
+    def close_it_after_the_first_line() -> bool:
+        if next(questions) == 1:
+            compress_recording(source_path)
+        return False
+
+    copy_path = anonymize_recording(
+        source_path, tmp_path / "copy.jsonl", is_stop_requested=close_it_after_the_first_line
+    )
+    assert not source_path.exists()
+    assert len(list(iter_game_frames(copy_path))) == 3
+
+
+def test_an_error_in_a_plain_recording_names_the_recording(tmp_path: Path) -> None:
+    source_path = plain_recording(tmp_path / "recordings")
+    first_line = source_path.read_bytes().splitlines(keepends=True)[0]
+    source_path.write_bytes(first_line + b"junk\n" + first_line)
+    with pytest.raises(RecordingFormatError) as raised:
+        anonymize_recording(source_path, tmp_path / "copy.jsonl")
+    assert str(raised.value) == f"{source_path}:2 is not a recording line"
 
 
 @pytest.mark.parametrize("source_name", ["game.jsonl", "game.jsonl.xz"])
