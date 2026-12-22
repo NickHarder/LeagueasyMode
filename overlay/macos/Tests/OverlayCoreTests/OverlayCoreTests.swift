@@ -1019,3 +1019,69 @@ final class UpdateTargetTests: XCTestCase {
         )
     }
 }
+
+final class UpdateReplacementTests: XCTestCase {
+    func testAReadyBuildReplacesTheAppWhenNoGameRunsAndNoOtherInstallHasIt() {
+        XCTAssertEqual(
+            UpdateReplacement.decision(
+                isGameRunning: false, isAnotherInstallInProgress: false, isDownloadFinished: true,
+                wasConfirmedByPlayer: false
+            ),
+            .replaceNow
+        )
+    }
+
+    func testAnAutomaticInstallWaitsWhenAGameStartedDuringItsDownload() {
+        // The owner's game of 2026-10-29 22:02: the check before the download saw no game.
+        XCTAssertEqual(
+            UpdateReplacement.decision(
+                isGameRunning: true, isAnotherInstallInProgress: false, isDownloadFinished: true,
+                wasConfirmedByPlayer: false
+            ),
+            .waitUntilLater
+        )
+    }
+
+    func testAnInstallThePlayerConfirmedReplacesTheAppDuringAGame() {
+        // The menu's question says "A game keeps running"; the player agreed to it.
+        XCTAssertEqual(
+            UpdateReplacement.decision(
+                isGameRunning: true, isAnotherInstallInProgress: false, isDownloadFinished: true,
+                wasConfirmedByPlayer: true
+            ),
+            .replaceNow
+        )
+    }
+
+    func testASecondInstallIsRefusedWhateverElseHolds() {
+        for isGameRunning in [false, true] {
+            for isDownloadFinished in [false, true] {
+                for wasConfirmedByPlayer in [false, true] {
+                    XCTAssertEqual(
+                        UpdateReplacement.decision(
+                            isGameRunning: isGameRunning, isAnotherInstallInProgress: true,
+                            isDownloadFinished: isDownloadFinished, wasConfirmedByPlayer: wasConfirmedByPlayer
+                        ),
+                        .refuse
+                    )
+                }
+            }
+        }
+    }
+
+    func testABuildNotYetDownloadedReplacesNothing() {
+        for wasConfirmedByPlayer in [false, true] {
+            XCTAssertEqual(
+                UpdateReplacement.decision(
+                    isGameRunning: false, isAnotherInstallInProgress: false, isDownloadFinished: false,
+                    wasConfirmedByPlayer: wasConfirmedByPlayer
+                ),
+                .waitUntilLater
+            )
+        }
+    }
+
+    func testTheMenuSaysABuildWaitsForTheGame() {
+        XCTAssertEqual(UpdateReplacement.waitingText(buildNumber: 230), "Update: build 230 waits until the game is over")
+    }
+}

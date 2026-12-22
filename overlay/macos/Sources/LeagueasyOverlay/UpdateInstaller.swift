@@ -3,8 +3,9 @@ import OverlayCore
 
 /// Puts a build CI published (`BuildUpdateCheck`) in place of the running app: it downloads the
 /// zip and its checksum, checks one against the other, unpacks the app, checks it is LeagueasyMode
-/// and that its signature holds, and replaces the running app with it. The app then starts the new
-/// one and quits.
+/// and that its signature holds, and replaces the running app with it, once the app has said again,
+/// with the build ready, that it may (`UpdateReplacement`). The app then starts the new one and
+/// quits.
 ///
 /// A file the app downloads itself is not marked as from the internet, so the new build opens
 /// without macOS's "Open Anyway".
@@ -16,6 +17,10 @@ enum UpdateInstaller {
         case notTheApp
         case notWritable
         case tool(name: String, exitStatus: Int32)
+        /// A game started while the build was downloaded; nothing was replaced.
+        case waitsForTheGame
+        /// Another install already has the app; nothing was replaced.
+        case anotherInstall
 
         var errorDescription: String? {
             switch self {
@@ -26,6 +31,8 @@ enum UpdateInstaller {
                 "the app's folder cannot be written: move LeagueasyMode to Applications with Finder, "
                     + "or download it from the release page"
             case let .tool(name, exitStatus): "\(name) failed (exit \(exitStatus))"
+            case .waitsForTheGame: "a game started; it is installed once the game is over"
+            case .anotherInstall: "another install is already running"
             }
         }
     }
@@ -36,9 +43,15 @@ enum UpdateInstaller {
     ///   - build: The build.
     ///   - appURL: Where the build goes: the running app, which it replaces, or Applications'
     ///     LeagueasyMode.app for an app run from macOS's read-only copy, which may not be there yet.
+    ///   - replaceDecision: Asked on the main actor once the build is downloaded, checked and
+    ///     unpacked, immediately before it is put in place: whether to replace the app now.
     /// - Throws: An `InstallError`, or the error of a download or of a file operation; the running
     ///   app is left as it was unless the last step, the replacement, succeeded.
-    static func install(_ build: AvailableBuild, over appURL: URL) async throws {
+    static func install(
+        _ build: AvailableBuild,
+        over appURL: URL,
+        replaceDecision: @escaping @MainActor @Sendable () -> UpdateReplaceDecision
+    ) async throws {
         let archiveData = try await download(build.archiveURL)
         let checksumData = try await download(build.checksumURL)
         let archiveName = build.archiveURL.lastPathComponent
@@ -73,6 +86,15 @@ enum UpdateInstaller {
             throw InstallError.notTheApp
         }
         try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", newAppURL.path])
+        // Asked only now: a game may have started while the build was downloaded and unpacked.
+        switch await replaceDecision() {
+        case .replaceNow:
+            break
+        case .waitUntilLater:
+            throw InstallError.waitsForTheGame
+        case .refuse:
+            throw InstallError.anotherInstall
+        }
         if FileManager.default.fileExists(atPath: appURL.path) {
             _ = try FileManager.default.replaceItemAt(appURL, withItemAt: newAppURL)
         } else {

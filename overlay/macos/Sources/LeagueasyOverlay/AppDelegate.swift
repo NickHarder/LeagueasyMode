@@ -76,6 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // What became of the last install, for the menu; nil before the first.
     private var updateStatusText: String?
     private var isInstallingUpdate = false
+    // Whether an install was allowed to put its build in place of the app; a second one is refused.
+    private var isReplacingApp = false
     // A build whose automatic install failed is not tried again by itself; the menu still offers it.
     private var failedBuildNumber: Int?
     private var updateTimer: Timer?
@@ -384,7 +386,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         else {
             return
         }
-        startInstalling(build)
+        startInstalling(build, wasConfirmedByPlayer: false)
+    }
+
+    /// Whether a game is on: League's game window is on screen, looked for anew, or its app runs.
+    private var isGameRunningOrOnScreen: Bool {
+        if case .mainScreen = Self.currentGameWindow().placement {
+            return Self.isLeaguesGameRunning
+        }
+        return true
+    }
+
+    /// What an install does now that its build is ready (`UpdateReplacement`): asked immediately
+    /// before the app is replaced, since a game may have started during the download.
+    private func replaceDecision(wasConfirmedByPlayer: Bool) -> UpdateReplaceDecision {
+        let decision = UpdateReplacement.decision(
+            isGameRunning: isGameRunningOrOnScreen,
+            isAnotherInstallInProgress: isReplacingApp || isTerminating,
+            isDownloadFinished: true,
+            wasConfirmedByPlayer: wasConfirmedByPlayer
+        )
+        if decision == .replaceNow {
+            isReplacingApp = true
+        }
+        return decision
     }
 
     /// Whether League's game app runs, its window on screen or not: in another Space or behind
@@ -445,11 +470,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard alert.runModal() == .alertFirstButtonReturn else {
             return
         }
-        startInstalling(build)
+        // Asked again after the answer: an install may have started while the question was open.
+        let decisionBeforeDownload = UpdateReplacement.decision(
+            isGameRunning: isGameRunningOrOnScreen,
+            isAnotherInstallInProgress: isInstallingUpdate,
+            isDownloadFinished: false,
+            wasConfirmedByPlayer: true
+        )
+        guard decisionBeforeDownload != .refuse else {
+            return
+        }
+        startInstalling(build, wasConfirmedByPlayer: true)
     }
 
-    /// Downloads a build, puts it in place of this app, starts it and quits.
-    private func startInstalling(_ build: AvailableBuild) {
+    /// Downloads a build, puts it in place of this app, starts it and quits; unless, with the
+    /// build ready, a game has started that the player did not agree to interrupt.
+    private func startInstalling(_ build: AvailableBuild, wasConfirmedByPlayer: Bool) {
         isInstallingUpdate = true
         updateStatusText = "Update: downloading build \(build.buildNumber)…"
         statusItem?.menu = makeMenu()
@@ -457,18 +493,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appURL = UpdateTarget.installURL(runningAppURL: Bundle.main.bundleURL)
         Task { [weak self] in
             do {
-                try await UpdateInstaller.install(build, over: appURL)
+                try await UpdateInstaller.install(
+                    build,
+                    over: appURL,
+                    replaceDecision: { [weak self] in
+                        self?.replaceDecision(wasConfirmedByPlayer: wasConfirmedByPlayer) ?? .refuse
+                    }
+                )
                 UserDefaults.standard.set(build.buildNumber, forKey: Self.installingBuildKey)
                 try UpdateInstaller.startAgain(appURL)
                 NSApp.terminate(nil)
+            } catch UpdateInstaller.InstallError.waitsForTheGame {
+                self?.updateDidWait(buildNumber: build.buildNumber)
+            } catch UpdateInstaller.InstallError.anotherInstall {
+                // The other install has the app and says what becomes of it; this one says nothing.
+                NSLog("LeagueasyMode: a second install of build %ld was refused", build.buildNumber)
             } catch {
                 self?.updateDidFail(error, buildNumber: build.buildNumber)
             }
         }
     }
 
+    /// A game started during the download: nothing was replaced, and the game window's timer
+    /// starts the install again once no game runs.
+    private func updateDidWait(buildNumber: Int) {
+        isInstallingUpdate = false
+        updateStatusText = UpdateReplacement.waitingText(buildNumber: buildNumber)
+        statusItem?.menu = makeMenu()
+    }
+
     private func updateDidFail(_ error: any Error, buildNumber: Int) {
         isInstallingUpdate = false
+        isReplacingApp = false
         failedBuildNumber = buildNumber
         updateStatusText = "Update: not installed (\(error.localizedDescription))"
         NSLog("LeagueasyMode: the update was not installed: %@", error.localizedDescription)
