@@ -102,8 +102,11 @@ async def test_an_inhibitor_down_before_a_reconnect_is_still_down_after_it() -> 
 
 
 async def test_a_new_game_starts_without_the_last_ones_feed() -> None:
+    # A game's feed begins at a time of its own (45 different ones in 46 recorded games). Beginning
+    # at the last game's it would pass for that feed gone on, kept or not.
+    new_games_start: dict[str, JsonValue] = {**game_start_event(), "EventTime": 0.03}
     engine = OverlayEngine(
-        ScriptedGame([mayhem_at(989.8, FEED_BEFORE), mayhem_at(20.0, [game_start_event()])]),
+        ScriptedGame([mayhem_at(989.8, FEED_BEFORE), mayhem_at(20.0, [new_games_start])]),
         poll_interval_seconds=0.5,
     )
     await engine._take_one_answer()

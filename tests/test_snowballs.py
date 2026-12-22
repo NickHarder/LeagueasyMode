@@ -179,6 +179,28 @@ async def test_a_snowball_marked_as_it_hits_anew_is_not_the_last_ones_dash() -> 
     ]
 
 
+async def test_a_new_game_starts_without_the_last_ones_snowballs() -> None:
+    # The last game ends as Zed's snowball hits, and the next one names it 2.5 seconds later on the
+    # clock, as after a dash. The dash of the game before is forgotten too.
+    engine = await engine_on(
+        ScriptedGame(
+            [
+                aram_answer(1.0),
+                aram_answer(1.5, zed_snowball=""),
+                aram_answer(2.0),
+                aram_answer(620.0),
+                aram_answer(620.5, zed_snowball=""),
+                aram_answer(3.0),
+            ]
+        )
+    )
+    await take_answers(engine, 5)
+    assert engine.current_state.game_time_seconds == 3.0
+    timer = engine.mark_cooldown(ZED_SLOT, "summoner")
+    assert timer is not None
+    assert timer.ready_at_game_time_seconds == pytest.approx(3.0 + SNOWBALL_COOLDOWN_SECONDS)
+
+
 async def test_an_allys_dash_shortens_no_mark_of_an_enemy() -> None:
     engine = await engine_on(
         ScriptedGame(
