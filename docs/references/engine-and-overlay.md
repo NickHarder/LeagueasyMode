@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T08:27:52Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T08:28:58Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -240,9 +240,10 @@ since an answer that did not come is not shared. The answers are matched to the 
 team and champion, through the champion summary's aliases. The last game's players are forgotten as
 soon as a new game starts, and lookups still running for them are stopped, so that the new game's
 start at once. While the client is not found or lists no game yet, it is asked again which game it
-is in every 20 seconds, for as long as the game answers; the records a game has already stay on
-screen meanwhile, as after a reconnect. The shapes read are the client's as other tools
-describe them, and the recorder keeps each answer so that the first recorded game confirms
+is in every 20 seconds, for as long as the game answers, and so it is for the patch's items while
+it has not given them, so that one that comes late gives both; the records a game has already stay
+on screen meanwhile, as after a reconnect. The shapes read are the client's as other tools describe
+them, and the recorder keeps each answer so that the first recorded game confirms
 them.[^player-intel]
 
 # The local server

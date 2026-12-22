@@ -14,7 +14,7 @@ from leagueasymode.engine import OverlayEngine, PatchStatsLoader
 from leagueasymode.engine_status import EngineStatus
 from leagueasymode.game_api import POLLING_RULES
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH, LeagueClient
-from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH
+from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH, GAME_VERSION_PATH, ITEMS_PATH
 from leagueasymode.player_intel import (
     PLAYER_LOOKUP_PATH_PREFIXES,
     RANKED_STATS_PATH_TEMPLATE,
@@ -22,6 +22,7 @@ from leagueasymode.player_intel import (
 )
 from test_engine_gaps import OTHER_GAMES_PLAYERS, ScriptedGame, game_at
 
+LONG_SWORD_ID: Final = 1036
 SILENCE: Final[tuple[None, ...]] = (None,) * POLLING_RULES.unanswered_polls_before_no_game
 
 
@@ -53,6 +54,8 @@ def client_in_a_game(league_points: int) -> ScriptedClient:
         {
             GAMEFLOW_SESSION_PATH: gameflow_session(),
             CHAMPION_SUMMARY_PATH: champion_summary(),
+            ITEMS_PATH: [{"id": LONG_SWORD_ID, "name": "Long Sword", "priceTotal": 350}],
+            GAME_VERSION_PATH: "16.20.1",
             **{
                 RANKED_STATS_PATH_TEMPLATE.format(puuid=puuid): ranked_stats(
                     "GOLD", "II", league_points, 10, 10
@@ -103,9 +106,20 @@ def points_shown(engine: OverlayEngine) -> set[int | None]:
     }
 
 
+def long_sword_price(engine: OverlayEngine) -> int | None:
+    """What a Long Sword costs, by the items the client has given; None while it has not."""
+    catalog = engine.item_catalog
+    return catalog.total_price(LONG_SWORD_ID) if catalog is not None else None
+
+
+def part_of(status: EngineStatus, key: str) -> tuple[str, str]:
+    """The state and the text of one part of the status page."""
+    return next((part.state, part.detail) for part in status.parts if part.key == key)
+
+
 def players_part(status: EngineStatus) -> tuple[str, str]:
     """The state and the text of the status page's part on the player lookups."""
-    return next((part.state, part.detail) for part in status.parts if part.key == "players")
+    return part_of(status, "players")
 
 
 async def test_a_new_game_drops_the_last_ones_lookups_and_starts_its_own() -> None:
@@ -302,3 +316,48 @@ async def test_a_client_that_answers_about_the_players_the_second_time_gives_the
     await take_answers(engine, 3)
     assert client.refused_question_count == 0
     assert points_shown(engine) == {1}
+
+
+@pytest.mark.parametrize("client_missed_count", [0, 3])
+@pytest.mark.parametrize("are_players_answered_for", [False, True])
+async def test_items_a_late_client_had_not_given_are_asked_for_again(
+    client_missed_count: int, are_players_answered_for: bool
+) -> None:
+    client = client_in_a_game(league_points=1)
+    all_answers = dict(client.answers)
+    client.answers.clear()
+    if are_players_answered_for:
+        client.answers.update(all_answers)
+        del client.answers[ITEMS_PATH]
+    engine = engine_with(
+        client,
+        [game_at(600.0 + step) for step in range(4)],
+        client_missed_count=client_missed_count,
+    )
+    await take_answers(engine, 2)
+    assert long_sword_price(engine) is None
+    assert part_of(engine.status.report(), "client")[0] == "problem"
+    client.answers.update(all_answers)
+    await take_answers(engine, 1)
+    assert long_sword_price(engine) == 350
+    assert part_of(engine.status.report(), "client") == (
+        "ok",
+        "Answering: game version 16.20.1, 1 items",
+    )
+    # Once they are here, it is left alone.
+    asked_before = len(client.asked_paths)
+    await take_answers(engine, 1)
+    assert len(client.asked_paths) == asked_before
+    assert points_shown(engine) == {1}
+
+
+async def test_items_that_cannot_be_read_are_asked_for_once() -> None:
+    client = client_in_a_game(league_points=1)
+    client.answers[ITEMS_PATH] = {"items": "in another shape"}
+    engine = engine_with(client, [game_at(600.0 + step) for step in range(3)])
+    await take_answers(engine, 3)
+    assert client.asked_paths.count(ITEMS_PATH) == 1
+    assert part_of(engine.status.report(), "client") == (
+        "problem",
+        "Found, but it gave no item catalog (game version 16.20.1)",
+    )
