@@ -26,6 +26,10 @@
 	<!-- The commit the app was built from, which the menu names beside the build (BuildInfo). -->
 	<key>LeagueasyModeCommit</key>
 	<string>@COMMIT@</string>
+	<!-- Which published builds the app installs by itself: "build", the builds of main, or
+	     "release", the tagged releases (UpdateChannel). -->
+	<key>LeagueasyModeUpdateChannel</key>
+	<string>@UPDATE_CHANNEL@</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>

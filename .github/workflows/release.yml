@@ -41,6 +41,8 @@ jobs:
       - run: overlay/macos/scripts/build_app.sh "$RUNNER_TEMP/app"
         env:
           BUILD_NUMBER: ${{ github.run_number }}
+          # A tagged release does not install main's builds by itself (OverlayCore's UpdateChannel).
+          UPDATE_CHANNEL: release
       - run: overlay/macos/scripts/smoke_test_app.sh "$RUNNER_TEMP/app/LeagueasyMode.app"
       - name: Publish the release
         working-directory: ${{ runner.temp }}/app

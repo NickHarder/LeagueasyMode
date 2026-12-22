@@ -1019,3 +1019,343 @@ final class UpdateTargetTests: XCTestCase {
         )
     }
 }
+
+final class UpdateReplacementTests: XCTestCase {
+    func testAReadyBuildReplacesTheAppWhenNoGameRunsAndNoOtherInstallHasIt() {
+        XCTAssertEqual(
+            UpdateReplacement.decision(
+                isGameRunning: false, isAnotherInstallInProgress: false, isDownloadFinished: true,
+                wasConfirmedByPlayer: false
+            ),
+            .replaceNow
+        )
+    }
+
+    func testAnAutomaticInstallWaitsWhenAGameStartedDuringItsDownload() {
+        // The owner's game of 2026-10-29 22:02: the check before the download saw no game.
+        XCTAssertEqual(
+            UpdateReplacement.decision(
+                isGameRunning: true, isAnotherInstallInProgress: false, isDownloadFinished: true,
+                wasConfirmedByPlayer: false
+            ),
+            .waitUntilLater
+        )
+    }
+
+    func testAnInstallThePlayerConfirmedReplacesTheAppDuringAGame() {
+        // The menu's question says "A game keeps running"; the player agreed to it.
+        XCTAssertEqual(
+            UpdateReplacement.decision(
+                isGameRunning: true, isAnotherInstallInProgress: false, isDownloadFinished: true,
+                wasConfirmedByPlayer: true
+            ),
+            .replaceNow
+        )
+    }
+
+    func testASecondInstallIsRefusedWhateverElseHolds() {
+        for isGameRunning in [false, true] {
+            for isDownloadFinished in [false, true] {
+                for wasConfirmedByPlayer in [false, true] {
+                    XCTAssertEqual(
+                        UpdateReplacement.decision(
+                            isGameRunning: isGameRunning, isAnotherInstallInProgress: true,
+                            isDownloadFinished: isDownloadFinished, wasConfirmedByPlayer: wasConfirmedByPlayer
+                        ),
+                        .refuse
+                    )
+                }
+            }
+        }
+    }
+
+    func testABuildNotYetDownloadedReplacesNothing() {
+        for wasConfirmedByPlayer in [false, true] {
+            XCTAssertEqual(
+                UpdateReplacement.decision(
+                    isGameRunning: false, isAnotherInstallInProgress: false, isDownloadFinished: false,
+                    wasConfirmedByPlayer: wasConfirmedByPlayer
+                ),
+                .waitUntilLater
+            )
+        }
+    }
+
+    func testTheMenuSaysABuildWaitsForTheGame() {
+        XCTAssertEqual(UpdateReplacement.waitingText(buildNumber: 230), "Update: build 230 waits until the game is over")
+    }
+}
+
+final class EngineSupervisionTests: XCTestCase {
+    private let firstStop = Date(timeIntervalSince1970: 1_000)
+
+    func testEachQuickRestartWaitsTwiceAsLongAsTheOneBefore() {
+        var policy = EngineRestartPolicy()
+        let starts = (0..<5).map { stop in
+            policy.nextStart(afterStopAt: firstStop.addingTimeInterval(Double(stop) * 60))
+        }
+        XCTAssertEqual(starts.map(\.delaySeconds), [3, 6, 12, 24, 48])
+        XCTAssertEqual(starts.map(\.isSlowRetry), [false, false, false, false, false])
+    }
+
+    func testAfterFiveRestartsTheEngineIsTriedAgainEveryFiveMinutesRatherThanNever() {
+        var policy = EngineRestartPolicy()
+        for stop in 0..<5 {
+            _ = policy.nextStart(afterStopAt: firstStop.addingTimeInterval(Double(stop)))
+        }
+        let sixthStop = firstStop.addingTimeInterval(10)
+        XCTAssertEqual(policy.nextStart(afterStopAt: sixthStop), EngineStart(delaySeconds: 5 * 60, isSlowRetry: true))
+        // The slow retry stops at once too: still within ten minutes of the quick ones, so slow again.
+        let seventhStop = sixthStop.addingTimeInterval(5 * 60 + 1)
+        XCTAssertEqual(policy.nextStart(afterStopAt: seventhStop), EngineStart(delaySeconds: 5 * 60, isSlowRetry: true))
+    }
+
+    func testOnceTheQuickRestartsAreTenMinutesOldTheEngineIsStartedQuicklyAgain() {
+        var policy = EngineRestartPolicy()
+        for stop in 0..<5 {
+            _ = policy.nextStart(afterStopAt: firstStop.addingTimeInterval(Double(stop)))
+        }
+        let muchLater = firstStop.addingTimeInterval(10 * 60 + 5)
+        XCTAssertEqual(policy.nextStart(afterStopAt: muchLater), EngineStart(delaySeconds: 3, isSlowRetry: false))
+        XCTAssertEqual(
+            policy.nextStart(afterStopAt: muchLater.addingTimeInterval(30)), EngineStart(delaySeconds: 6, isSlowRetry: false)
+        )
+    }
+
+    func testAnEngineThatDoesNotAnnounceItsAddressHasTenMinutes() {
+        XCTAssertFalse(EngineRestartPolicy.hasAnnounceTimedOut(startedAt: firstStop, now: firstStop))
+        XCTAssertFalse(
+            EngineRestartPolicy.hasAnnounceTimedOut(startedAt: firstStop, now: firstStop.addingTimeInterval(10 * 60 - 1))
+        )
+        XCTAssertTrue(
+            EngineRestartPolicy.hasAnnounceTimedOut(startedAt: firstStop, now: firstStop.addingTimeInterval(10 * 60))
+        )
+    }
+
+    func testTheMenuSaysWhenAStoppedEngineIsStartedAgain() {
+        XCTAssertEqual(
+            EngineRestartPolicy.stoppedText(exitStatus: 1, nextStart: EngineStart(delaySeconds: 3, isSlowRetry: false)),
+            "Engine: stopped (exit 1); starting again\u{2026}"
+        )
+        XCTAssertEqual(
+            EngineRestartPolicy.stoppedText(exitStatus: 2, nextStart: EngineStart(delaySeconds: 300, isSlowRetry: true)),
+            "Engine: stopped (exit 2) after repeated restarts; trying again in 5 minutes"
+        )
+        XCTAssertEqual(
+            EngineRestartPolicy.announceTimeoutText, "Engine: no address after 10 minutes; starting it again\u{2026}"
+        )
+    }
+}
+
+final class KeyboardHandBackThrottleTests: XCTestCase {
+    private let firstTime = Date(timeIntervalSince1970: 5_000)
+
+    func testTheFirstHandBackAndOneASecondLaterHappenAtOnce() {
+        var throttle = KeyboardHandBackThrottle()
+        XCTAssertEqual(throttle.step(at: firstTime), .handBackNow)
+        XCTAssertEqual(throttle.step(at: firstTime.addingTimeInterval(1)), .handBackNow)
+        XCTAssertEqual(throttle.step(at: firstTime.addingTimeInterval(7)), .handBackNow)
+    }
+
+    func testASecondHandBackWithinTheSecondIsTriedAgainOnceRatherThanDropped() throws {
+        var throttle = KeyboardHandBackThrottle()
+        XCTAssertEqual(throttle.step(at: firstTime), .handBackNow)
+        let secondStep = throttle.step(at: firstTime.addingTimeInterval(0.4))
+        guard case .retry(let afterSeconds) = secondStep else {
+            return XCTFail("expected a retry, got \(secondStep)")
+        }
+        // Until the second is over, and a little more.
+        XCTAssertEqual(afterSeconds, 0.65, accuracy: 0.001)
+        // A third within the second has the retry to rely on.
+        XCTAssertEqual(throttle.step(at: firstTime.addingTimeInterval(0.6)), .drop)
+        // The retry itself, when its wait is over, hands the keyboard back.
+        XCTAssertEqual(throttle.step(at: firstTime.addingTimeInterval(0.4 + afterSeconds)), .handBackNow)
+    }
+
+    func testARetryThatNeverLookedDoesNotStopLaterOnes() {
+        var throttle = KeyboardHandBackThrottle()
+        _ = throttle.step(at: firstTime)
+        _ = throttle.step(at: firstTime.addingTimeInterval(0.4))
+        // The panel was no longer key when the retry came, so the throttle heard nothing more.
+        let later = firstTime.addingTimeInterval(30)
+        XCTAssertEqual(throttle.step(at: later), .handBackNow)
+        guard case .retry = throttle.step(at: later.addingTimeInterval(0.5)) else {
+            return XCTFail("expected a retry after the later hand-back")
+        }
+    }
+
+    func testAClockSetBackHandsTheKeyboardBack() {
+        var throttle = KeyboardHandBackThrottle()
+        _ = throttle.step(at: firstTime)
+        XCTAssertEqual(throttle.step(at: firstTime.addingTimeInterval(-60)), .handBackNow)
+    }
+}
+
+final class AppActivationTests: XCTestCase {
+    func testTheMenuSaysHowOftenTheAppBecameActive() {
+        XCTAssertNil(AppActivation.menuText(activationCount: 0))
+        XCTAssertEqual(AppActivation.menuText(activationCount: 1), "App: became the active app once")
+        XCTAssertEqual(AppActivation.menuText(activationCount: 4), "App: became the active app 4 times")
+    }
+}
+
+final class UpdateRelaunchTests: XCTestCase {
+    func testTheNewBuildIsOpenedInTheBackgroundSoAGameKeepsTheKeyboard() {
+        XCTAssertEqual(UpdateRelaunch.shellURL.path, "/bin/sh")
+        XCTAssertEqual(
+            UpdateRelaunch.shellArguments(appPath: "/Applications/Leagueasy Mode.app"),
+            ["-c", "sleep 2; /usr/bin/open -g \"$0\"", "/Applications/Leagueasy Mode.app"]
+        )
+    }
+}
+
+final class MarkHotKeysTests: XCTestCase {
+    func testTheMarkingKeysAreTakenWhenAGameStarts() {
+        XCTAssertEqual(MarkHotKeys.change(isGameRunning: true, areRegistered: false), .register)
+    }
+
+    func testTheMarkingKeysAreLetGoWhenTheGameIsOver() {
+        XCTAssertEqual(MarkHotKeys.change(isGameRunning: false, areRegistered: true), .unregister)
+    }
+
+    func testNothingChangesOtherwise() {
+        XCTAssertEqual(MarkHotKeys.change(isGameRunning: true, areRegistered: true), .keep)
+        // Outside a game the keys stay every other app's.
+        XCTAssertEqual(MarkHotKeys.change(isGameRunning: false, areRegistered: false), .keep)
+    }
+}
+
+final class ReportKeyPressesTests: XCTestCase {
+    func testOnePressAsksAndSendsNothing() {
+        var presses = ReportKeyPresses()
+        XCTAssertEqual(presses.press(atSeconds: 100), .askToConfirm)
+    }
+
+    func testASecondPressWithinFiveSecondsSendsTheReport() {
+        var presses = ReportKeyPresses()
+        _ = presses.press(atSeconds: 100)
+        XCTAssertEqual(presses.press(atSeconds: 105), .send)
+        // The press after a report asks again.
+        XCTAssertEqual(presses.press(atSeconds: 106), .askToConfirm)
+    }
+
+    func testASecondPressTooLateAsksAgain() {
+        var presses = ReportKeyPresses()
+        _ = presses.press(atSeconds: 100)
+        XCTAssertEqual(presses.press(atSeconds: 105.5), .askToConfirm)
+        XCTAssertEqual(presses.press(atSeconds: 107), .send)
+    }
+
+    func testAClockThatWentBackAsksAgain() {
+        var presses = ReportKeyPresses()
+        _ = presses.press(atSeconds: 100)
+        XCTAssertEqual(presses.press(atSeconds: 50), .askToConfirm)
+    }
+
+    func testTheToastNamesTheKey() {
+        XCTAssertEqual(ReportKeyPresses.confirmText, "Press ⌃⌥⌘R again to send a problem report")
+    }
+}
+
+final class UpdateChannelTests: XCTestCase {
+    func testABuildOfMainInstallsBuildsOfMainByItself() {
+        let app = BuildInfo(infoDictionary: ["CFBundleShortVersionString": "0.1.0", "LeagueasyModeUpdateChannel": "build"])
+        XCTAssertEqual(app.updateChannel, .mainBuilds)
+        XCTAssertTrue(app.updateChannel.installsAutomatically(buildOf: AvailableBuild.channel))
+    }
+
+    func testATaggedReleaseDoesNotMoveItselfOntoABuildOfMain() {
+        // The release workflow's run number starts at 1, far below CI's, so every build of main of
+        // the release's version counts as newer than the release.
+        let app = BuildInfo(
+            infoDictionary: [
+                "CFBundleShortVersionString": "0.2.0", "CFBundleVersion": "1", "LeagueasyModeUpdateChannel": "release",
+            ]
+        )
+        XCTAssertEqual(app.updateChannel, .taggedRelease)
+        XCTAssertFalse(app.updateChannel.installsAutomatically(buildOf: AvailableBuild.channel))
+        XCTAssertTrue(app.updateChannel.installsAutomatically(buildOf: .taggedRelease))
+    }
+
+    func testAnAppBuiltBeforeTheChannelWasWrittenIsABuildOfMain() {
+        XCTAssertEqual(BuildInfo(infoDictionary: ["CFBundleShortVersionString": "0.1.0"]).updateChannel, .mainBuilds)
+        XCTAssertEqual(BuildInfo(infoDictionary: nil).updateChannel, .mainBuilds)
+        XCTAssertEqual(UpdateChannel(infoValue: "nightly"), .mainBuilds)
+    }
+
+    func testBuildsOfMainArePublishedOnTheirOwnChannel() {
+        XCTAssertEqual(AvailableBuild.channel, .mainBuilds)
+    }
+}
+
+final class FailedInstallsTests: XCTestCase {
+    private let failedAt = Date(timeIntervalSince1970: 9_000)
+
+    func testANetworkErrorAndAServersOwnErrorPass() {
+        XCTAssertTrue(FailedInstalls.isPassing(isNetworkError: true, downloadStatusCode: nil))
+        for statusCode in [408, 429, 500, 502, 503, 599] {
+            XCTAssertTrue(FailedInstalls.isPassing(isNetworkError: false, downloadStatusCode: statusCode))
+        }
+    }
+
+    func testAFailureOfTheBuildItselfDoesNotPass() {
+        // A wrong checksum, a broken signature, a folder that cannot be written: no status at all.
+        XCTAssertFalse(FailedInstalls.isPassing(isNetworkError: false, downloadStatusCode: nil))
+        for statusCode in [0, 403, 404, 600] {
+            XCTAssertFalse(FailedInstalls.isPassing(isNetworkError: false, downloadStatusCode: statusCode))
+        }
+    }
+
+    func testABuildWhoseDownloadFailedForAMomentIsTriedAgainAfterAQuarterOfAnHour() {
+        var failedInstalls = FailedInstalls()
+        XCTAssertTrue(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt))
+        failedInstalls.installDidFail(buildNumber: 230, isPassing: true, at: failedAt)
+        // Not at once: the game window's timer asks every two seconds.
+        XCTAssertFalse(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(2)))
+        XCTAssertFalse(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(15 * 60 - 1)))
+        XCTAssertTrue(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(15 * 60)))
+        // Another build is not held back by it.
+        XCTAssertTrue(failedInstalls.mayInstallByItself(buildNumber: 231, at: failedAt.addingTimeInterval(2)))
+    }
+
+    func testABuildThatFailedForGoodIsNotTriedAgainByItself() {
+        var failedInstalls = FailedInstalls()
+        failedInstalls.installDidFail(buildNumber: 230, isPassing: false, at: failedAt)
+        XCTAssertFalse(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(24 * 60 * 60)))
+        XCTAssertTrue(failedInstalls.mayInstallByItself(buildNumber: 231, at: failedAt))
+        // A passing failure later does not make it tryable again.
+        failedInstalls.installDidFail(buildNumber: 230, isPassing: true, at: failedAt)
+        XCTAssertFalse(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(60 * 60)))
+    }
+
+    func testAClockSetBackDoesNotHoldABuildForever() {
+        var failedInstalls = FailedInstalls()
+        failedInstalls.installDidFail(buildNumber: 230, isPassing: true, at: failedAt)
+        XCTAssertTrue(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(-60)))
+    }
+}
+
+final class OverlayNavigationTests: XCTestCase {
+    private let announcedURL = URL(string: "http://127.0.0.1:52011/")
+
+    func testTheEnginesOwnPagesAreAllowed() {
+        for address in ["http://127.0.0.1:52011/", "http://127.0.0.1:52011/settings.html", "HTTP://127.0.0.1:52011/state?x=1"] {
+            XCTAssertTrue(OverlayNavigation.isAllowed(to: URL(string: address), announcedURL: announcedURL), address)
+        }
+    }
+
+    func testAnyOtherAddressIsRefused() {
+        for address in [
+            "https://example.com/", "http://example.com:52011/", "http://127.0.0.1:52012/", "http://127.0.0.1/",
+            "https://127.0.0.1:52011/", "http://localhost:52011/", "file:///etc/hosts", "about:blank",
+            "http://127.0.0.1.example.com:52011/", "http://127.0.0.1:52011@example.com/",
+        ] {
+            XCTAssertFalse(OverlayNavigation.isAllowed(to: URL(string: address), announcedURL: announcedURL), address)
+        }
+    }
+
+    func testNothingIsAllowedWithoutAnAddressOrBeforeTheEngineAnnounced() {
+        XCTAssertFalse(OverlayNavigation.isAllowed(to: nil, announcedURL: announcedURL))
+        XCTAssertFalse(OverlayNavigation.isAllowed(to: URL(string: "http://127.0.0.1:52011/"), announcedURL: nil))
+    }
+}
