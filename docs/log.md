@@ -11,6 +11,18 @@ skill has the format.
   copies of the recorded games, the two fixtures included, have every 0 replaced by a pseudonym
   number and most champion aliases by "Player N", so no score computed from them can be trusted.
   No code changed.
+- At most three `claude` programs run at once for Claude's take, and `/case` and `/closing-line`
+  refuse a page of another site (the review's S1): a new style asked for a whole game's lines at
+  once, and with the setting on any site that knew the port could start one a line. The refusal
+  goes by what the browser says (`Origin`, `Sec-Fetch-Site`), not by a header of the app's own as
+  for a change, so that the Mac app's plain request for the line to copy goes on working.
+- A model for Claude's take that begins with "-" is refused, by the settings page and in the file:
+  it is a word of the `claude` command's line, where that is an option (the review's S2, and the
+  risk `docs/audit/security.md` had left).
+- A problem report's logs no longer hold the last run's names, nor a two-letter one (the review's
+  S6, SEC-02). The last run's errors go without their messages, as crash reports always have:
+  keeping that run's names in a file of their own was the alternative, and would have missed the
+  names only the League client gives. This run's errors keep their messages, scrubbed.
 
 ## 2026-11-04
 

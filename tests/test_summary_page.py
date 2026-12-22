@@ -7,12 +7,13 @@ import contextlib
 import os
 import re
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Final
 
 import aiohttp
 import pytest
+from aiohttp import web
 from playwright.async_api import Page, expect
 
 from browser_pages import CLIPBOARD_PERMISSIONS, open_page
@@ -259,6 +260,62 @@ async def test_claudes_take_shows_under_the_closing_line(tmp_path: Path) -> None
         closing = await page.locator(".case-closing > .case-closing-line").text_content()
         await expect(claude_take.locator(".case-closing-line")).to_have_text(f"Yarr! {closing}")
         await keep_screenshot(page, "post-game-claudes-take")
+
+
+@pytest.mark.parametrize("other_host", ["localhost", "127.0.0.1"])
+async def test_a_page_of_another_site_cannot_ask_for_the_case(
+    tmp_path: Path, other_host: str
+) -> None:
+    # What Chromium itself sends: a script's fetch names its page's Origin, an image and a fetch
+    # without CORS do not. "localhost" is another site than 127.0.0.1, another port another origin.
+    summary_path, history_path = write_summary_and_history(tmp_path)
+    write_last_game_roast(tmp_path, summary_path)
+    answered_statuses: list[tuple[str, int]] = []
+
+    @web.middleware
+    async def note_status(
+        request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]
+    ) -> web.StreamResponse:
+        response = await handler(request)
+        answered_statuses.append((request.path_qs, response.status))
+        return response
+
+    async def blank_page(_request: web.Request) -> web.Response:
+        return web.Response(text="<!doctype html>", content_type="text/html")
+
+    other_site = web.Application()
+    other_site.router.add_get("/", blank_page)
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None), poll_interval_seconds=1
+        )
+        application = create_overlay_application(
+            engine, summary_path=summary_path, history_path=history_path
+        )
+        application.middlewares.append(note_status)
+        async with (
+            serve(application) as overlay_url,
+            serve(other_site) as other_url,
+            open_page(width=900, height=700) as page,
+        ):
+            await page.goto(other_url.replace("127.0.0.1", other_host))
+            await page.evaluate(
+                """async (overlayUrl) => {
+                    await fetch(`${overlayUrl}/case?take=1`).catch(() => undefined);
+                    await fetch(`${overlayUrl}/case?take=2`, { mode: "no-cors" });
+                    await new Promise((resolve) => {
+                        const image = new Image();
+                        image.onload = image.onerror = resolve;
+                        image.src = `${overlayUrl}/closing-line?next=3`;
+                    });
+                }""",
+                overlay_url,
+            )
+    assert answered_statuses == [
+        ("/case?take=1", 403),
+        ("/case?take=2", 403),
+        ("/closing-line?next=3", 403),
+    ]
 
 
 async def test_a_quick_case_says_so_until_the_full_one_comes(tmp_path: Path) -> None:

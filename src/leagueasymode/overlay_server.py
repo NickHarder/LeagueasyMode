@@ -9,12 +9,13 @@ import asyncio
 import dataclasses
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from importlib import resources
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
-from aiohttp import web
+from aiohttp import hdrs, web
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -44,7 +45,9 @@ from leagueasymode.roast.suggestions import roast_suggestions
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_HOST_NAMES: Final = frozenset({"127.0.0.1", "localhost"})
+# This machine by name, and a port after it: matched whole, so that nothing else can stand in the
+# Host beside the name ("127.0.0.1:x@evil.example").
+LOCAL_HOST_PATTERN: Final = re.compile(r"(?:127\.0\.0\.1|localhost)(?::[0-9]+)?")
 # The header the macOS app sends with a mark.
 MARK_REQUEST_HEADER: Final = "X-LeagueasyMode-Request"
 MARK_REQUEST_VALUE: Final = "mark"
@@ -58,6 +61,10 @@ FRIENDS_REQUEST_VALUE: Final = "friends"
 SEND_GAMES_REQUEST_VALUE: Final = "send-games"
 # And for a problem report, from the macOS app.
 REPORT_REQUEST_VALUE: Final = "report"
+# Where a browser says a request comes from, and what it says of this server's own pages and of an
+# address the player typed in.
+SITE_HEADER: Final = "Sec-Fetch-Site"
+OWN_SITE_VALUES: Final = frozenset({"same-origin", "none"})
 LONGEST_NOTE: Final = 4000
 # The app's lines are a few words each (a build, a state, a window's place); these are far above
 # any of them, and keep one request from writing a megabyte into a report that is then sent.
@@ -364,6 +371,7 @@ def _add_the_last_games_case(
     # The case the post-game window last showed, which the copy shortcut copies (phase 11.4).
     shown_case = ShownCase()
     no_case_answer = {"message": "no case yet: no game recorded, or its details have not come"}
+    another_site_answer = {"message": "the case is for this server's own pages and the app"}
 
     async def last_game_roast() -> LastGameRoast | None:
         return await asyncio.to_thread(
@@ -372,6 +380,9 @@ def _add_the_last_games_case(
         )
 
     async def case(request: web.Request) -> web.Response:
+        # Asking has Claude write a take, and chooses the line the app copies next.
+        if _is_from_another_site(request):
+            return web.json_response(another_site_answer, status=403)
         try:
             options = case_options_of(request.query)
         except ValueError as error:
@@ -390,6 +401,8 @@ def _add_the_last_games_case(
     async def closing_line(request: web.Request) -> web.Response:
         # The app's ⌃⌥C asks for the line the window shows; pressed again, for the takes after it.
         # During a game, for the newest moment or team call, and pressed again, the one before.
+        if _is_from_another_site(request):
+            return web.json_response(another_site_answer, status=403)
         later_takes_text = request.query.get("next", "0")
         if not later_takes_text.isdigit():
             return web.json_response({"message": "next is a whole number"}, status=400)
@@ -592,7 +605,10 @@ def _offset_within(offset: WidgetOffset, limits: OffsetLimits) -> WidgetOffset:
 
 @web.middleware
 async def _refuse_other_hosts(request: web.Request, handler: Handler) -> web.StreamResponse:
-    """Refuse a request whose Host names anything but this machine.
+    """Refuse a request whose Host names anything but this machine, or that has none.
+
+    The header itself is read: for a request without one, `request.host` is the socket's own
+    address.
 
     Args:
         request: The request.
@@ -601,10 +617,28 @@ async def _refuse_other_hosts(request: web.Request, handler: Handler) -> web.Str
     Returns:
         The handler's response, or 403.
     """
-    host_name = (request.host or "").rpartition(":")[0] or request.host
-    if host_name not in ALLOWED_HOST_NAMES:
+    if LOCAL_HOST_PATTERN.fullmatch(request.headers.get(hdrs.HOST, "")) is None:
         return web.json_response({"message": "this server answers only 127.0.0.1"}, status=403)
     return await handler(request)
+
+
+def _is_from_another_site(request: web.Request) -> bool:
+    """Whether a page of another site made a request, by what its browser says of it.
+
+    A browser says where a request comes from in headers no page can change: `Sec-Fetch-Site` on
+    each one to this machine, and `Origin` on a script's, but not on an image's. The macOS app is no
+    browser and sends neither; the routes that take a change ask for a header of the app's own.
+
+    Args:
+        request: The request.
+
+    Returns:
+        Whether another site's page made it. Another port of this machine is another site.
+    """
+    site = request.headers.get(SITE_HEADER, "same-origin")
+    own_origin = f"{request.scheme}://{request.host}"
+    origin = request.headers.get(hdrs.ORIGIN, own_origin)
+    return site not in OWN_SITE_VALUES or origin != own_origin
 
 
 async def _stream_states(
