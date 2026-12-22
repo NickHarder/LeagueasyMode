@@ -306,7 +306,11 @@ async def _record_until_game_over(
 async def _wait_for_game(
     game_api: GameApiClient, timings: RecorderTimings, stop_requested: asyncio.Event
 ) -> JsonValue | None:
-    """Ask the game's API until a game answers.
+    """Ask the game's API until a game that has not ended answers.
+
+    A game that has ended and still answers is its victory screen, which the recording of that
+    game has seen out for `POST_GAME_RECORDING_SECONDS`: it is not another game, however long it
+    stays up, and starts no recording.
 
     Args:
         game_api: The game's API.
@@ -318,7 +322,8 @@ async def _wait_for_game(
     """
     while not stop_requested.is_set():
         payload = await game_api.fetch_all_game_data()
-        if isinstance(payload, dict) and isinstance(payload.get("gameData"), dict):
+        is_game_answer = isinstance(payload, dict) and isinstance(payload.get("gameData"), dict)
+        if is_game_answer and not _has_game_ended(payload):
             return payload
         await _sleep_unless_stopped(timings.idle_poll_interval_seconds, stop_requested)
     return None

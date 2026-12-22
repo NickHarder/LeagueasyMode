@@ -1,9 +1,11 @@
 import asyncio
+import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Final
 
 import aiohttp
+import pytest
 from aiohttp import web
 from pydantic import JsonValue
 
@@ -22,9 +24,10 @@ from game_payloads import (
     puuid_of,
     ranked_stats,
 )
+from leagueasymode import recorder
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.league_client import LeagueClient
-from leagueasymode.recorder import RecorderTimings, record_one_game
+from leagueasymode.recorder import RecorderTimings, record_games, record_one_game
 from leagueasymode.recording.file_format import ClientResource, RecordingEnded
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
 from local_servers import serve, unused_local_url
@@ -380,3 +383,82 @@ async def test_champion_details_are_asked_for_when_the_first_answer_is_the_loadi
         f"/lol-game-data/assets/v1/champions/{CHAMPION_IDS[seed.champion_name]}.json"
         for seed in DEFAULT_PLAYERS
     } <= paths
+
+
+def a_game_that_answers_for_good_after_its_end(snapshot_count: int) -> web.Application:
+    """A game whose victory screen stays up: after its snapshots, the ended game answers on."""
+    snapshots = [
+        all_game_data(float(index), [game_start_event()]) for index in range(snapshot_count)
+    ]
+    ended_game = all_game_data(
+        float(snapshot_count), [game_start_event(), game_end_event(float(snapshot_count))]
+    )
+    application = web.Application()
+
+    async def all_game_data_route(_request: web.Request) -> web.Response:
+        return web.json_response(snapshots.pop(0) if snapshots else ended_game)
+
+    application.router.add_get("/liveclientdata/allgamedata", all_game_data_route)
+    return application
+
+
+async def test_a_game_that_answers_on_past_the_post_game_window_is_one_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(recorder, "POST_GAME_RECORDING_SECONDS", 0.1)
+    async with (
+        serve(a_game_that_answers_for_good_after_its_end(3)) as game_url,
+        aiohttp.ClientSession() as session,
+    ):
+        stop_requested = asyncio.Event()
+        recording_task = asyncio.create_task(
+            record_games(
+                GameApiClient(session, game_url, tls_context=None),
+                no_client(),
+                tmp_path,
+                FAST_TIMINGS,
+                stop_requested,
+            )
+        )
+        await asyncio.sleep(1.0)
+        stop_requested.set()
+        recording_paths = await recording_task
+    assert len(recording_paths) == 1
+    assert await asyncio.to_thread(os.listdir, tmp_path) == [recording_paths[0].name]
+    last_line = list(iter_recording_lines(recording_paths[0]))[-1]
+    assert isinstance(last_line, RecordingEnded)
+    assert last_line.reason == "game ended"
+
+
+async def test_the_next_game_after_a_lingering_victory_screen_is_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(recorder, "POST_GAME_RECORDING_SECONDS", 0.1)
+    ended_game = all_game_data(3.0, [game_start_event(), game_end_event(3.0)])
+    first_game: list[JsonValue | None] = [all_game_data(1.0, [game_start_event()])]
+    lingering_screen: list[JsonValue | None] = [ended_game] * 40
+    next_game: list[JsonValue | None] = [
+        all_game_data(float(index), [game_start_event()]) for index in range(3)
+    ]
+    async with (
+        serve(scripted_game([*first_game, *lingering_screen, *next_game])) as game_url,
+        aiohttp.ClientSession() as session,
+    ):
+        stop_requested = asyncio.Event()
+        recording_task = asyncio.create_task(
+            record_games(
+                GameApiClient(session, game_url, tls_context=None),
+                no_client(),
+                tmp_path,
+                FAST_TIMINGS,
+                stop_requested,
+            )
+        )
+        await asyncio.sleep(1.5)
+        stop_requested.set()
+        recording_paths = await recording_task
+    assert len(recording_paths) == 2
+    next_game_times = [
+        game_time_of(frame.payload) for frame in iter_game_frames(recording_paths[1])
+    ]
+    assert next_game_times == [0.0, 1.0, 2.0]
