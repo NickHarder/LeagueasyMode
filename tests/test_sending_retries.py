@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import contextlib
+import datetime
 import errno
 import json
 import os
@@ -393,6 +394,7 @@ async def test_a_recording_being_written_is_not_waited_for(tmp_path: Path) -> No
     recordings = tmp_path / "recordings"
     recordings.mkdir()
     game_writer = RecordingWriter(recordings / "game-now.jsonl")
+    game_writer.write_started(datetime.datetime.now(datetime.UTC), "test", 0.5)
     github = GitHubThatRefuses(HandClock(), refusal_count=0)
     async with retrying(github, recordings) as retries:
         await retries.round_from_elsewhere()
