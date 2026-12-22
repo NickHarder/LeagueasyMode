@@ -14,9 +14,10 @@ from pathlib import Path
 import aiohttp
 import pytest
 from aiohttp import web
-from playwright.async_api import Page, async_playwright, expect
+from playwright.async_api import Page, expect
 from pydantic import JsonValue
 
+from browser_pages import CLIPBOARD_PERMISSIONS, open_page
 from game_payloads import DEFAULT_PLAYERS, all_game_data, champion_kill_event, game_start_event
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.engine_status import StatusBoard
@@ -54,23 +55,12 @@ async def open_status(answer: JsonValue) -> AsyncIterator[Page]:
         try:
             async with (
                 serve(create_overlay_application(engine)) as overlay_url,
-                async_playwright() as playwright,
+                open_page(width=860, height=1200, permissions=CLIPBOARD_PERMISSIONS) as page,
             ):
-                browser = await playwright.chromium.launch(
-                    executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
-                )
-                context = await browser.new_context(viewport={"width": 860, "height": 1200})
-                await context.grant_permissions(
-                    ["clipboard-read", "clipboard-write"], origin=overlay_url
-                )
-                page = await context.new_page()
                 # Opened once the engine has had a few answers, as after a minute of play.
                 await asyncio.sleep(0.3)
                 await page.goto(overlay_url + "/status.html")
-                try:
-                    yield page
-                finally:
-                    await browser.close()
+                yield page
         finally:
             stop_requested.set()
             await engine_task

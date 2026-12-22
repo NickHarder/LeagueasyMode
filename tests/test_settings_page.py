@@ -11,8 +11,9 @@ from pathlib import Path
 
 import aiohttp
 import pytest
-from playwright.async_api import Page, async_playwright, expect
+from playwright.async_api import Page, expect
 
+from browser_pages import open_page
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.friends import FriendsList, load_friends, save_friends
 from leagueasymode.game_api import GameApiClient
@@ -46,16 +47,9 @@ async def open_settings(
             friends_path=friends_path,
             claude_take_path=claude_take_path,
         )
-        async with serve(application) as overlay_url, async_playwright() as playwright:
-            browser = await playwright.chromium.launch(
-                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
-            )
-            page = await browser.new_page(viewport={"width": 800, "height": 900})
+        async with serve(application) as overlay_url, open_page(width=800, height=900) as page:
             await page.goto(overlay_url + "/settings.html")
-            try:
-                yield page, engine
-            finally:
-                await browser.close()
+            yield page, engine
 
 
 async def test_each_switch_starts_as_its_default_and_a_change_is_kept(tmp_path: Path) -> None:

@@ -6,14 +6,14 @@ of life, when it wants the page to have it, which a replay's clock cannot promis
 """
 
 import contextlib
-import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Final, Literal
 
 import aiohttp
-from playwright.async_api import Page, async_playwright
+from playwright.async_api import Page
 
+from browser_pages import open_page
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.overlay_server import create_overlay_application
@@ -145,18 +145,14 @@ async def open_pushed_page(
             layout=load_layout(layout_path),
         )
         application = create_overlay_application(engine, layout_path=layout_path)
-        async with serve(application) as overlay_url, async_playwright() as playwright:
-            browser = await playwright.chromium.launch(
-                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
-            )
-            page = await browser.new_page(viewport={"width": width, "height": height})
+        async with (
+            serve(application) as overlay_url,
+            open_page(width=width, height=height) as page,
+        ):
             await page.add_init_script(PUSHED_EVENTS)
             await page.goto(overlay_url + "/")
             await page.wait_for_function("window.leagueasymodeSetDetailsHeld !== undefined")
-            try:
-                yield page, engine
-            finally:
-                await browser.close()
+            yield page, engine
 
 
 async def push_state(page: Page, state: OverlayState) -> None:

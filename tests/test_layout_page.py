@@ -12,8 +12,9 @@ from typing import Final
 
 import aiohttp
 import pytest
-from playwright.async_api import Page, async_playwright, expect
+from playwright.async_api import Page, expect
 
+from browser_pages import open_page
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.overlay_server import create_overlay_application
@@ -36,18 +37,12 @@ async def open_overlay(layout_path: Path) -> AsyncIterator[tuple[Page, OverlayEn
             layout=load_layout(layout_path),
         )
         application = create_overlay_application(engine, layout_path=layout_path)
-        async with serve(application) as overlay_url, async_playwright() as playwright:
-            browser = await playwright.chromium.launch(
-                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
-            )
-            page = await browser.new_page(
-                viewport={"width": VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT}
-            )
+        async with (
+            serve(application) as overlay_url,
+            open_page(width=VIEWPORT_WIDTH, height=VIEWPORT_HEIGHT) as page,
+        ):
             await page.goto(overlay_url + "/")
-            try:
-                yield page, engine
-            finally:
-                await browser.close()
+            yield page, engine
 
 
 async def keep_screenshot(page: Page, name: str) -> None:

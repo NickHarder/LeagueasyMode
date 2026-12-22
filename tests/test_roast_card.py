@@ -12,8 +12,9 @@ from typing import Final
 import aiohttp
 import pytest
 from aiohttp import web
-from playwright.async_api import async_playwright, expect
+from playwright.async_api import expect
 
+from browser_pages import open_page
 from client_game_payloads import carried_game_payload
 from game_payloads import all_game_data
 from leagueasymode.engine import OverlayEngine
@@ -70,11 +71,10 @@ async def test_after_a_game_the_card_offers_three_lines_and_copies_one(tmp_path:
         engine_task = asyncio.create_task(engine.run(stop_requested))
         application = create_overlay_application(engine, summary_path=summary_path)
         try:
-            async with serve(application) as overlay_url, async_playwright() as playwright:
-                browser = await playwright.chromium.launch(
-                    executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
-                )
-                page = await browser.new_page(viewport={"width": 1280, "height": 720})
+            async with (
+                serve(application) as overlay_url,
+                open_page(width=1280, height=720) as page,
+            ):
                 await page.add_init_script(APP_COPY_STAND_IN)
                 await page.goto(overlay_url + "/")
                 card = page.locator("#roast-card")
@@ -111,7 +111,6 @@ async def test_after_a_game_the_card_offers_three_lines_and_copies_one(tmp_path:
                 await expect(lines.first).not_to_have_text(tilted[0], timeout=5000)
                 await card.get_by_role("button", name="Close").click()
                 await expect(card).to_be_hidden()
-                await browser.close()
         finally:
             stop_requested.set()
             await engine_task

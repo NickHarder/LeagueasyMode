@@ -16,9 +16,10 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from playwright.async_api import Page, async_playwright, expect
+from playwright.async_api import Page, expect
 from pydantic import JsonValue, TypeAdapter
 
+from browser_pages import open_page
 from data_dragon_fixtures import FIXTURE_VERSIONS, fake_data_dragon
 from game_payloads import (
     CHAMPION_IDS,
@@ -341,24 +342,19 @@ async def open_overlay(
         stop_requested = asyncio.Event()
         overlay_task = asyncio.create_task(run_overlay(settings, stop_requested, note_overlay_url))
         await overlay_is_up.wait()
-        async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch(
-                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
-            )
+        try:
             # A window as tall as a small screen's: the enemy strip leaves lines out where it
             # has no room above the minimap layer, and none of these tests is about that.
-            page = await browser.new_page(viewport={"width": 1280, "height": 720})
-            if init_script is not None:
-                await page.add_init_script(init_script)
-            await page.goto(overlay_urls[0])
-            if hold_details:
-                await hold_the_details_key(page, is_held=True)
-            try:
+            async with open_page(width=1280, height=720) as page:
+                if init_script is not None:
+                    await page.add_init_script(init_script)
+                await page.goto(overlay_urls[0])
+                if hold_details:
+                    await hold_the_details_key(page, is_held=True)
                 yield page
-            finally:
-                await browser.close()
-                stop_requested.set()
-                await overlay_task
+        finally:
+            stop_requested.set()
+            await overlay_task
 
 
 async def hold_the_details_key(page: Page, *, is_held: bool) -> None:

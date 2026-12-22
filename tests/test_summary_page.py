@@ -13,8 +13,9 @@ from typing import Final
 
 import aiohttp
 import pytest
-from playwright.async_api import Page, async_playwright, expect
+from playwright.async_api import Page, expect
 
+from browser_pages import CLIPBOARD_PERMISSIONS, open_page
 from client_game_payloads import (
     details_payload,
     end_of_game_payload,
@@ -95,16 +96,9 @@ async def open_summary(
         application = create_overlay_application(
             engine, summary_path=summary_path, history_path=history_path
         )
-        async with serve(application) as overlay_url, async_playwright() as playwright:
-            browser = await playwright.chromium.launch(
-                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
-            )
-            page = await browser.new_page(viewport={"width": 900, "height": 1400})
+        async with serve(application) as overlay_url, open_page(width=900, height=1400) as page:
             await page.goto(overlay_url + "/summary.html")
-            try:
-                yield page
-            finally:
-                await browser.close()
+            yield page
 
 
 async def keep_screenshot(page: Page, name: str) -> None:
@@ -292,20 +286,15 @@ async def test_the_closing_line_has_a_copy_button(tmp_path: Path) -> None:
         application = create_overlay_application(
             engine, summary_path=summary_path, history_path=history_path
         )
-        async with serve(application) as overlay_url, async_playwright() as playwright:
-            browser = await playwright.chromium.launch(
-                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
-            )
-            context = await browser.new_context(permissions=["clipboard-read", "clipboard-write"])
-            page = await context.new_page()
+        async with (
+            serve(application) as overlay_url,
+            open_page(width=1280, height=720, permissions=CLIPBOARD_PERMISSIONS) as page,
+        ):
             await page.goto(overlay_url + "/summary.html")
-            try:
-                closing = page.locator(".case-closing > .case-closing-line")
-                await expect(closing).not_to_be_empty(timeout=5000)
-                copy = page.locator(".case-closing .case-copy")
-                await copy.click()
-                await expect(copy).to_have_text("Copied")
-                copied = await page.evaluate("navigator.clipboard.readText()")
-                assert copied == await closing.text_content()
-            finally:
-                await browser.close()
+            closing = page.locator(".case-closing > .case-closing-line")
+            await expect(closing).not_to_be_empty(timeout=5000)
+            copy = page.locator(".case-closing .case-copy")
+            await copy.click()
+            await expect(copy).to_have_text("Copied")
+            copied = await page.evaluate("navigator.clipboard.readText()")
+            assert copied == await closing.text_content()
