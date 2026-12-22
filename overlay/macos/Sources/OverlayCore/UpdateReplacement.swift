@@ -49,3 +49,19 @@ public enum UpdateReplacement {
         "Update: build \(buildNumber) waits until the game is over"
     }
 }
+
+/// How the app starts the new build once it has quit: a shell waits a moment, then opens the app
+/// in the background (`open -g`), so that a start after an update never takes the keyboard from a
+/// game that runs.
+public enum UpdateRelaunch {
+    /// The shell that runs the command.
+    public static let shellURL = URL(fileURLWithPath: "/bin/sh")
+
+    /// Returns the shell's arguments.
+    ///
+    /// - Parameter appPath: The app's path, handed over as the script's `$0`, never as its text.
+    /// - Returns: The arguments.
+    public static func shellArguments(appPath: String) -> [String] {
+        ["-c", "sleep 2; /usr/bin/open -g \"$0\"", appPath]
+    }
+}

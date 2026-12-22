@@ -1146,3 +1146,65 @@ final class EngineSupervisionTests: XCTestCase {
         )
     }
 }
+
+final class KeyboardHandBackThrottleTests: XCTestCase {
+    private let firstTime = Date(timeIntervalSince1970: 5_000)
+
+    func testTheFirstHandBackAndOneASecondLaterHappenAtOnce() {
+        var throttle = KeyboardHandBackThrottle()
+        XCTAssertEqual(throttle.step(at: firstTime), .handBackNow)
+        XCTAssertEqual(throttle.step(at: firstTime.addingTimeInterval(1)), .handBackNow)
+        XCTAssertEqual(throttle.step(at: firstTime.addingTimeInterval(7)), .handBackNow)
+    }
+
+    func testASecondHandBackWithinTheSecondIsTriedAgainOnceRatherThanDropped() throws {
+        var throttle = KeyboardHandBackThrottle()
+        XCTAssertEqual(throttle.step(at: firstTime), .handBackNow)
+        let secondStep = throttle.step(at: firstTime.addingTimeInterval(0.4))
+        guard case .retry(let afterSeconds) = secondStep else {
+            return XCTFail("expected a retry, got \(secondStep)")
+        }
+        // Until the second is over, and a little more.
+        XCTAssertEqual(afterSeconds, 0.65, accuracy: 0.001)
+        // A third within the second has the retry to rely on.
+        XCTAssertEqual(throttle.step(at: firstTime.addingTimeInterval(0.6)), .drop)
+        // The retry itself, when its wait is over, hands the keyboard back.
+        XCTAssertEqual(throttle.step(at: firstTime.addingTimeInterval(0.4 + afterSeconds)), .handBackNow)
+    }
+
+    func testARetryThatNeverLookedDoesNotStopLaterOnes() {
+        var throttle = KeyboardHandBackThrottle()
+        _ = throttle.step(at: firstTime)
+        _ = throttle.step(at: firstTime.addingTimeInterval(0.4))
+        // The panel was no longer key when the retry came, so the throttle heard nothing more.
+        let later = firstTime.addingTimeInterval(30)
+        XCTAssertEqual(throttle.step(at: later), .handBackNow)
+        guard case .retry = throttle.step(at: later.addingTimeInterval(0.5)) else {
+            return XCTFail("expected a retry after the later hand-back")
+        }
+    }
+
+    func testAClockSetBackHandsTheKeyboardBack() {
+        var throttle = KeyboardHandBackThrottle()
+        _ = throttle.step(at: firstTime)
+        XCTAssertEqual(throttle.step(at: firstTime.addingTimeInterval(-60)), .handBackNow)
+    }
+}
+
+final class AppActivationTests: XCTestCase {
+    func testTheMenuSaysHowOftenTheAppBecameActive() {
+        XCTAssertNil(AppActivation.menuText(activationCount: 0))
+        XCTAssertEqual(AppActivation.menuText(activationCount: 1), "App: became the active app once")
+        XCTAssertEqual(AppActivation.menuText(activationCount: 4), "App: became the active app 4 times")
+    }
+}
+
+final class UpdateRelaunchTests: XCTestCase {
+    func testTheNewBuildIsOpenedInTheBackgroundSoAGameKeepsTheKeyboard() {
+        XCTAssertEqual(UpdateRelaunch.shellURL.path, "/bin/sh")
+        XCTAssertEqual(
+            UpdateRelaunch.shellArguments(appPath: "/Applications/Leagueasy Mode.app"),
+            ["-c", "sleep 2; /usr/bin/open -g \"$0\"", "/Applications/Leagueasy Mode.app"]
+        )
+    }
+}

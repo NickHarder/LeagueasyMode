@@ -24,9 +24,9 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate {
     // Looks whether Tab or Option is held, and tells the page when that changes.
     private var detailsKeyTimer: Timer?
     private var detailsKeyWatcher = DetailsKeyWatcher()
-    // When the panel last gave the keyboard back; at most once a second, so that a panel AppKit
-    // made key again on showing could never hide and show itself without end.
-    private var lastKeyboardHandBack: Date?
+    // How often the panel gives the keyboard back: at most once a second, a second time within
+    // it looked at again once it is over (`KeyboardHandBackThrottle`).
+    private var keyboardHandBackThrottle = KeyboardHandBackThrottle()
     /// Called when the player presses Escape in edit mode.
     var onEscape: (@MainActor () -> Void)?
     /// Called when the page starts loading, has loaded, or did not load.
@@ -185,17 +185,18 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate {
     }
 
     @objc private func handKeyboardBack() {
-        let now = Date()
-        guard
-            isKeyWindow,
-            !isEditingLayout,
-            lastKeyboardHandBack.map({ now.timeIntervalSince($0) >= 1 }) ?? true
-        else {
+        guard isKeyWindow, !isEditingLayout else {
             return
         }
-        lastKeyboardHandBack = now
-        releaseKeyboard()
-        onKeyboardHandedBack?()
+        switch keyboardHandBackThrottle.step(at: Date()) {
+        case .handBackNow:
+            releaseKeyboard()
+            onKeyboardHandedBack?()
+        case .retry(let afterSeconds):
+            perform(#selector(handKeyboardBack), with: nil, afterDelay: afterSeconds)
+        case .drop:
+            return
+        }
     }
 
     /// Hides the panel and shows it again, which leaves the keyboard to the window below it.

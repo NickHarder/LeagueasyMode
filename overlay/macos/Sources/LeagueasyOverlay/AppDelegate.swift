@@ -68,6 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pageState = OverlayPageState.waiting
     // How many times the overlay found itself holding the keyboard and gave it back to the game.
     private var keyboardHandBackCount = 0
+    // How many times the app itself became the active app, which takes the keyboard from the game.
+    private var appActivationCount = 0
     private var availableRelease: AvailableRelease?
     // A newer build CI published from main, which "Install update" puts in place.
     private var availableBuild: AvailableBuild?
@@ -167,6 +169,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             userInfo: nil,
             repeats: true
         )
+    }
+
+    /// Counts each time the app became the active app, for the menu and a problem report: an
+    /// active app has the keyboard, which the game then lacks (`AppActivation`).
+    func applicationDidBecomeActive(_ notification: Notification) {
+        appActivationCount += 1
+        NSLog("LeagueasyMode: the app became the active app (%ld so far)", appActivationCount)
+        statusItem?.menu = makeMenu()
+    }
+
+    /// Shows an alert in front of every app, then gives the front back to the app that had it,
+    /// which during a game is League: without this the app stayed active after its alert closed,
+    /// and the game's keys went nowhere.
+    private func runModalInFront(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        let previousFrontApp = NSWorkspace.shared.frontmostApplication
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        if let previousFrontApp, previousFrontApp != NSRunningApplication.current {
+            _ = previousFrontApp.activate(options: [])
+        }
+        return response
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -490,8 +513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             + "the overlay is back a few seconds later."
         alert.addButton(withTitle: "Install")
         alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else {
+        guard runModalInFront(alert) == .alertFirstButtonReturn else {
             return
         }
         // Asked again after the answer: an install may have started while the question was open.
@@ -721,9 +743,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.accessoryView = noteField
         alert.addButton(withTitle: "Send report")
         alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
         alert.window.initialFirstResponder = noteField
-        guard alert.runModal() == .alertFirstButtonReturn else {
+        guard runModalInFront(alert) == .alertFirstButtonReturn else {
             return
         }
         sendProblemReport(note: noteField.stringValue)
@@ -785,6 +806,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let keyboardText = KeyboardHandBack.menuText(handBackCount: keyboardHandBackCount) {
             facts["keyboard"] = keyboardText
         }
+        if let activationText = AppActivation.menuText(activationCount: appActivationCount) {
+            facts["app activations"] = activationText
+        }
         return facts
     }
 
@@ -813,6 +837,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(Self.disabledItem(pageState.menuText))
         if let keyboardText = KeyboardHandBack.menuText(handBackCount: keyboardHandBackCount) {
             menu.addItem(Self.disabledItem(keyboardText))
+        }
+        if let activationText = AppActivation.menuText(activationCount: appActivationCount) {
+            menu.addItem(Self.disabledItem(activationText))
         }
         if let gamePlacement {
             menu.addItem(Self.disabledItem(gamePlacement.menuText))

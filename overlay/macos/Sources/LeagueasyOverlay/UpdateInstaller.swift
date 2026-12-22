@@ -102,14 +102,15 @@ enum UpdateInstaller {
         }
     }
 
-    /// Starts the app at an address a moment from now, once this one has quit.
+    /// Starts the app at an address a moment from now, once this one has quit, without bringing
+    /// it in front of a game (`UpdateRelaunch`).
     ///
     /// - Parameter appURL: The app.
     /// - Throws: The error `Process.run` gives when the shell cannot be started.
     static func startAgain(_ appURL: URL) throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "sleep 2; /usr/bin/open \"$0\"", appURL.path]
+        process.executableURL = UpdateRelaunch.shellURL
+        process.arguments = UpdateRelaunch.shellArguments(appPath: appURL.path)
         try process.run()
     }
 
