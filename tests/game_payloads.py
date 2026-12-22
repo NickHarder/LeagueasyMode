@@ -505,6 +505,17 @@ def inhibitor_respawned_event(
     }
 
 
+def inhibitor_respawning_soon_event(
+    event_id: int, event_time: float, inhibitor_name: str
+) -> dict[str, JsonValue]:
+    return {
+        "EventID": event_id,
+        "EventName": "InhibRespawningSoon",
+        "EventTime": event_time,
+        "InhibRespawningSoon": inhibitor_name,
+    }
+
+
 def turret_killed_event(
     event_id: int,
     event_time: float,

@@ -284,6 +284,7 @@ def test_the_event_names_read_are_those_the_estimators_read() -> None:
         objectives.BARON_KILL_EVENT,
         objectives.INHIBITOR_KILLED_EVENT,
         objectives.INHIBITOR_RESPAWNED_EVENT,
+        objectives.INHIBITOR_RESPAWNING_SOON_EVENT,
         gold.CHAMPION_KILL_EVENT,
         gold.TURRET_KILLED_EVENT,
         GAME_END_EVENT_NAME,

@@ -25,6 +25,7 @@ VOIDGRUB_KILL_EVENT: Final = "HordeKill"
 VOIDGRUB_COUNT: Final = 3
 INHIBITOR_KILLED_EVENT: Final = "InhibKilled"
 INHIBITOR_RESPAWNED_EVENT: Final = "InhibRespawned"
+INHIBITOR_RESPAWNING_SOON_EVENT: Final = "InhibRespawningSoon"
 ELDER_DRAGON_TYPE: Final = "Elder"
 DEFAULT_MAP_TERRAIN: Final = "Default"
 # The rift's element, as the game's terrain names it, by the feed's type of an elemental dragon.
@@ -48,6 +49,13 @@ INHIBITOR_RESPAWN_SECONDS: Final = 300.0
 # every one of 9 inhibitors came back 250 seconds after it fell, to the second.
 HOWLING_ABYSS_MAP_NUMBER: Final = 12
 HOWLING_ABYSS_INHIBITOR_RESPAWN_SECONDS: Final = 250.0
+# How long before an inhibitor is back the feed announces it. In the 47 recorded games all 8
+# announcements came 234.99 to 235.08 seconds after the fall and 14.89 to 14.98 before the
+# respawn, each on the Howling Abyss and none for an inhibitor's first fall of the game.
+INHIBITOR_ANNOUNCED_BEFORE_RESPAWN_SECONDS: Final = 15.0
+# An announcement this close to the rule's time confirms it. The rule's time then stands: counted
+# from the fall it was within 0.06 seconds of the 8 respawns, from the announcement within 0.11.
+CONFIRMING_ANNOUNCEMENT_SECONDS: Final = 1.0
 # Who the feed names as the killer of a structure that fell by itself. From 25:26 of the recorded
 # Swiftplay of 2026-10-30 every standing turret and inhibitor of both teams fell that way, with
 # the game still on: a turret's killer was a turret (its own name), an inhibitor's "Unknown".
@@ -320,7 +328,8 @@ def inhibitor_timers(snapshot: GameSnapshot) -> list[InhibitorTimer]:
     fell by itself (`fell_by_itself`), which no rule known here brings back.
 
     The respawn time is the Rift's 5:00 there and ARAM's 4:10 on the Howling Abyss, both
-    confirmed; on any other map the Rift's stands in, unconfirmed.
+    confirmed; on any other map the Rift's stands in, unconfirmed. The feed's announcement that
+    an inhibitor respawns soon confirms that time, or corrects it (`_announced_respawn_seconds`).
 
     Args:
         snapshot: The game's state.
@@ -343,7 +352,19 @@ def inhibitor_timers(snapshot: GameSnapshot) -> list[InhibitorTimer]:
     timers: list[InhibitorTimer] = []
     for inhibitor_name, kill_event in last_kill_by_name.items():
         inhibitor = read_inhibitor_name(inhibitor_name)
-        respawns_at_seconds = kill_event.event_time_seconds + respawn_seconds
+        ruled_respawn_seconds = kill_event.event_time_seconds + respawn_seconds
+        announced_respawn_seconds = _announced_respawn_seconds(snapshot, kill_event)
+        is_rule_confirmed = (
+            announced_respawn_seconds is not None
+            and abs(announced_respawn_seconds - ruled_respawn_seconds)
+            <= CONFIRMING_ANNOUNCEMENT_SECONDS
+        )
+        corrected_respawn_seconds = None if is_rule_confirmed else announced_respawn_seconds
+        respawns_at_seconds = (
+            ruled_respawn_seconds
+            if corrected_respawn_seconds is None
+            else corrected_respawn_seconds
+        )
         has_respawned = any(
             event.event_name == INHIBITOR_RESPAWNED_EVENT
             and event.inhibitor_respawned_name == inhibitor_name
@@ -362,10 +383,36 @@ def inhibitor_timers(snapshot: GameSnapshot) -> list[InhibitorTimer]:
                 side="ally" if inhibitor.team == ally_team else "enemy",
                 lane=inhibitor.lane,
                 respawns_at_game_time_seconds=respawns_at_seconds,
-                is_rule_verified=is_rule_verified,
+                # How long before the respawn the announcement comes was seen on the Howling
+                # Abyss only, so a time corrected by it elsewhere is provisional.
+                is_rule_verified=is_rule_confirmed
+                or (is_rule_verified and (is_aram or corrected_respawn_seconds is None)),
             )
         )
     return timers
+
+
+def _announced_respawn_seconds(snapshot: GameSnapshot, inhibitor_kill: GameEvent) -> float | None:
+    """Return when the feed's announcement says a fallen inhibitor is back.
+
+    Args:
+        snapshot: The game's state.
+        inhibitor_kill: The `InhibKilled` event of its latest fall.
+
+    Returns:
+        The game time, from the latest "respawning soon" of that inhibitor since that fall; None
+        without one.
+    """
+    announced_at_seconds = [
+        event.event_time_seconds
+        for event in snapshot.event_list.events
+        if event.event_name == INHIBITOR_RESPAWNING_SOON_EVENT
+        and event.inhibitor_respawning_soon_name == inhibitor_kill.inhibitor_killed_name
+        and event.event_time_seconds >= inhibitor_kill.event_time_seconds
+    ]
+    if not announced_at_seconds:
+        return None
+    return announced_at_seconds[-1] + INHIBITOR_ANNOUNCED_BEFORE_RESPAWN_SECONDS
 
 
 def _objective_timer(snapshot: GameSnapshot, rule: ObjectiveRule) -> ObjectiveTimer:
