@@ -96,6 +96,74 @@ def test_what_a_newer_build_adds_is_kept(tmp_path: Path) -> None:
     assert kept["players"][player_key]["another"] == [1, 2]
 
 
+def test_what_a_newer_build_adds_to_a_game_or_a_recording_read_is_kept(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    file_path = tmp_path / KNOWN_GAMES_NAME
+    recorded_path = recording_of(recordings, FIRST, {OWN_PUUID: [FIRST]}).close()
+    read_anew(file_path, recordings)
+    contents = json.loads(file_path.read_text())
+    [player] = contents["players"].values()
+    player["games"][0]["queueId"] = 420
+    game_worded_anew: JsonValue = {"id": "NA1_5210000009", "createdAt": "2026-11-05T18:00:00Z"}
+    player["games"].append(game_worded_anew)
+    player["recordings_read"][recorded_path.name]["had_list"] = True
+    file_path.write_text(json.dumps(contents))
+    # One more game, and the first is listed again: with another length, now that it is over.
+    longer_first = PlayedGame(FIRST.game_id, FIRST.created_at, 2222)
+    KnownGames.read(file_path, OWN_PUUID).remember(as_listed(SECOND, longer_first))
+    [kept] = json.loads(file_path.read_text())["players"].values()
+    [first_entry] = [game for game in kept["games"] if game.get("gameId") == FIRST.game_id]
+    assert (first_entry["queueId"], first_entry["gameDuration"]) == (420, 2222)
+    assert game_worded_anew in kept["games"]
+    assert len(kept["games"]) == 3
+    assert kept["recordings_read"][recorded_path.name]["had_list"] is True
+    # It was read by that build, so it need not be by this one,
+    assert read_anew(file_path, recordings) == []
+    # until it changes: what was said of it as it was goes then.
+    recorded_path.touch()
+    assert read_anew(file_path, recordings) == [recorded_path.name]
+    [kept_then] = json.loads(file_path.read_text())["players"].values()
+    assert "had_list" not in kept_then["recordings_read"][recorded_path.name]
+
+
+@pytest.mark.parametrize("odd_player", [None, 7, {"games": {"5210000001": 1800}}])
+def test_a_player_whose_entry_cannot_be_read_hides_no_other(
+    tmp_path: Path, odd_player: JsonValue
+) -> None:
+    file_path = tmp_path / KNOWN_GAMES_NAME
+    KnownGames.read(file_path, OTHER_PUUID).remember(as_listed(SECOND))
+    contents = json.loads(file_path.read_text())
+    [others_key] = contents["players"]
+    contents["players"][others_key] = odd_player
+    file_path.write_text(json.dumps(contents))
+    KnownGames.read(file_path, OWN_PUUID).remember(as_listed(FIRST))
+    # The odd one stays as it is, whoever's games are written down.
+    assert known_ids(file_path) == [FIRST.game_id]
+    assert json.loads(file_path.read_text())["players"][others_key] == odd_player
+    assert known_ids(file_path, OTHER_PUUID) == []
+    # Its own player's games are written in its place.
+    KnownGames.read(file_path, OTHER_PUUID).remember(as_listed(SECOND))
+    assert known_ids(file_path, OTHER_PUUID) == [SECOND.game_id]
+    assert known_ids(file_path) == [FIRST.game_id]
+
+
+def test_a_recording_read_that_is_not_worded_so_is_read_again_and_hides_no_game(
+    tmp_path: Path,
+) -> None:
+    recordings = tmp_path / "recordings"
+    file_path = tmp_path / KNOWN_GAMES_NAME
+    first_path = recording_of(recordings, FIRST, {OWN_PUUID: [FIRST]}).close()
+    recording_of(recordings, SECOND, {OWN_PUUID: [SECOND]}).close()
+    read_anew(file_path, recordings)
+    contents = json.loads(file_path.read_text())
+    [player] = contents["players"].values()
+    player["recordings_read"][first_path.name] = "yes"
+    file_path.write_text(json.dumps(contents))
+    assert known_ids(file_path) == [FIRST.game_id, SECOND.game_id]
+    assert read_anew(file_path, recordings) == [first_path.name]
+    assert read_anew(file_path, recordings) == []
+
+
 @pytest.mark.parametrize("contents", ["", "not JSON", "[]", '{"players": 3}'])
 def test_a_file_that_cannot_be_read_holds_no_game_and_is_written_anew(
     tmp_path: Path, contents: str

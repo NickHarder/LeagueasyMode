@@ -14,14 +14,14 @@ its size or its time has changed; which were read is remembered with the games.
 
 `known-games.json` is a file of its own, and no field of the catch-up log beside it, because a build
 that does not know a field of that log takes the whole log for empty. Such a build leaves this file
-alone, and what a newer build adds to it is kept.
+alone, and what a newer build adds to it is kept: to the file, a player, a game or a recording read.
 """
 
 import datetime
 import hashlib
 import json
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Self
 
@@ -174,6 +174,21 @@ class _RecordingRead(BaseModel):
         file_facts = recording_path.stat()
         return cls(size_bytes=file_facts.st_size, changed_at_nanoseconds=file_facts.st_mtime_ns)
 
+    @classmethod
+    def in_entry(cls, entry: JsonValue) -> Self | None:
+        """Return what an entry of the file says of a recording.
+
+        Args:
+            entry: The entry.
+
+        Returns:
+            The recording as it was; None when the entry does not say so, and it is read again.
+        """
+        try:
+            return cls.model_validate(entry)
+        except ValidationError:
+            return None
+
 
 class _KnownPlayer(BaseModel):
     """What the file holds of one player."""
@@ -183,8 +198,52 @@ class _KnownPlayer(BaseModel):
 
     # Each worded as the client words a game, and read one by one: an odd one hides no other.
     games: list[JsonValue] = Field(default_factory=list)
-    # The recordings that their lists were looked for in, by file name.
-    recordings_read: dict[str, _RecordingRead] = Field(default_factory=dict)
+    # The recordings that their lists were looked for in, by file name: each a `_RecordingRead`,
+    # read one by one like the games.
+    recordings_read: dict[str, JsonValue] = Field(default_factory=dict)
+
+    def entries_of_games(self, games: Iterable[ListedGame]) -> list[JsonValue]:
+        """Return what to write down of the player's games.
+
+        Args:
+            games: Every game known of them, those held here included.
+
+        Returns:
+            An entry for each, the earliest first, with whatever else the one held here says; then
+            those held here that are not worded as a game, as they are.
+        """
+        entries_by_id: dict[int, dict[str, JsonValue]] = {}
+        odd_entries: list[JsonValue] = []
+        for entry in self.games:
+            game = _listed_game(entry)
+            if isinstance(entry, dict) and game is not None:
+                entries_by_id[game.game_id] = entry
+            else:
+                odd_entries.append(entry)
+        game_entries = (
+            {**entries_by_id.get(game.game_id, {}), **game.model_dump(mode="json", by_alias=True)}
+            for game in sorted(games, key=lambda game: game.created_milliseconds)
+        )
+        return [*game_entries, *odd_entries]
+
+    def entries_of_recordings(
+        self, recordings_read: Mapping[str, _RecordingRead]
+    ) -> dict[str, JsonValue]:
+        """Return what to write down of the recordings read.
+
+        Args:
+            recordings_read: Every one there is, by file name, as it was when it was read.
+
+        Returns:
+            An entry for each: the one held here, whatever else it says, unless the recording was
+            read again since.
+        """
+        return {
+            name: self.recordings_read[name]
+            if _RecordingRead.in_entry(self.recordings_read.get(name)) == as_it_was
+            else as_it_was.model_dump(mode="json")
+            for name, as_it_was in recordings_read.items()
+        }
 
 
 class _KnownGamesFile(BaseModel):
@@ -192,7 +251,22 @@ class _KnownGamesFile(BaseModel):
 
     model_config = ConfigDict(extra="allow", frozen=True)
 
-    players: dict[str, _KnownPlayer] = Field(default_factory=dict)
+    # Each a `_KnownPlayer`, read one by one: an odd one hides no other, and stays as it is.
+    players: dict[str, JsonValue] = Field(default_factory=dict)
+
+    def player(self, player_key: str) -> _KnownPlayer:
+        """Return what the file holds of a player.
+
+        Args:
+            player_key: What stands for them (`_player_key`).
+
+        Returns:
+            Their part; an empty one when there is none, or it cannot be read.
+        """
+        try:
+            return _KnownPlayer.model_validate(self.players.get(player_key, {}))
+        except ValidationError:
+            return _KnownPlayer()
 
 
 class KnownGames:
@@ -211,7 +285,11 @@ class KnownGames:
         self._games_by_id: Final = {
             game.game_id: game for game in map(_listed_game, known_player.games) if game is not None
         }
-        self._recordings_read: Final = dict(known_player.recordings_read)
+        self._recordings_read: Final = {
+            name: as_it_was
+            for name, entry in known_player.recordings_read.items()
+            if (as_it_was := _RecordingRead.in_entry(entry)) is not None
+        }
 
     @classmethod
     def read(cls, file_path: Path, puuid: str) -> Self:
@@ -224,8 +302,7 @@ class KnownGames:
         Returns:
             The games known.
         """
-        players = _read_known_games_file(file_path).players
-        return cls(file_path, puuid, players.get(_player_key(puuid), _KnownPlayer()))
+        return cls(file_path, puuid, _read_known_games_file(file_path).player(_player_key(puuid)))
 
     @property
     def games(self) -> list[ListedGame]:
@@ -304,31 +381,28 @@ class KnownGames:
         """Write what is known of the player, unless the file says so already.
 
         The file is read again first: it holds other players too, and a second engine may have
-        written it meanwhile. No game it holds of this player is lost.
+        written it meanwhile. No game it holds of this player is lost, and nothing that a newer
+        build put down beside what this one knows.
 
         Raises:
             OSError: The file cannot be written.
         """
         known_file = _read_known_games_file(self.file_path)
         player_key = _player_key(self.puuid)
-        player_before = known_file.players.get(player_key, _KnownPlayer())
+        player_before = known_file.player(player_key)
         for game in map(_listed_game, player_before.games):
             if game is not None:
                 self._games_by_id.setdefault(game.game_id, game)
-        games_by_creation = sorted(self.games, key=lambda game: game.created_milliseconds)
         player_now = player_before.model_copy(
             update={
-                "games": [
-                    game.model_dump(mode="json", by_alias=True) for game in games_by_creation
-                ],
-                "recordings_read": self._recordings_read,
+                "games": player_before.entries_of_games(self.games),
+                "recordings_read": player_before.entries_of_recordings(self._recordings_read),
             }
         )
         if player_now == player_before:
             return
-        file_now = known_file.model_copy(
-            update={"players": {**known_file.players, player_key: player_now}}
-        )
+        players_now = {**known_file.players, player_key: player_now.model_dump(mode="json")}
+        file_now = known_file.model_copy(update={"players": players_now})
         write_whole(self.file_path, json.dumps(file_now.model_dump(mode="json")) + "\n")
 
 

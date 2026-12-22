@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T21:06:09Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T21:09:43Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -313,13 +313,15 @@ none.
 `missed-<gameCreation in UTC>.jsonl.xz`, in the format above, written whole or not at all. It has
 four lines: the start, which is the game's `gameCreation`; the game's answer
 (`/lol-match-history/v1/games/<id>`); its timeline (`/lol-match-history/v1/game-timelines/<id>`);
-and the end, which says it was fetched. Three small files lie beside them: `sent-games.json`, what was
-sent of these; `catch-up.json`, since when a player without recordings is looked after and what the
-client did not give of which game; and `known-games.json`, the games seen in a list of the player's,
-who is named there by a digest of the PUUID alone. The last is a file of its own because a build that
-does not know a field of `catch-up.json` takes the whole of it for empty. An older build leaves
-`known-games.json` alone, and this one keeps in it what a newer build adds. None of the three leaves
-the Mac.
+and the end, which says it was fetched. Three small files lie beside them: `sent-games.json`, what
+was sent of these; `catch-up.json`, since when a player without recordings is looked after and what
+the client did not give of which game; and `known-games.json`, the games seen in a list of the
+player's, who is named there by a digest of the PUUID alone. The last is a file of its own because a
+build that does not know a field of `catch-up.json` takes the whole of it for empty. An older build
+leaves `known-games.json` alone, and this one keeps in it what a newer build adds: a field of the
+file, of a player, of a game or of a recording read (until that recording changes and is read
+again), and a game in another wording. A player's part that cannot be read hides no other player's,
+and is written anew once games of that player are known. None of the three leaves the Mac.
 
 | A fetched game has | It does not have |
 |---|---|
