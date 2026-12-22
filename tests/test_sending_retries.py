@@ -3,8 +3,11 @@
 import asyncio
 import base64
 import contextlib
+import errno
 import json
-from collections.abc import AsyncIterator, Callable
+import os
+import time
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -19,10 +22,11 @@ from leagueasymode.cli import run_overlay
 from leagueasymode.config import Settings
 from leagueasymode.engine_status import EngineStatus, StatusBoard
 from leagueasymode.recording import sender as sender_module
+from leagueasymode.recording import writer as writer_module
 from leagueasymode.recording.sender import SENT_LOG_NAME, GameSender, SentLog
 from leagueasymode.recording.sending_retries import RetryTimings, retry_failed_rounds
 from local_servers import serve, unused_local_url
-from test_sender import REPOSITORY, TOKEN, sending_part, write_games
+from test_sender import REPOSITORY, TOKEN, sending_part, write_games, write_unfinished_game
 
 # The pauses as they are, looked at every millisecond: the tests move the clock on by hand.
 REAL_PAUSES: Final = RetryTimings(look_interval_seconds=0.001)
@@ -241,6 +245,79 @@ async def test_a_round_the_disk_stopped_is_tried_again(
         await retries.clock.pass_minutes(1)
         assert sending_part(retries.board)[0] == "ok"
     assert json.loads((recordings / SENT_LOG_NAME).read_text())["sent"] == ["game-1"]
+
+
+@contextlib.contextmanager
+def no_room_among(recordings: Path) -> Iterator[None]:
+    """A disk too full for a recording to be closed; a copy to send is made on another disk."""
+    write_compressed = writer_module._replace_with_compressed
+
+    def write_if_there_is_room(plain_path: Path, chunks: Iterable[bytes]) -> Path:
+        if plain_path.parent == recordings:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return write_compressed(plain_path, chunks)
+
+    with pytest.MonkeyPatch.context() as full_disk:
+        full_disk.setattr(writer_module, "_replace_with_compressed", write_if_there_is_room)
+        yield
+
+
+async def test_a_game_the_full_disk_kept_from_being_closed_is_tried_again(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    write_unfinished_game(recordings, "game-open", minutes_ago=60)
+    github = GitHubThatRefuses(HandClock(), refusal_count=0)
+    async with retrying(github, recordings) as retries:
+        with no_room_among(recordings):
+            await retries.round_from_elsewhere()
+            assert sending_part(retries.board) == (
+                "problem",
+                "1 recording is not closed yet (the disk is full): trying again in 1 minute",
+            )
+        # A game that could be closed goes all the same, and the line says both.
+        write_games(recordings, ["game-closed"])
+        with no_room_among(recordings):
+            await retries.clock.pass_minutes(1)
+            assert sending_part(retries.board) == (
+                "problem",
+                f"Sent 1 game to {REPOSITORY}; 1 sent in all; 1 recording is not closed yet "
+                "(the disk is full): trying again in 5 minutes",
+            )
+        for _ in range(5):
+            await retries.clock.pass_minutes(1)
+        assert set(github.taken) == {copy_name("game-closed"), copy_name("game-open")}
+        assert sending_part(retries.board)[0] == "ok"
+        await retries.clock.pass_minutes(60)
+        assert retries.started_at_minutes == [1, 6]
+
+
+async def test_a_token_is_looked_for_while_only_a_game_left_open_waits(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    write_unfinished_game(recordings, "game-open", minutes_ago=60)
+    github = GitHubThatRefuses(HandClock(), refusal_count=0)
+    async with retrying(github, recordings, token_source=lambda: None) as retries:
+        with no_room_among(recordings):
+            await retries.round_from_elsewhere()
+        assert sending_part(retries.board) == (
+            "waiting",
+            "No GitHub token in the Keychain: games stay on this Mac (1 not sent)",
+        )
+        await retries.clock.pass_minutes(30)
+        assert retries.started_at_minutes == [30]
+
+
+async def test_a_file_left_open_that_is_no_recording_is_not_tried_again(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    write_unfinished_game(recordings, "game-junk", minutes_ago=60).write_bytes(b"no recording\n")
+    an_hour_ago_seconds = time.time() - 3600
+    os.utime(recordings / "game-junk.jsonl", (an_hour_ago_seconds, an_hour_ago_seconds))
+    # Nothing under a recording's name that the system will not give the bytes of, either.
+    (recordings / "game-folder.jsonl").mkdir()
+    os.utime(recordings / "game-folder.jsonl", (an_hour_ago_seconds, an_hour_ago_seconds))
+    github = GitHubThatRefuses(HandClock(), refusal_count=0)
+    async with retrying(github, recordings) as retries:
+        await retries.round_from_elsewhere()
+        await retries.clock.pass_minutes(60)
+        assert retries.started_at_minutes == []
 
 
 async def test_a_token_that_comes_later_is_found_at_the_next_look_for_it(tmp_path: Path) -> None:

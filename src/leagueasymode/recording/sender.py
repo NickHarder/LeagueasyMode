@@ -237,7 +237,9 @@ def finished_recordings(directory: Path) -> list[Path]:
     )
 
 
-def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
+def close_stale_recordings(
+    directory: Path, now_seconds: float, *, on_left_open: Callable[[str], None] | None = None
+) -> list[Path]:
     """Close the recordings an engine left open, so that they are finished and can be sent.
 
     A recording stays open after its game until the League client gives the match timeline, up to
@@ -249,6 +251,9 @@ def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
     Args:
         directory: The recordings' folder.
         now_seconds: The time now, as `time.time()` gives it.
+        on_left_open: Told why, in a few words, for each recording that a later call may close: the
+            disk would not take it. Not for one that is no recording, or that the system gives
+            nobody to read; None to tell nothing.
 
     Returns:
         The recordings closed.
@@ -274,6 +279,8 @@ def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
                 plain_path.name,
                 type(error).__name__,
             )
+            if on_left_open is not None and isinstance(error, OSError) and _can_be_read(plain_path):
+                on_left_open(_disk_refusal_text(error))
             continue
         logger.info("closed %s, which an engine had left open", plain_path.name)
     return closed
@@ -366,7 +373,13 @@ class GameSender:
         if not self.repository:
             self._note("off", "Off: LEAGUEASYMODE_SEND_GAMES_TO is empty")
             return
-        await asyncio.to_thread(close_stale_recordings, self.recordings_directory, time.time())
+        left_open_reasons: list[str] = []
+        await asyncio.to_thread(
+            close_stale_recordings,
+            self.recordings_directory,
+            time.time(),
+            on_left_open=left_open_reasons.append,
+        )
         log_path = self.recordings_directory / SENT_LOG_NAME
         sent_log = await asyncio.to_thread(read_sent_log, log_path)
         if sent_log.withheld_by != self.build:
@@ -381,11 +394,12 @@ class GameSender:
         ]
         token = await asyncio.to_thread(self.token_source)
         if token is None:
-            unsent_text = f" ({len(unsent)} not sent)" if unsent else ""
+            waiting_count = len(unsent) + len(left_open_reasons)
+            unsent_text = f" ({waiting_count} not sent)" if waiting_count else ""
             self._note(
                 "waiting",
                 f"No GitHub token in the Keychain: games stay on this Mac{unsent_text}",
-                waits_for="a token" if unsent else None,
+                waits_for="a token" if waiting_count else None,
             )
             return
         sent_count = 0
@@ -420,7 +434,11 @@ class GameSender:
             self._note("problem", str(refusal), waits_for="another try")
             return
         self._note_round(
-            sent_count, withheld_reasons, len(sent_log.sent), report_count=len(reports_now)
+            sent_count,
+            withheld_reasons,
+            len(sent_log.sent),
+            left_open_reasons,
+            report_count=len(reports_now),
         )
 
     def _unsent_report_files(self, sent_log: SentLog) -> list[Path]:
@@ -652,6 +670,7 @@ class GameSender:
         sent_count: int,
         withheld_reasons: list[str],
         total_sent: int,
+        left_open_reasons: list[str],
         *,
         report_count: int = 0,
     ) -> None:
@@ -661,10 +680,12 @@ class GameSender:
             sent_count: Games sent this round.
             withheld_reasons: Why each game withheld this round was.
             total_sent: Games sent in all.
+            left_open_reasons: Why each recording left open could not be closed: another round
+                follows for these.
             report_count: Crash and problem report files sent this round.
         """
         reports_text = f"; {report_count} report files sent" if report_count else ""
-        if sent_count == 0 and not withheld_reasons:
+        if sent_count == 0 and not withheld_reasons and not left_open_reasons:
             if report_count:
                 self._note("ok", f"No new games{reports_text}")
                 return
@@ -676,11 +697,20 @@ class GameSender:
             if withheld_reasons
             else ""
         )
-        self._note(
-            "problem" if withheld_reasons else "ok",
+        sent_text = (
             f"Sent {sent_count} {game_word} to {self.repository}; {total_sent} sent in all"
             + withheld_text
-            + reports_text,
+            + reports_text
+        )
+        if not left_open_reasons:
+            self._note("problem" if withheld_reasons else "ok", sent_text)
+            return
+        left_open_text = _left_open_text(left_open_reasons)
+        has_done_anything = bool(sent_count or withheld_reasons or report_count)
+        self._note(
+            "problem",
+            f"{sent_text}; {left_open_text}" if has_done_anything else left_open_text,
+            waits_for="another try",
         )
 
     def _note(self, state: PartState, detail: str, *, waits_for: WaitsFor | None = None) -> None:
@@ -695,6 +725,24 @@ class GameSender:
         self.last_round = FinishedRound(state, detail, waits_for)
         if self.status is not None:
             self.status.set_part("sending", state, detail)
+
+
+def _left_open_text(left_open_reasons: list[str]) -> str:
+    """Say how many recordings could not be closed, for the status page.
+
+    Args:
+        left_open_reasons: Why each could not, one or more.
+
+    Returns:
+        The words, ending in that another round follows.
+    """
+    recordings_text = (
+        "1 recording is"
+        if len(left_open_reasons) == 1
+        else f"{len(left_open_reasons)} recordings are"
+    )
+    reasons_text = ", ".join(sorted(set(left_open_reasons)))
+    return f"{recordings_text} not closed yet ({reasons_text}): {SENDING_AGAIN_LATER}"
 
 
 def _copy_path_in_repository(recording_path: Path) -> str:
@@ -736,17 +784,26 @@ async def _copy_to_send(recording_path: Path) -> bytes:
             logger.warning("withheld %s: %s", recording_path.name, error)
             raise WithheldError("could not be read") from error
         logger.warning("no copy of %s could be written: %s", recording_path.name, error)
-        reason = (
-            "the disk is full"
-            if error.errno in DISK_FULL_ERROR_NUMBERS
-            else f"{type(error).__name__}; the disk may be full"
-        )
         raise SendRefusedError(
-            f"Could not write a copy of a game ({reason}): {SENDING_AGAIN_LATER}"
+            f"Could not write a copy of a game ({_disk_refusal_text(error)}): {SENDING_AGAIN_LATER}"
         ) from error
     except Exception as error:
         logger.exception("withheld %s: it could not be read", recording_path.name)
         raise WithheldError("could not be read") from error
+
+
+def _disk_refusal_text(error: OSError) -> str:
+    """Say in a few words why the disk took no file, for the status page.
+
+    Args:
+        error: What writing the file raised.
+
+    Returns:
+        The words.
+    """
+    if error.errno in DISK_FULL_ERROR_NUMBERS:
+        return "the disk is full"
+    return f"{type(error).__name__}; the disk may be full"
 
 
 def _can_be_read(recording_path: Path) -> bool:
