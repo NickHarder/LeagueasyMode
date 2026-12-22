@@ -4,7 +4,7 @@ title: "Phase 10: testing on the Mac without the back and forth"
 description: A review of the first tests over real games on the owner's Mac and of what made each round slow, and a proposed build order for what removes the owner from the loop, versions told apart, the engine's log kept, a one-click problem report, a tutorial, builds that install themselves, and what is the owner's call.
 tags: [plan, phase-10, field-testing]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-10-28T20:30:00Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T06:36:10Z }
 ---
 
 # Phase 10: testing on the Mac without the back and forth
@@ -38,7 +38,7 @@ fault itself:
 |---|---|---|
 | 10.1 | Versions told apart | Each build is `0.1.0 (build 62, b0d63a8)`: CI's run number and the commit. The menu's first line, the status page, the report, each crash report and each sent game carry it, so "which build was that" is never asked again |
 | 10.2 | The engine's log kept | The app writes the engine's output to `~/Library/Logs/LeagueasyMode/engine.log` instead of dropping it, the last three runs kept; "Open engine log" in the menu. A stop like "exit 1" then has its reason on disk |
-| 10.3 | Report a problem | One menu item, and ⌃⌥⌘R, sends a snapshot to the private repository's `reports/`: the build, the menu's lines (engine, overlay, League's window, keyboard), the status page's report, the crash reports, the end of the engine's log with every player's name removed, the last two minutes of the game's recording anonymized, and a line of the owner's words if they type one. The app sends it itself, so it works when the engine has stopped. The menu says "Report sent"; the owner's message is then just "sent a report" |
+| 10.3 | Report a problem | One menu item, and ⌃⌥⌘R pressed twice within 5 seconds, sends a snapshot to the private repository's `reports/`: the build, the menu's lines (engine, overlay, League's window, keyboard), the status page's report, the crash reports, the end of the engine's log with every player's name removed, the last two minutes of the game's recording anonymized, and a line of the owner's words if they type one. The app sends it itself, so it works when the engine has stopped. The menu says "Report sent"; the owner's message is then just "sent a report" |
 | 10.4 | How to use | A page, opened once on the first start and from the menu ("How to use…"): each shortcut in Mac and Windows-keyboard names (Ctrl + Alt + Windows + L), each widget and minimap mark with what it means and how sure it is, the menu items, and what to do when the mouse or keyboard acts up |
 | 10.5 | Off the Rift | On a map other than Summoner's Rift (ARAM, its Mayhem, Arena) the Rift's widgets hide: the dragon and objective timers, the jungle, the minimap layer. The enemy list, gold, items, fights and win chance stay |
 | 10.6 | Builds that come to the app | Each merge to `main` publishes a build as a prerelease. The app's daily update check (7.3) gains "Install update": it downloads the build, replaces itself and starts again. A file the app downloads itself is not marked as from the internet, so no "Open Anyway" either; that is checked on the Mac |

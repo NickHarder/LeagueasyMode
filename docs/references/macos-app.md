@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check and open at login, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T06:21:44Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T06:36:10Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -246,7 +246,9 @@ a clone's instead, to try a change to the engine.
 
 With no clone there is no `.env`: the engine's settings are read from
 `~/Library/Application Support/LeagueasyMode/settings.env`, in the form of `.env.example`, and its
-files (recordings, the accuracy history, the last game, the preferences) are kept beside it.
+files (recordings, the accuracy history, the last game, the preferences) are kept beside it. A
+mistake in it does not keep the overlay from starting: the value refused is left at its default, and
+the engine's log names it.
 
 **The icon.** A gold scope over a faint minimap, on a dark blue body: an original drawing, with
 no game's artwork in it. `overlay/macos/Resources/AppIcon.svg` is the drawing and `AppIcon.png`
@@ -272,9 +274,11 @@ zip from CI runs on Apple silicon only.
 SHA-256 (`.github/workflows/release.yml`).[^release-workflow] The tag must be the version in
 `pyproject.toml`, which the app takes as its own: bump it in a pull request
 (`uv version --bump minor`), merge, then `git tag v0.2.0 origin/main && git push origin v0.2.0`.
-The workflow builds and checks the app as CI's `macos-app` job does before it publishes.
+The workflow first runs every check of CI on that commit, then builds and checks the app as CI's
+`macos-app` job does before it publishes.
 
-**Builds of main.** Each push to `main` whose checks pass is published as a prerelease, tagged
+**Builds of main.** Each push to `main` whose checks all pass, the scan for secrets and the packaged
+app's test included, is published as a prerelease, tagged
 `build-<run number>`, with `LeagueasyMode-<version>-build-<run number>.zip` and its SHA-256 (CI's
 `prerelease` job). The run number is CI's, the one every build carries in its Info.plist, so a pull
 request's test build and the builds of main are ordered alike. The owner allowed this on

@@ -4,7 +4,7 @@ title: "Architecture"
 description: How the engine, the widgets and the macOS app are layered, where each file on the Mac is written, which League APIs the code relies on and which of them a real recording has confirmed, and how the engine-to-page contract is held.
 tags: [audit, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-11-04T13:52:54Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T06:36:10Z }
 ---
 
 # Architecture audit
@@ -177,5 +177,6 @@ The application directory is `~/Library/Application Support/LeagueasyMode`
 | Static | ruff, mypy, `check_python_rules.py`, pip-audit, gitleaks, okf bundle, skills | CI, one job each |
 
 `.github/workflows/ci.yml` runs every job on every pull request, with no path filter. A push to
-`main` publishes a prerelease that the app installs, after all jobs pass except `macos-app`
-(which `prerelease` re-runs itself).
+`main` publishes a prerelease that the app installs, after every job passes (since 2026-12-22 the
+secrets scan and `macos-app` too). The dependencies are also audited weekly
+(`dependency-audit.yml`).
