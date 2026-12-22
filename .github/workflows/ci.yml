@@ -1,7 +1,8 @@
 # CI for LeagueasyMode.
 #
 # Every pull request runs every check, whatever it changed: a green run is the proof, with no path
-# filter to second-guess. The checks do not wait for one another. No job is allowed to fail.
+# filter to second-guess. The checks do not wait for one another. No job is allowed to fail; one step
+# may on a push, where it says why.
 #
 # Runs for pull requests, manual runs and each push to main, where a green run is published as a
 # prerelease the app installs ("Install update"); never for a push to another branch, whose checks
@@ -198,6 +199,13 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+      # The menu's "Open with League", with this Mac's own launchd, which looks once a minute. The
+      # script gives up by itself before the three minutes are over. It hangs on launchd's timing on a
+      # busy machine, so on a push it says what it found without keeping the build from the player; a
+      # pull request or a manual run fails with it.
+      - run: overlay/macos/scripts/try_open_with_league.sh "$RUNNER_TEMP/app/LeagueasyMode.app"
+        timeout-minutes: 3
+        continue-on-error: ${{ github.event_name == 'push' }}
 
   # Each push to main whose checks all pass is published as a prerelease, tagged build-<run number>,
   # with the zipped app and its SHA-256, which the app's update check finds and "Install update"

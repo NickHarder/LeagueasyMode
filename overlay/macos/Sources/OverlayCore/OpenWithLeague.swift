@@ -426,8 +426,6 @@ public struct OpenWithLeagueSwitch: Sendable {
         } catch {
             return "its files could not be written: \(error.localizedDescription)"
         }
-        // The app is open, whatever an older note says.
-        write(.opened, at: Date())
         let exitStatus = launchctl(["bootstrap", sessionTarget, files.agentURL.path])
         return exitStatus == 0 ? nil : "launchctl \(exitStatus)"
     }

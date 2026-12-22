@@ -116,7 +116,7 @@ final class OpenWithLeagueSwitchTests: XCTestCase {
         launchd.bootstrapStatus = 5
         launchd.approval = .requiresApproval
         XCTAssertEqual(makeSwitch().state(after: .turnOn), .needsApproval)
-        XCTAssertEqual(filesThere, [true, true, true])
+        XCTAssertEqual(filesThere, [true, true, false])
         // The next start of the app does not ask macOS again and again.
         XCTAssertEqual(makeSwitch().state(after: .repair), .needsApproval)
         XCTAssertEqual(launchd.commands.count, 1)
@@ -171,7 +171,7 @@ final class OpenWithLeagueSwitchTests: XCTestCase {
         launchd.isLoaded = false
         launchd.bootstrapStatus = 5
         XCTAssertEqual(makeSwitch().state(after: .repair), .notTaken(reason: "launchctl 5"))
-        XCTAssertEqual(filesThere, [true, true, true])
+        XCTAssertEqual(filesThere, [true, true, false])
     }
 
     func testStartingTheAppTurnsNothingOnByItself() {
