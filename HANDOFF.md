@@ -5,10 +5,10 @@ refreshes it; it describes the current state.
 
 Last updated: 2026-12-22, on `claude/exciting-wozniak-a1u8l8`. The whole-project review and the work
 on it were merged into `main` that day (`eeb66cb`) and published as build 270, which the owner's Mac
-runs. On the branch since: the public test games made again
-from sound copies, what ARAM: Mayhem's recordings showed to be wrong, and the gold, experience and
-position estimates repaired on the sound games. The owner approves what a player would see
-differently before any of it is merged.
+runs. The branch's second round, which the owner approved for `main` on 2026-12-22: "Open with
+League", older missed games asked for by number, what ARAM: Mayhem's recordings showed to be wrong,
+and the gold, experience and position estimates repaired on the sound games. Until its build is out,
+the owner's Mac runs build 270.
 
 ## Where things stand
 
@@ -34,7 +34,7 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 | Recording and sending | Each game recorded and sent to the private repository; a leftover name no longer withholds a game; the server address, the spectator key and any JWT are blanked; two engines never write one recording, and none outlives the app | `tests/test_sender.py`, `tests/test_anonymize.py`, `tests/test_parent_watch.py`, `tests/test_recording_ownership.py` |
 | Games played without the app | Fetched from the League client's match history once the client is open and no game runs, and sent to `missed-games/`: result, stats and timeline, nothing live. On the owner's Mac build 270 fetched 21 games on 2026-12-22 and all arrived. The client lists only about the latest 21 games: older ones are asked for by the numbers the recordings on the Mac hold (25 games), which no real client has yet been asked for | `tests/test_missed_games_run.py`, `tests/test_missed_games_by_id.py`; `docs/references/recordings.md` |
 | A round of sending that failed | Tried again after 1, 5 and 15 minutes, then every 30, never in a game | `tests/test_sending_retries.py` |
-| Opening by itself | "Open with League" in the menu, off until turned on: launchd looks once a minute for the client. "Open at login" beside it. **Not yet seen on the owner's Mac** | `overlay/macos/scripts/try_open_with_league.sh`, in CI's macos-app job; `tests/test_open_with_league_script.py` |
+| Opening by itself | "Open with League" in the menu, off until turned on: launchd looks once a minute for the client. "Open at login" beside it. Works with launchd on CI's Mac and a stand-in for the client; **not yet seen on the owner's Mac** | `overlay/macos/scripts/try_open_with_league.sh`, in CI's macos-app job; `tests/test_open_with_league_script.py` |
 | Updates | Never installed while League's game app runs, asked again just before the app is replaced | `AutomaticUpdate` in `overlay/macos/Sources/OverlayCore/BuildUpdate.swift` |
 
 ## How to check your work
@@ -55,7 +55,8 @@ In `AGENTS.md`, this project's own included: every session reads that file.
 
 ## Open, for the owner
 
-1. **Approve what would look different in the next build**, then the merge: the branch holds it.
+1. **Leave the app open outside a game once the next build is published**: it installs itself, and
+   item 3 says what to look at.
 2. **Say whether players may be looked up again each game.** A rank and a record stood still from
    the first game after the app started. Asking again departs from two approved plans (phase 3,
    decision 3; phase 9, decision 2), left as they are; `3be4884` undoes it. About 70 requests a game,
