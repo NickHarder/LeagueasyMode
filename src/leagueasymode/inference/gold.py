@@ -189,10 +189,15 @@ class GoldRules(BaseModel):
     spread_starts_at_seconds: float = 150.0
     spread_gold_per_second: float = 0.3
     unseen_farm_spread_gold_per_second: float = 0.26
-    # After a shopping trip, the gold left in hand, over the 152 minutes of the recorded games that
-    # ended within 20 seconds of one: 335 on average and 347 either way, in Swiftplay 613 and 533.
-    leftover_mean_gold: float = 300.0
-    leftover_standard_deviation_gold: float = 350.0
+    # After a shopping trip, the gold left in hand, by the timelines at 265 trips of the three
+    # recorded standard games: 189 give or take 200 with a teammate, and with an enemy, whose trip
+    # is seen only when they next are, 546 give or take 466, as they have earned more since. With
+    # one number for both, in each of the five recorded games the enemies came out too poor and the
+    # teammates too rich, the enemies by more the later it was.
+    leftover_mean_gold: float = 190.0
+    leftover_standard_deviation_gold: float = 200.0
+    enemy_leftover_mean_gold: float = 550.0
+    enemy_leftover_standard_deviation_gold: float = 470.0
     # The scoreboard gives an enemy's items as last seen: in 25% of 655 enemy player-minutes of the
     # recorded games the timeline had over 300 gold more of them. So of what an enemy seems to hold
     # beyond this much, this share is taken to be spent, give or take that share (one standard
@@ -314,8 +319,11 @@ class SwiftplayGoldRules(GoldRules):
     )
     spread_starts_at_seconds: float = 75.0
     spread_gold_per_second: float = 0.7
-    leftover_mean_gold: float = 500.0
-    leftover_standard_deviation_gold: float = 500.0
+    # At 179 trips of the two recorded Swiftplay games.
+    leftover_mean_gold: float = 360.0
+    leftover_standard_deviation_gold: float = 410.0
+    enemy_leftover_mean_gold: float = 700.0
+    enemy_leftover_standard_deviation_gold: float = 450.0
 
 
 GOLD_RULES: Final = GoldRules()
@@ -1062,7 +1070,7 @@ def _estimate(
         - _model_variance(anchor.game_time_seconds, rules, is_farm_unseen=is_farm_unseen),
     )
     measured_gold, measured_variance = _after_a_shopping_trip(
-        state, modelled_gold, modelled_variance, game_time_seconds, rules
+        state, modelled_gold, modelled_variance, game_time_seconds, rules, is_enemy=is_enemy
     )
     owned_gold = state.inventory_worth + state.spent_beyond_inventory_gold
     floored_gold = max(measured_gold, owned_gold)
@@ -1111,6 +1119,8 @@ def _after_a_shopping_trip(
     variance: float,
     game_time_seconds: float,
     rules: GoldRules,
+    *,
+    is_enemy: bool,
 ) -> tuple[float, float]:
     """Weigh the end of a shopping trip, if one just ended, against the model's estimate.
 
@@ -1120,6 +1130,7 @@ def _after_a_shopping_trip(
         variance: Its variance.
         game_time_seconds: The game's clock.
         rules: The gold numbers.
+        is_enemy: Whether they are an enemy, whose trip is seen some time after it.
 
     Returns:
         The estimate and its variance after the measurement; unchanged without one.
@@ -1134,10 +1145,13 @@ def _after_a_shopping_trip(
     state.shopping_trip_start_worth = None
     if state.inventory_worth - trip_start_worth < rules.shopping_trip_min_gold:
         return mean_gold, variance
-    measured_gold = (
-        state.inventory_worth + state.spent_beyond_inventory_gold + rules.leftover_mean_gold
+    leftover_mean_gold, leftover_standard_deviation_gold = (
+        (rules.enemy_leftover_mean_gold, rules.enemy_leftover_standard_deviation_gold)
+        if is_enemy
+        else (rules.leftover_mean_gold, rules.leftover_standard_deviation_gold)
     )
-    measurement_variance = rules.leftover_standard_deviation_gold**2
+    measured_gold = state.inventory_worth + state.spent_beyond_inventory_gold + leftover_mean_gold
+    measurement_variance = leftover_standard_deviation_gold**2
     gain = variance / (variance + measurement_variance)
     return mean_gold + gain * (measured_gold - mean_gold), (1.0 - gain) * variance
 

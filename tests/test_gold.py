@@ -555,6 +555,24 @@ def test_a_finished_shopping_trip_is_weighed_against_the_model() -> None:
     assert after.band_gold < before.band_gold
 
 
+def test_an_enemys_shopping_trip_leaves_them_more_than_a_teammates() -> None:
+    # An enemy's items are shown as last seen, so what they bought is seen some time after, and they
+    # have earned more since. The same two top laners, the same creeps, the same purchase.
+    tracker = GoldTracker(UP_TO_DATE_ITEMS)
+    farmed = players_with(Garen={"creep_score": 150}, Darius={"creep_score": 150})
+    bought = players_with(
+        Garen={"creep_score": 150, "items": (BF_SWORD,)},
+        Darius={"creep_score": 150, "items": (BF_SWORD,)},
+    )
+    before = tracker.update(snapshot_at(1199.0, players=farmed), CATALOG)
+    tracker.update(snapshot_at(1200.0, players=bought), CATALOG)
+    after = tracker.update(snapshot_at(1206.0, players=bought), CATALOG)
+    assert before[GAREN].total_gold == before[DARIUS].total_gold
+    assert after[DARIUS].unspent_gold > after[GAREN].unspent_gold + 200
+    # What is left with a teammate is known better.
+    assert after[GAREN].band_gold < after[DARIUS].band_gold
+
+
 def test_the_item_catalogs_arrival_is_not_a_shopping_trip() -> None:
     # The overlay starts mid-game. Darius holds an Infinity Edge, 725 by the scoreboard (its
     # combine cost) and 3,400 by the catalog, which arrives one answer in.
