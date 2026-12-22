@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T14:55:50Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T14:58:12Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -257,12 +257,16 @@ the network is up sends its games once it is:[^sending-retries]
 |---|---|
 | The network, GitHub or the disk refused | After 1 minute, then 5, then 15, then every 30, until one goes through |
 | No GitHub token, and games wait | After 30 minutes, and every 30 after that |
+| A game began, and the round gave way to it | Once that game is over |
 | Nothing is left to send, or only withheld games | Not by itself |
 | Sending is turned off, or its setting is refused | Not by itself |
 
 A round for any other reason (a new game, the button, a problem report) counts, and the pauses
 start anew after it. None is started this way while a game is running, since making a copy takes
-seconds of one core: one that is due then starts once the game is over. Where the status page's line
+seconds of one core: one that is due then starts once the game is over. For the same reason every
+round the engine starts by itself, also at its own start and after a game, stops between two copies
+once a game is running, and says how many are "still to go"; "Send games now" goes on through a
+game. Where the status page's line
 says that the games are sent again later, it says when: "trying again in 5 minutes", "trying again
 once the game is over". A Mac that wakes up starts the pauses anew: the first round comes a minute
 later, once its network is likely back, and not at the moment of waking, when it is not. While a

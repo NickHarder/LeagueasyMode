@@ -96,8 +96,8 @@ type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 # What sending a game again did to its copy in the repository.
 type SentAgain = Literal["replaced", "added", "unchanged"]
 # What a finished round left the games waiting for: another try, after the network, GitHub or the
-# disk refused, or a GitHub token.
-type WaitsFor = Literal["another try", "a token"]
+# disk refused, a GitHub token, or the end of the game that the round gave way to.
+type WaitsFor = Literal["another try", "a token", "the game's end"]
 
 
 @dataclass(frozen=True)
@@ -320,6 +320,7 @@ class GameSender:
         status: StatusBoard | None = None,
         build: str = "",
         setting_problem: str | None = None,
+        is_game_running: Callable[[], bool] = lambda: False,
     ) -> None:
         """Keep where the games are and where they go.
 
@@ -336,6 +337,7 @@ class GameSender:
                 are tried again.
             setting_problem: What is wrong with a setting that says where games go, for the
                 status page; nothing is sent then. None when they are all right.
+            is_game_running: Whether a game is on now, to which a round may give way.
         """
         self.session: Final = session
         self.recordings_directory: Final = recordings_directory
@@ -346,6 +348,7 @@ class GameSender:
         self.status: Final = status
         self.build: Final = build
         self.setting_problem: Final = setting_problem
+        self.is_game_running: Final = is_game_running
         self._round_lock: Final = asyncio.Lock()
         # How the last round ended, a new object each time; None before the first one's end.
         self.last_round: FinishedRound | None = None
@@ -359,15 +362,19 @@ class GameSender:
         """
         return self._round_lock.locked()
 
-    async def send_unsent(self) -> None:
+    async def send_unsent(self, *, gives_way_to_a_game: bool = False) -> None:
         """Send every finished recording not yet sent or withheld, and say how it went.
 
         Nothing that goes wrong here stops the overlay: it is logged and shown, and the next round
         tries again; `last_round` says whether one should start by itself (`sending_retries.py`).
+
+        Args:
+            gives_way_to_a_game: Whether to make no further copy once a game is running, and leave
+                the games not sent yet to the round after it. Not for a round the player asks for.
         """
         async with self._round_lock:
             try:
-                await self._send_round()
+                await self._send_round(gives_way_to_a_game=gives_way_to_a_game)
             except Exception as error:
                 logger.exception("could not send the games")
                 self._note(
@@ -387,8 +394,12 @@ class GameSender:
         if self.setting_problem is None and self.repository:
             self._note("problem", f"{reason}: {SENDING_AGAIN_LATER}", waits_for="another try")
 
-    async def _send_round(self) -> None:
-        """Send every finished recording not yet sent or withheld, and say how it went."""
+    async def _send_round(self, *, gives_way_to_a_game: bool) -> None:
+        """Send every finished recording not yet sent or withheld, and say how it went.
+
+        Args:
+            gives_way_to_a_game: Whether to make no further copy once a game is running.
+        """
         if self.setting_problem is not None:
             self._note("problem", f"Nothing is sent: {self.setting_problem}")
             return
@@ -428,7 +439,9 @@ class GameSender:
         withheld_reasons: list[str] = []
         reports_now: list[str] = []
         try:
-            for recording_path in unsent:
+            for game_index, recording_path in enumerate(unsent):
+                if game_index > 0 and gives_way_to_a_game and self.is_game_running():
+                    break
                 stem = recording_stem(recording_path)
                 self._say_on_the_page(
                     "waiting",
@@ -464,6 +477,7 @@ class GameSender:
             withheld_reasons,
             len(sent_log.sent),
             left_open_reasons,
+            held_back_count=len(unsent) - sent_count - len(withheld_reasons),
             report_count=len(reports_now),
         )
 
@@ -698,6 +712,7 @@ class GameSender:
         total_sent: int,
         left_open_reasons: list[str],
         *,
+        held_back_count: int = 0,
         report_count: int = 0,
     ) -> None:
         """Say how a round went.
@@ -708,6 +723,8 @@ class GameSender:
             total_sent: Games sent in all.
             left_open_reasons: Why each recording left open could not be closed: another round
                 follows for these.
+            held_back_count: Games not copied because the round gave way to a game, after whose end
+                another round follows.
             report_count: Crash and problem report files sent this round.
         """
         reports_text = f"; {report_count} report files sent" if report_count else ""
@@ -728,15 +745,19 @@ class GameSender:
             + withheld_text
             + reports_text
         )
-        if not left_open_reasons:
+        waiting_texts = [
+            *([_left_open_text(left_open_reasons)] if left_open_reasons else []),
+            *([f"{held_back_count} still to go"] if held_back_count else []),
+        ]
+        if not waiting_texts:
             self._note("problem" if withheld_reasons else "ok", sent_text)
             return
-        left_open_text = _left_open_text(left_open_reasons)
         has_done_anything = bool(sent_count or withheld_reasons or report_count)
+        said_texts = [*([sent_text] if has_done_anything else []), *waiting_texts]
         self._note(
-            "problem",
-            f"{sent_text}; {left_open_text}" if has_done_anything else left_open_text,
-            waits_for="another try",
+            "problem" if withheld_reasons or left_open_reasons else "waiting",
+            f"{'; '.join(said_texts)}: {SENDING_AGAIN_LATER}",
+            waits_for="the game's end" if held_back_count else "another try",
         )
 
     def _note(self, state: PartState, detail: str, *, waits_for: WaitsFor | None = None) -> None:
@@ -769,7 +790,7 @@ def _left_open_text(left_open_reasons: list[str]) -> str:
         left_open_reasons: Why each could not, one or more.
 
     Returns:
-        The words, ending in that another round follows.
+        The words.
     """
     recordings_text = (
         "1 recording is"
@@ -777,7 +798,7 @@ def _left_open_text(left_open_reasons: list[str]) -> str:
         else f"{len(left_open_reasons)} recordings are"
     )
     reasons_text = ", ".join(sorted(set(left_open_reasons)))
-    return f"{recordings_text} not closed yet ({reasons_text}): {SENDING_AGAIN_LATER}"
+    return f"{recordings_text} not closed yet ({reasons_text})"
 
 
 def _copy_path_in_repository(recording_path: Path) -> str:

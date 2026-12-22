@@ -129,13 +129,14 @@ async def retrying(
             status=board,
             build=BUILD,
             setting_problem=setting_problem,
+            is_game_running=is_game_running,
         )
         stop_requested = asyncio.Event()
         started_at_minutes: list[float] = []
 
         async def send_round() -> None:
             started_at_minutes.append(github.clock.now_seconds / 60)
-            await sender.send_unsent()
+            await sender.send_unsent(gives_way_to_a_game=True)
 
         task = asyncio.create_task(
             retry_failed_rounds(
@@ -482,6 +483,45 @@ async def test_a_running_game_holds_the_next_round_back_until_it_is_over(tmp_pat
     assert set(github.taken) == {copy_name("game-1")}
 
 
+async def test_a_game_that_starts_in_a_round_holds_back_the_games_not_copied_yet(
+    tmp_path: Path,
+) -> None:
+    # Weeks of games are minutes of copying, which slows the game's own overlay.
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-1", "game-2", "game-3"])
+    github = GitHubThatRefuses(HandClock(), refusal_count=1)
+    games_running: list[str] = []
+    async with retrying(github, recordings, is_game_running=lambda: bool(games_running)) as retries:
+        await retries.round_from_elsewhere()
+        github.on_asked = lambda: games_running.append("a game")
+        await retries.clock.pass_minutes(1)
+        assert set(github.taken) == {copy_name("game-1")}
+        for _ in range(35):
+            await retries.clock.pass_minutes(1)
+        assert sending_part(retries.board) == (
+            "waiting",
+            f"Sent 1 game to {REPOSITORY}; 1 sent in all; 2 still to go: "
+            "trying again once the game is over",
+        )
+        github.on_asked = lambda: None
+        games_running.clear()
+        await retries.clock.pass_minutes(0)
+        assert retries.started_at_minutes == [1, 36]
+        assert sending_part(retries.board) == (
+            "ok",
+            f"Sent 2 games to {REPOSITORY}; 3 sent in all",
+        )
+
+
+async def test_a_round_the_player_asks_for_goes_on_through_a_game(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-1", "game-2"])
+    github = GitHubThatRefuses(HandClock(), refusal_count=0)
+    async with retrying(github, recordings, is_game_running=lambda: True) as retries:
+        await retries.sender.send_unsent()
+    assert set(github.taken) == {copy_name("game-1"), copy_name("game-2")}
+
+
 @pytest.mark.parametrize(
     ("repository", "setting_problem"),
     [("", None), (REPOSITORY, "a setting nobody can read"), (REPOSITORY, None)],
@@ -687,6 +727,44 @@ async def test_the_engine_sends_a_refused_game_by_itself_once_no_game_is_running
             await asyncio.wait_for(github.has_taken_one.wait(), timeout=20)
             assert set(github.taken) == {copy_name("game-1")}
             assert len(github.asked_at_minutes) == 3
+
+
+async def test_the_engines_round_at_the_start_gives_way_to_a_game_too(tmp_path: Path) -> None:
+    # Back after weeks, with a backlog: the app is opened, and a game begun before all are copied.
+    write_games(tmp_path / "recordings", ["game-1", "game-2", "game-3"])
+    games_running = ["a game"]
+    github = GitHubThatRefuses(HandClock(), refusal_count=0)
+    # The first game goes only once the engine has read the game's first answer.
+    github.may_answer.clear()
+    game_requests: list[str] = []
+
+    async def answer(request: web.Request) -> web.Response:
+        game_requests.append(request.path)
+        if len(game_requests) > 1:
+            github.may_answer.set()
+        if games_running:
+            return web.json_response(all_game_data(60.0))
+        return web.json_response({"errorCode": "RESOURCE_NOT_FOUND"}, status=404)
+
+    game = web.Application()
+    game.router.add_get("/liveclientdata/allgamedata", answer)
+    async with (
+        serve(game) as game_url,
+        serve(github.application()) as github_url,
+        aiohttp.ClientSession() as session,
+        running_engine(settings_of_an_engine(tmp_path, game_url, github_url)) as overlay_url,
+    ):
+        shown_line = await wait_for_status(
+            session, overlay_url, lambda line: line.endswith("the game is over")
+        )
+        assert shown_line == (
+            f"Sent 1 game to {REPOSITORY}; 1 sent in all; 2 still to go: "
+            "trying again once the game is over"
+        )
+        assert set(github.taken) == {copy_name("game-1")}
+        games_running.clear()
+        await wait_for_status(session, overlay_url, lambda line: line.endswith("3 sent in all"))
+        assert len(github.taken) == 3
 
 
 @pytest.mark.parametrize("is_mid_game", [True, False], ids=["while recording", "when closing"])

@@ -12,7 +12,8 @@ A Mac that wakes up has no network for a moment: the pauses start anew then too,
 no round is spent at once on a network that is not back.
 
 A round makes a copy of each game, which takes seconds of one core: none is started here while a
-game is running, but as soon as it is over.
+game is running, but as soon as it is over. A round of the engine's own that a game begins in stops
+after the copy it is making, and the rest go once that game is over.
 """
 
 import asyncio
@@ -114,6 +115,9 @@ async def retry_failed_rounds(
             if last_round.waits_for == "a token":
                 refusals_in_a_row = 0
                 pause_seconds = timings.without_a_token_seconds
+            elif last_round.waits_for == "the game's end":
+                refusals_in_a_row = 0
+                pause_seconds = 0.0
             else:
                 is_one_more_refusal = last_round is round_started_here and not has_slept
                 refusals_in_a_row = refusals_in_a_row + 1 if is_one_more_refusal else 1

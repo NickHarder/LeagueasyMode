@@ -322,7 +322,13 @@ async def run_overlay(
         )
         history_path = settings.accuracy_history or default_accuracy_history_path()
         summary_path = settings.last_game_summary or default_last_game_summary_path()
-        game_sender = _game_sender(session, settings, status, setting_problems)
+        game_sender = _game_sender(
+            session,
+            settings,
+            status,
+            setting_problems,
+            is_game_running=lambda: engine.current_state.is_game_running,
+        )
         runner = web.AppRunner(
             create_overlay_application(
                 engine,
@@ -407,7 +413,7 @@ async def run_overlay(
                     lambda: retry_failed_rounds(
                         game_sender,
                         lambda: _send_until_stopped(game_sender, stop_requested),
-                        is_game_running=lambda: engine.current_state.is_game_running,
+                        is_game_running=game_sender.is_game_running,
                         stop_requested=stop_requested,
                         timings=retry_timings,
                     ),
@@ -468,7 +474,7 @@ async def _send_until_stopped(game_sender: GameSender, stop_requested: asyncio.E
 
     A round can wait two minutes for one answer of GitHub's, and a copy takes seconds to make; an
     engine asked to stop waits for neither. What the round had sent is in the sent log; the rest
-    goes at the next start.
+    goes at the next start. The round is the engine's own, and gives way to a game that starts.
 
     Args:
         game_sender: Sends the games.
@@ -476,7 +482,7 @@ async def _send_until_stopped(game_sender: GameSender, stop_requested: asyncio.E
     """
     if stop_requested.is_set():
         return
-    sending_round = asyncio.ensure_future(game_sender.send_unsent())
+    sending_round = asyncio.ensure_future(game_sender.send_unsent(gives_way_to_a_game=True))
     stop_wait = asyncio.ensure_future(stop_requested.wait())
     try:
         await asyncio.wait({sending_round, stop_wait}, return_when=asyncio.FIRST_COMPLETED)
@@ -548,6 +554,8 @@ def _game_sender(
     settings: Settings,
     status: StatusBoard | None,
     setting_problems: Sequence[SettingProblem] = (),
+    *,
+    is_game_running: Callable[[], bool] = lambda: False,
 ) -> GameSender:
     """Return what sends the recorded games, anonymized, to the games' repository.
 
@@ -557,6 +565,7 @@ def _game_sender(
             recordings are.
         status: The status board, told how sending stands; None to tell nothing.
         setting_problems: The settings refused; one that says where games go stops sending.
+        is_game_running: Whether a game is on now, to which the engine's own rounds give way.
 
     Returns:
         The sender.
@@ -575,6 +584,7 @@ def _game_sender(
         status=status,
         build=build_label(),
         setting_problem=sending_problem,
+        is_game_running=is_game_running,
     )
 
 
