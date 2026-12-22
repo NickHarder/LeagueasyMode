@@ -19,7 +19,12 @@ from game_payloads import (
     puuid_of,
     ranked_stats,
 )
-from leagueasymode.recording.anonymize import IdentityLeakError, anonymize_recording
+from leagueasymode.recording.anonymize import (
+    AlreadyAnonymizedError,
+    IdentityLeakError,
+    anonymize_recording,
+    is_anonymized_copy,
+)
 from leagueasymode.recording.file_format import ClientResource
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
 from leagueasymode.recording.writer import RecordingWriter
@@ -31,6 +36,7 @@ from synthetic_recordings import (
     SYNTHETIC_PLAYERS,
     integer_zero_pointers,
     leaves_of,
+    live_snapshot,
     recording_payloads,
     synthetic_jwt,
     values_under,
@@ -39,6 +45,7 @@ from synthetic_recordings import (
 
 STARTED_AT: Final = datetime.datetime(2026, 10, 8, 14, 0, tzinfo=datetime.UTC)
 TIMELINE_PATH: Final = f"/lol-match-history/v1/game-timelines/{GAME_ID}"
+FIXTURES_DIRECTORY: Final = Path(__file__).parent / "fixtures" / "recorded-games"
 
 
 def write_source_recording(directory: Path, extra_payload: JsonValue = None) -> Path:
@@ -411,3 +418,35 @@ def test_a_leftover_identity_stops_the_strict_copy_without_being_printed(tmp_pat
         assert identity not in message, identity
     assert not (tmp_path / "copy.jsonl").exists()
     assert not (tmp_path / "copy.jsonl.xz").exists()
+
+
+@pytest.mark.parametrize("is_strict", [True, False])
+def test_an_anonymized_copy_is_not_anonymized_again(tmp_path: Path, *, is_strict: bool) -> None:
+    # Review A-new3: a copy's ids are the small numbers 1..N and its names `Player N`. Taken for
+    # a raw recording they were collected as identities and numbered afresh, and the strict run
+    # reported the pseudonyms as leaks.
+    source_path = write_raw_recording(tmp_path)
+    assert not is_anonymized_copy(source_path)
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl")
+    assert is_anonymized_copy(copy_path)
+    with pytest.raises(AlreadyAnonymizedError) as raised:
+        anonymize_recording(copy_path, tmp_path / "again.jsonl", is_strict=is_strict)
+    assert str(raised.value) == (
+        "copy.jsonl.xz is already an anonymized copy; anonymize the recording it was made from"
+    )
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["copy.jsonl.xz", "game.jsonl.xz"]
+
+
+def test_a_copy_of_a_game_with_no_client_answers_is_recognised(tmp_path: Path) -> None:
+    # The player on this machine always has a Riot ID in the game's answers.
+    writer = RecordingWriter(tmp_path / "live-only.jsonl")
+    writer.write_started(started_at=STARTED_AT, recorder_version="test", poll_interval_seconds=0.5)
+    writer.write_snapshot(received_at_seconds=0.5, payload=live_snapshot(1.0))
+    source_path = writer.close()
+    assert not is_anonymized_copy(source_path)
+    assert is_anonymized_copy(anonymize_recording(source_path, tmp_path / "copy.jsonl"))
+
+
+@pytest.mark.parametrize("fixture_path", sorted(FIXTURES_DIRECTORY.glob("*.jsonl.xz")), ids=str)
+def test_a_copy_made_before_copies_were_recognised_is_recognised(fixture_path: Path) -> None:
+    assert is_anonymized_copy(fixture_path)

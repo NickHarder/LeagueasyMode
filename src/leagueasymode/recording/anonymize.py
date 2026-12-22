@@ -112,6 +112,13 @@ GAME_CONTENT_FIELDS: Final = frozenset(
     }
 )
 TAG_LINE_PSEUDONYM: Final = "ANON"
+NAME_PSEUDONYM_PREFIX: Final = "Player "
+PUUID_PSEUDONYM_PREFIX: Final = "anonymous-puuid-"
+# How a copy is told from a recording: by what only this module writes. A PUUID's pseudonym, as a
+# value or in a client path, and a Riot ID made of a name's pseudonym and the tag line's.
+RIOT_ID_FIELD: Final = "riotId"
+PUUID_PSEUDONYM_PATTERN: Final = re.compile(rf"{PUUID_PSEUDONYM_PREFIX}\d+")
+RIOT_ID_PSEUDONYM_PATTERN: Final = re.compile(rf"{NAME_PSEUDONYM_PREFIX}\d+#{TAG_LINE_PSEUDONYM}")
 # Shorter names are replaced where they stand alone, but not searched for inside other text, where
 # two or three letters would match by chance.
 SHORTEST_SEARCHED_NAME_LENGTH: Final = 4
@@ -122,6 +129,10 @@ ALL_PLAYERS_KEY: Final = "allPlayers"
 
 class IdentityLeakError(Exception):
     """An identity is still in a recording after anonymizing it, so no copy was written."""
+
+
+class AlreadyAnonymizedError(Exception):
+    """The file is an anonymized copy already; a copy is made from a recording, not from a copy."""
 
 
 @dataclass
@@ -146,7 +157,9 @@ class IdentityMap:
         if not game_name:
             return
         if game_name not in self.name_pseudonyms:
-            self.name_pseudonyms[game_name] = f"Player {len(self.name_pseudonyms) + 1}"
+            self.name_pseudonyms[game_name] = (
+                f"{NAME_PSEUDONYM_PREFIX}{len(self.name_pseudonyms) + 1}"
+            )
         if separator and tag_line:
             self.tag_lines.add(tag_line)
 
@@ -157,7 +170,9 @@ class IdentityMap:
             puuid: The PUUID.
         """
         if puuid and puuid not in self.puuid_pseudonyms:
-            self.puuid_pseudonyms[puuid] = f"anonymous-puuid-{len(self.puuid_pseudonyms) + 1}"
+            self.puuid_pseudonyms[puuid] = (
+                f"{PUUID_PSEUDONYM_PREFIX}{len(self.puuid_pseudonyms) + 1}"
+            )
 
     def add_number(self, number_id: int) -> None:
         """Give an account, summoner or game number a pseudonym, unless it has one.
@@ -296,12 +311,19 @@ def anonymize_recording(
         The compressed copy's path.
 
     Raises:
+        AlreadyAnonymizedError: The source is an anonymized copy, strict or not; nothing is
+            written.
         IdentityLeakError: When strict, an identity would still be in the copy; nothing is left
             behind.
         ValueError: The destination does not end in `.jsonl`.
     """
     if not destination_plain_path.name.endswith(PLAIN_SUFFIX):
         raise ValueError(f"the copy is written to a {PLAIN_SUFFIX} file: {destination_plain_path}")
+    if is_anonymized_copy(source_path):
+        raise AlreadyAnonymizedError(
+            f"{source_path.name} is already an anonymized copy;"
+            " anonymize the recording it was made from"
+        )
     identity_map = collect_identities(source_path)
     writer = RecordingWriter(destination_plain_path)
     try:
@@ -311,6 +333,37 @@ def anonymize_recording(
         destination_plain_path.unlink()
         raise
     return writer.close()
+
+
+def is_anonymized_copy(recording_path: Path) -> bool:
+    """Return whether a recording is an anonymized copy, told by what only a copy holds.
+
+    A copy's pseudonyms are small numbers and `Player N` names, so taking one for a recording
+    would collect them as identities and number them afresh. A copy is known by its shape, not
+    by a marker in its first line: the copies made before this check existed carry no marker,
+    and one test that knows them all cannot disagree with a second. Every copy of a played game
+    holds one of the signs, because the player on the machine always has a Riot ID in the game's
+    answers and every client answer about a player holds a PUUID; no recording holds either,
+    short of a player whose real Riot ID is `Player 3#ANON`.
+
+    The game's whole answers and the client's answers are read; the answers written as changes
+    are not, as a sign in one of those is in the whole answer before it too.
+
+    Args:
+        recording_path: The recording.
+
+    Returns:
+        Whether it holds a PUUID's pseudonym or a Riot ID's.
+    """
+    for record in iter_recording_lines(recording_path):
+        if isinstance(record, SnapshotKeyframe) and _holds_pseudonym(record.payload, None):
+            return True
+        if isinstance(record, ClientResource) and (
+            PUUID_PSEUDONYM_PATTERN.search(record.path) is not None
+            or _holds_pseudonym(record.payload, None)
+        ):
+            return True
+    return False
 
 
 def collect_identities(source_path: Path) -> IdentityMap:
@@ -451,6 +504,27 @@ def _jwt_leaks(value: JsonValue, path: str) -> list[str]:
     if isinstance(value, str) and JWT_PATTERN.search(value):
         return [f"{path}: {JWT_LEAK}"]
     return []
+
+
+def _holds_pseudonym(value: JsonValue, field_name: str | None) -> bool:
+    """Return whether a JSON value holds, at any depth, a pseudonym only a copy has.
+
+    Args:
+        value: The value.
+        field_name: The key it sits under, or None at the top.
+
+    Returns:
+        Whether a PUUID field holds a PUUID's pseudonym or a Riot ID field a Riot ID's.
+    """
+    if isinstance(value, dict):
+        return any(_holds_pseudonym(item, key) for key, item in value.items())
+    if isinstance(value, list):
+        return any(_holds_pseudonym(item, field_name) for item in value)
+    if not isinstance(value, str):
+        return False
+    if field_name in PUUID_FIELDS:
+        return PUUID_PSEUDONYM_PATTERN.fullmatch(value) is not None
+    return field_name == RIOT_ID_FIELD and RIOT_ID_PSEUDONYM_PATTERN.fullmatch(value) is not None
 
 
 def _collect_from_value(

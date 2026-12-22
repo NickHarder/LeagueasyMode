@@ -51,6 +51,20 @@ def test_anonymize_refuses_when_a_name_would_stay(
     assert not (tmp_path / "game-anonymized.jsonl.xz").exists()
 
 
+def test_anonymize_refuses_a_copy_with_one_line(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    source_path = write_recording(tmp_path, player_name="nobody in particular")
+    assert main(["anonymize", str(source_path)]) == 0
+    caplog.clear()
+    assert main(["anonymize", str(tmp_path / "game-anonymized.jsonl.xz")]) == 1
+    assert [record.getMessage() for record in caplog.records] == [
+        "game-anonymized.jsonl.xz is already an anonymized copy;"
+        " anonymize the recording it was made from"
+    ]
+    assert not (tmp_path / "game-anonymized-anonymized.jsonl.xz").exists()
+
+
 def test_the_command_list_is_shown_without_arguments(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main([])

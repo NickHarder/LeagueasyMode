@@ -74,7 +74,11 @@ from leagueasymode.player_intel import PLAYER_LOOKUP_PATH_PREFIXES
 from leagueasymode.preferences import load_layout, load_preferences
 from leagueasymode.problem_report import make_problem_report
 from leagueasymode.recorder import RecorderTimings, record_games
-from leagueasymode.recording.anonymize import IdentityLeakError, anonymize_recording
+from leagueasymode.recording.anonymize import (
+    AlreadyAnonymizedError,
+    IdentityLeakError,
+    anonymize_recording,
+)
 from leagueasymode.recording.file_format import COMPRESSED_SUFFIX, PLAIN_SUFFIX
 from leagueasymode.recording.sender import (
     GameSender,
@@ -1028,7 +1032,7 @@ def _anonymize(recording_path: Path, output_path: Path | None) -> int:
     destination_plain_path = destination_path.with_name(destination_path.name.removesuffix(".xz"))
     try:
         written_path = anonymize_recording(recording_path, destination_plain_path)
-    except IdentityLeakError as error:
+    except (IdentityLeakError, AlreadyAnonymizedError) as error:
         logger.error("%s", error)
         return EXIT_FAILURE
     logger.info("wrote %s", written_path)
