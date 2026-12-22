@@ -14,8 +14,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // ⌃⌥C copies the last game's closing line for the player to paste; nothing is sent to chat.
     private static let copyShortcutDescription = "⌃⌥C"
     private static let copyHotKeyIdentifier: UInt32 = 3
-    // How long the app waits before starting a stopped engine again, so its port is free.
-    private static let engineRestartDelaySeconds: TimeInterval = 3
     // ⌃⌥1 to ⌃⌥5 pick an enemy in role order; ⌃⌥F, ⌃⌥D and ⌃⌥R name the spell they used.
     private static let firstPickHotKeyIdentifier: UInt32 = 10
     private static let firstSpellHotKeyIdentifier: UInt32 = 20
@@ -87,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var gameWindowTimer: Timer?
     // How often a stopped engine is started again; none once the app is quitting.
     private var restartPolicy = EngineRestartPolicy()
+    // When the running engine was started, until it announces its address; nil otherwise.
+    private var engineStartedAt: Date?
     private var isTerminating = false
     // What became of the last problem report, for the menu; nil before the first.
     private var reportStatusText: String?
@@ -209,6 +209,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             try process.start()
             engineProcess = process
+            engineStartedAt = Date()
+            updateEngineStatus("Engine: starting…")
         } catch {
             updateEngineStatus("Engine: could not start uv (\(error.localizedDescription))")
         }
@@ -216,6 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func engineDidAnnounce(_ overlayURL: URL) {
         self.overlayURL = overlayURL
+        engineStartedAt = nil
         // A page loaded afresh is out of edit mode; so is the app.
         isEditingLayout = false
         editingStartedAt = nil
@@ -240,21 +243,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.open(pageURL)
     }
 
-    /// Starts a stopped engine again after a moment, unless the app is quitting or the engine has
-    /// stopped too often (`EngineRestartPolicy`); its log then holds why, in the previous run's file.
+    /// Starts a stopped engine again, unless the app is quitting: after a wait that grows with
+    /// each restart, and every few minutes once it has stopped too often (`EngineRestartPolicy`);
+    /// its log holds why it stopped, in the previous run's file.
     private func engineDidStop(exitStatus: Int32) {
         engineProcess = nil
         overlayURL = nil
+        engineStartedAt = nil
         guard !isTerminating else {
             return
         }
-        guard restartPolicy.shouldRestart(at: Date()) else {
-            updateEngineStatus("Engine: stopped (exit \(exitStatus)) after repeated restarts")
-            return
-        }
-        updateEngineStatus("Engine: stopped (exit \(exitStatus)); starting again…")
+        let nextStart = restartPolicy.nextStart(afterStopAt: Date())
+        updateEngineStatus(EngineRestartPolicy.stoppedText(exitStatus: exitStatus, nextStart: nextStart))
         Timer.scheduledTimer(
-            timeInterval: Self.engineRestartDelaySeconds,
+            timeInterval: nextStart.delaySeconds,
             target: self,
             selector: #selector(engineRestartTimerFired(_:)),
             userInfo: nil,
@@ -266,6 +268,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !isTerminating && engineProcess == nil {
             startEngine()
         }
+    }
+
+    /// The menu's "Start engine", shown while no engine runs: starts one without the wait.
+    @objc private func startEngineFromMenu(_ sender: NSMenuItem) {
+        if !isTerminating && engineProcess == nil {
+            startEngine()
+        }
+    }
+
+    /// Stops an engine that has not announced its address in time (`EngineRestartPolicy`); its
+    /// stopping starts it again as any other stop does.
+    private func stopAnEngineThatDoesNotAnnounce() {
+        guard
+            let engineStartedAt,
+            overlayURL == nil,
+            EngineRestartPolicy.hasAnnounceTimedOut(startedAt: engineStartedAt, now: Date())
+        else {
+            return
+        }
+        self.engineStartedAt = nil
+        updateEngineStatus(EngineRestartPolicy.announceTimeoutText)
+        engineProcess?.stop()
     }
 
     private func updateEngineStatus(_ statusText: String) {
@@ -779,6 +803,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(Self.disabledItem("LeagueasyMode \(buildInfo.label)"))
         menu.addItem(Self.disabledItem(engineStatusText))
+        if engineProcess == nil && !isTerminating {
+            let startEngineItem = NSMenuItem(
+                title: "Start engine", action: #selector(startEngineFromMenu(_:)), keyEquivalent: ""
+            )
+            startEngineItem.target = self
+            menu.addItem(startEngineItem)
+        }
         menu.addItem(Self.disabledItem(pageState.menuText))
         if let keyboardText = KeyboardHandBack.menuText(handBackCount: keyboardHandBackCount) {
             menu.addItem(Self.disabledItem(keyboardText))
@@ -1026,6 +1057,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func gameWindowTimerFired(_ timer: Timer) {
         followGameWindow()
         installAutomaticallyIfPossible()
+        stopAnEngineThatDoesNotAnnounce()
         if let editingStartedAt, LayoutEditing.hasRunOut(startedAt: editingStartedAt, now: Date()) {
             endEditingLayout()
         }

@@ -1085,3 +1085,64 @@ final class UpdateReplacementTests: XCTestCase {
         XCTAssertEqual(UpdateReplacement.waitingText(buildNumber: 230), "Update: build 230 waits until the game is over")
     }
 }
+
+final class EngineSupervisionTests: XCTestCase {
+    private let firstStop = Date(timeIntervalSince1970: 1_000)
+
+    func testEachQuickRestartWaitsTwiceAsLongAsTheOneBefore() {
+        var policy = EngineRestartPolicy()
+        let starts = (0..<5).map { stop in
+            policy.nextStart(afterStopAt: firstStop.addingTimeInterval(Double(stop) * 60))
+        }
+        XCTAssertEqual(starts.map(\.delaySeconds), [3, 6, 12, 24, 48])
+        XCTAssertEqual(starts.map(\.isSlowRetry), [false, false, false, false, false])
+    }
+
+    func testAfterFiveRestartsTheEngineIsTriedAgainEveryFiveMinutesRatherThanNever() {
+        var policy = EngineRestartPolicy()
+        for stop in 0..<5 {
+            _ = policy.nextStart(afterStopAt: firstStop.addingTimeInterval(Double(stop)))
+        }
+        let sixthStop = firstStop.addingTimeInterval(10)
+        XCTAssertEqual(policy.nextStart(afterStopAt: sixthStop), EngineStart(delaySeconds: 5 * 60, isSlowRetry: true))
+        // The slow retry stops at once too: still within ten minutes of the quick ones, so slow again.
+        let seventhStop = sixthStop.addingTimeInterval(5 * 60 + 1)
+        XCTAssertEqual(policy.nextStart(afterStopAt: seventhStop), EngineStart(delaySeconds: 5 * 60, isSlowRetry: true))
+    }
+
+    func testOnceTheQuickRestartsAreTenMinutesOldTheEngineIsStartedQuicklyAgain() {
+        var policy = EngineRestartPolicy()
+        for stop in 0..<5 {
+            _ = policy.nextStart(afterStopAt: firstStop.addingTimeInterval(Double(stop)))
+        }
+        let muchLater = firstStop.addingTimeInterval(10 * 60 + 5)
+        XCTAssertEqual(policy.nextStart(afterStopAt: muchLater), EngineStart(delaySeconds: 3, isSlowRetry: false))
+        XCTAssertEqual(
+            policy.nextStart(afterStopAt: muchLater.addingTimeInterval(30)), EngineStart(delaySeconds: 6, isSlowRetry: false)
+        )
+    }
+
+    func testAnEngineThatDoesNotAnnounceItsAddressHasTenMinutes() {
+        XCTAssertFalse(EngineRestartPolicy.hasAnnounceTimedOut(startedAt: firstStop, now: firstStop))
+        XCTAssertFalse(
+            EngineRestartPolicy.hasAnnounceTimedOut(startedAt: firstStop, now: firstStop.addingTimeInterval(10 * 60 - 1))
+        )
+        XCTAssertTrue(
+            EngineRestartPolicy.hasAnnounceTimedOut(startedAt: firstStop, now: firstStop.addingTimeInterval(10 * 60))
+        )
+    }
+
+    func testTheMenuSaysWhenAStoppedEngineIsStartedAgain() {
+        XCTAssertEqual(
+            EngineRestartPolicy.stoppedText(exitStatus: 1, nextStart: EngineStart(delaySeconds: 3, isSlowRetry: false)),
+            "Engine: stopped (exit 1); starting again\u{2026}"
+        )
+        XCTAssertEqual(
+            EngineRestartPolicy.stoppedText(exitStatus: 2, nextStart: EngineStart(delaySeconds: 300, isSlowRetry: true)),
+            "Engine: stopped (exit 2) after repeated restarts; trying again in 5 minutes"
+        )
+        XCTAssertEqual(
+            EngineRestartPolicy.announceTimeoutText, "Engine: no address after 10 minutes; starting it again\u{2026}"
+        )
+    }
+}
