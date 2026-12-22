@@ -47,6 +47,7 @@ import {
   applyLayout,
   enemyStripRoomPixels,
   isEditingLayout,
+  keepCalloutsBesideOverview,
   keepWidgetsInWindow,
   startLayoutEditing,
 } from "./layout.js";
@@ -1558,6 +1559,7 @@ function render(): void {
   renderCallouts(nowMilliseconds);
   renderYouPanel();
   renderOverview();
+  keepCalloutsBesideOverview();
   keepWidgetsInWindow();
   updateRoastCard(latestReceivedState?.state.is_game_running ?? false);
   reportClickRegions();

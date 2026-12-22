@@ -65,6 +65,13 @@ final class EngineProcess {
             process.terminate()
         }
     }
+
+    /// Ends an engine that did not stop when asked, with the signal no program can ignore.
+    func endForGood() {
+        if process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
+        }
+    }
 }
 
 /// This run's engine log, written from the output pipe's queue; the lock keeps writes whole.

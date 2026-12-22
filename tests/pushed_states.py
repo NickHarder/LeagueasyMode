@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 import aiohttp
+import pytest
 from playwright.async_api import Page, async_playwright
 
 from leagueasymode.engine import OverlayEngine
@@ -97,6 +98,9 @@ SHOWN_CALLOUTS: Final[tuple[tuple[CalloutKind, str], ...]] = (
     ("missing", "Nunu & Willump missing 0:25, last seen at Dragon"),
     ("went_back", "Miss Fortune went back: bot is open for 0:24"),
 )
+# The longest callout there is, as the engine words it (`inference/callouts.py`): the jungler with
+# the longest name back from base.
+LONGEST_CALLOUT_TEXT: Final = "Nunu & Willump went back: in the jungle again in ~0:24"
 CAMP_PLACES: Final = (
     ("their blue", 11000.0, 7000.0),
     ("their gromp", 12700.0, 6400.0),
@@ -133,6 +137,18 @@ WIDGET_BOXES: Final = """() => {
 }"""
 
 
+# Stands in for the font the widgets ask for first. DejaVu Sans, which Linux computers have, and
+# Verdana, which Macs have, are drawn to the same widths, about a sixth wider than Inter's.
+WIDE_FONT_FACE: Final = """@font-face {
+    font-family: "-apple-system";
+    src: local("DejaVu Sans Bold"), local("DejaVuSans-Bold"),
+        local("Verdana Bold"), local("Verdana-Bold");
+    font-weight: 100 900;
+}"""
+IS_WIDE_FONT_LOADED: Final = """() => document.fonts.load('600 12px "-apple-system"')
+    .then((faces) => faces.length > 0, () => false)"""
+
+
 @contextlib.asynccontextmanager
 async def open_pushed_page(
     tmp_path: Path, width: int, height: int
@@ -165,6 +181,13 @@ async def push_state(page: Page, state: OverlayState) -> None:
 
 async def push_sign_of_life(page: Page) -> None:
     await page.evaluate("window.pushEvent('alive', '1')")
+
+
+async def draw_in_a_wide_font(page: Page) -> None:
+    """Draw the widgets in the widest font they may meet, whatever this computer's own is."""
+    await page.add_style_tag(content=WIDE_FONT_FACE)
+    if not await page.evaluate(IS_WIDE_FONT_LOADED):
+        pytest.skip("neither DejaVu Sans nor Verdana is on this computer")
 
 
 async def widget_boxes(page: Page) -> dict[str, list[float]]:

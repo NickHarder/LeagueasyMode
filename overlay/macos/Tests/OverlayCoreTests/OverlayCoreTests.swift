@@ -1132,6 +1132,12 @@ final class EngineSupervisionTests: XCTestCase {
         )
     }
 
+    func testAnEngineAskedToStopHasFifteenSeconds() {
+        XCTAssertFalse(EngineRestartPolicy.hasStopTimedOut(askedAt: firstStop, now: firstStop))
+        XCTAssertFalse(EngineRestartPolicy.hasStopTimedOut(askedAt: firstStop, now: firstStop.addingTimeInterval(14)))
+        XCTAssertTrue(EngineRestartPolicy.hasStopTimedOut(askedAt: firstStop, now: firstStop.addingTimeInterval(15)))
+    }
+
     func testTheMenuSaysWhenAStoppedEngineIsStartedAgain() {
         XCTAssertEqual(
             EngineRestartPolicy.stoppedText(exitStatus: 1, nextStart: EngineStart(delaySeconds: 3, isSlowRetry: false)),

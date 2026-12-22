@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T05:51:06Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T06:21:44Z }
 ---
 
 # Users, moments and use cases

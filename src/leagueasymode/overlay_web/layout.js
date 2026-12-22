@@ -30,6 +30,11 @@ const SCALE_PER_PIXEL = 1 / 250;
 const SCALE_PER_WHEEL_STEP = 0.05;
 // A size set with the wheel is kept once the wheel rests this long.
 const WHEEL_SAVE_DELAY_MILLISECONDS = 300;
+// The least the callouts stay away from the overview beside them, in pixels.
+const CALLOUT_GAP_PIXELS = 8;
+// Callouts are never made narrower than this, in pixels: with less room than that beside the
+// overview, one of the two was moved there by the player.
+const NARROWEST_CALLOUT_PIXELS = 160;
 export const WIDGET_ELEMENT_IDS = {
     objective_strip: "objective-strip",
     callouts: "callouts",
@@ -401,6 +406,29 @@ export function keepWidgetsInWindow() {
     for (const widget of MOVABLE_WIDGETS) {
         keepInWindow(widget);
     }
+}
+/**
+ * Keep the callouts clear of the overview beside them: while it shows, they are no wider than the
+ * room it leaves around their middle, and a longer one wraps. The room is measured, for how wide
+ * both are depends on the font the computer has. Called as the widgets are drawn.
+ */
+export function keepCalloutsBesideOverview() {
+    const callouts = document.getElementById(WIDGET_ELEMENT_IDS.callouts);
+    const overview = document.getElementById(WIDGET_ELEMENT_IDS.overview);
+    if (callouts === null || overview === null) {
+        return;
+    }
+    const calloutsBox = callouts.getBoundingClientRect();
+    const overviewBox = overview.getBoundingClientRect();
+    const middle = calloutsBox.left + calloutsBox.width / 2;
+    const room = 2 * (middle - overviewBox.right - CALLOUT_GAP_PIXELS);
+    if (overviewBox.width === 0 || room < NARROWEST_CALLOUT_PIXELS) {
+        callouts.style.removeProperty("--callout-max-width");
+        return;
+    }
+    // In the callouts' own points, which their size on the overlay then scales.
+    const widest = Math.floor(room / (currentScales.callouts ?? USUAL_SCALE));
+    callouts.style.setProperty("--callout-max-width", `${String(widest)}px`);
 }
 /** Put every widget back; the minimap layer's fit and the opacity, which are no widget's place, stay. */
 function resetLayout() {
