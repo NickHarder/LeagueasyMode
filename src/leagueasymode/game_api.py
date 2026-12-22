@@ -38,6 +38,9 @@ class NoAnswer:
 
     text: str
     is_problem: bool
+    # Whether nothing listens on the game's port, as while no game runs; a game that loads, or that
+    # is slow, listens all the same.
+    is_nothing_listening: bool = False
 
 
 def no_answer_of(error: BaseException) -> NoAnswer:
@@ -63,7 +66,11 @@ def no_answer_of(error: BaseException) -> NoAnswer:
             f"The secure connection to the game failed ({type(error).__name__})", is_problem=True
         )
     if isinstance(error, aiohttp.ClientConnectorError):
-        return NoAnswer("Nothing answers on the game's port: no game is running", is_problem=False)
+        return NoAnswer(
+            "Nothing answers on the game's port: no game is running",
+            is_problem=False,
+            is_nothing_listening=True,
+        )
     if isinstance(error, TimeoutError):
         return NoAnswer("The game did not answer in time: it may be loading", is_problem=False)
     return NoAnswer(f"The request to the game failed ({type(error).__name__})", is_problem=True)
@@ -94,6 +101,15 @@ class GameApiClient:
         self.request_timeout: Final = aiohttp.ClientTimeout(total=request_timeout_seconds)
         # Why the last request had no answer; None after an answer.
         self.last_no_answer: NoAnswer | None = None
+
+    @property
+    def is_something_there(self) -> bool:
+        """Whether a game was on its port at the last request, whatever it answered.
+
+        One that loads, is slow, or answers what nobody can read is a game too; before the first
+        request nobody knows, and one is taken to be there.
+        """
+        return self.last_no_answer is None or not self.last_no_answer.is_nothing_listening
 
     async def fetch_all_game_data(self) -> JsonValue | None:
         """Return the game's whole state, or None when there is no game to answer.

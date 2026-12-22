@@ -327,7 +327,10 @@ async def run_overlay(
             settings,
             status,
             setting_problems,
-            is_game_running=lambda: engine.current_state.is_game_running,
+            # The engine's state shows no game while one loads, or answers what it cannot read.
+            is_game_running=lambda: (
+                engine.current_state.is_game_running or engine.game_api.is_something_there
+            ),
         )
         runner = web.AppRunner(
             create_overlay_application(

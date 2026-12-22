@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T14:58:12Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T15:01:59Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -266,7 +266,8 @@ start anew after it. None is started this way while a game is running, since mak
 seconds of one core: one that is due then starts once the game is over. For the same reason every
 round the engine starts by itself, also at its own start and after a game, stops between two copies
 once a game is running, and says how many are "still to go"; "Send games now" goes on through a
-game. Where the status page's line
+game. A game runs for this while anything answers on its port: also one that loads, is slow, or
+answers what the engine cannot read. Where the status page's line
 says that the games are sent again later, it says when: "trying again in 5 minutes", "trying again
 once the game is over". A Mac that wakes up starts the pauses anew: the first round comes a minute
 later, once its network is likely back, and not at the moment of waking, when it is not. While a

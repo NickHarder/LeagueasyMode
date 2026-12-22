@@ -690,70 +690,90 @@ async def wait_for_status(
     return shown_line
 
 
+class StandInGame:
+    """The game's API: one answer again and again, until the game is gone and nothing listens."""
+
+    def __init__(self, answer: JsonValue) -> None:
+        # None for the 404 of a game that loads.
+        self.answer = answer
+        self.request_count = 0
+        # Set once the engine has read an answer, and so asks for the next.
+        self.is_read = asyncio.Event()
+        self._server = contextlib.AsyncExitStack()
+
+    async def __aenter__(self) -> str:
+        application = web.Application()
+        application.router.add_get("/liveclientdata/allgamedata", self._give_the_answer)
+        return await self._server.enter_async_context(serve(application))
+
+    async def __aexit__(self, *_error: object) -> None:
+        await self.quit()
+
+    async def quit(self) -> None:
+        await self._server.aclose()
+
+    async def _give_the_answer(self, _request: web.Request) -> web.Response:
+        self.request_count += 1
+        if self.request_count > 1:
+            self.is_read.set()
+        if self.answer is None:
+            return web.json_response({"errorCode": "RESOURCE_NOT_FOUND"}, status=404)
+        return web.json_response(self.answer)
+
+
+def answer_nobody_can_read() -> JsonValue:
+    """A running game's answer with a field of another kind, as a patch may bring."""
+    game_answer = all_game_data(60.0)
+    assert isinstance(game_answer, dict)
+    return {**game_answer, "gameData": {"gameTime": {"seconds": 60.0}}}
+
+
+@pytest.mark.parametrize(
+    "game_answer",
+    [all_game_data(60.0), answer_nobody_can_read(), None],
+    ids=["a game", "a game nobody can read", "a loading screen"],
+)
 async def test_the_engine_sends_a_refused_game_by_itself_once_no_game_is_running(
-    tmp_path: Path,
+    tmp_path: Path, game_answer: JsonValue
 ) -> None:
-    recordings = tmp_path / "recordings"
-    write_games(recordings, ["game-1"])
-    games_running = ["a game"]
-    game = web.Application()
+    write_games(tmp_path / "recordings", ["game-1"])
+    game = StandInGame(game_answer)
     github = GitHubThatRefuses(HandClock(), refusal_count=2)
     # GitHub refuses the start's round only once the engine has read the game's first answer.
     github.may_answer.clear()
-    game_requests: list[str] = []
-
-    async def answer(request: web.Request) -> web.Response:
-        game_requests.append(request.path)
-        if len(game_requests) > 1:
-            github.may_answer.set()
-        if games_running:
-            return web.json_response(all_game_data(60.0))
-        return web.json_response({"errorCode": "RESOURCE_NOT_FOUND"}, status=404)
-
-    game.router.add_get("/liveclientdata/allgamedata", answer)
     async with (
-        serve(game) as game_url,
+        game as game_url,
         serve(github.application()) as github_url,
         aiohttp.ClientSession() as session,
+        running_engine(settings_of_an_engine(tmp_path, game_url, github_url)) as overlay_url,
     ):
-        settings = settings_of_an_engine(tmp_path, game_url, github_url)
-        async with running_engine(settings) as overlay_url:
-            shown_line = await wait_for_status(
-                session, overlay_url, lambda line: line.endswith("the game is over")
-            )
-            assert shown_line == "GitHub answered 503: trying again once the game is over"
-            assert len(github.asked_at_minutes) == 1
-            games_running.clear()
-            await asyncio.wait_for(github.has_taken_one.wait(), timeout=20)
-            assert set(github.taken) == {copy_name("game-1")}
-            assert len(github.asked_at_minutes) == 3
+        await asyncio.wait_for(game.is_read.wait(), timeout=20)
+        github.may_answer.set()
+        shown_line = await wait_for_status(
+            session, overlay_url, lambda line: line.endswith("the game is over")
+        )
+        assert shown_line == "GitHub answered 503: trying again once the game is over"
+        assert len(github.asked_at_minutes) == 1
+        await game.quit()
+        await asyncio.wait_for(github.has_taken_one.wait(), timeout=20)
+        assert set(github.taken) == {copy_name("game-1")}
+        assert len(github.asked_at_minutes) == 3
 
 
 async def test_the_engines_round_at_the_start_gives_way_to_a_game_too(tmp_path: Path) -> None:
     # Back after weeks, with a backlog: the app is opened, and a game begun before all are copied.
     write_games(tmp_path / "recordings", ["game-1", "game-2", "game-3"])
-    games_running = ["a game"]
+    game = StandInGame(all_game_data(60.0))
     github = GitHubThatRefuses(HandClock(), refusal_count=0)
-    # The first game goes only once the engine has read the game's first answer.
     github.may_answer.clear()
-    game_requests: list[str] = []
-
-    async def answer(request: web.Request) -> web.Response:
-        game_requests.append(request.path)
-        if len(game_requests) > 1:
-            github.may_answer.set()
-        if games_running:
-            return web.json_response(all_game_data(60.0))
-        return web.json_response({"errorCode": "RESOURCE_NOT_FOUND"}, status=404)
-
-    game = web.Application()
-    game.router.add_get("/liveclientdata/allgamedata", answer)
     async with (
-        serve(game) as game_url,
+        game as game_url,
         serve(github.application()) as github_url,
         aiohttp.ClientSession() as session,
         running_engine(settings_of_an_engine(tmp_path, game_url, github_url)) as overlay_url,
     ):
+        await asyncio.wait_for(game.is_read.wait(), timeout=20)
+        github.may_answer.set()
         shown_line = await wait_for_status(
             session, overlay_url, lambda line: line.endswith("the game is over")
         )
@@ -762,7 +782,7 @@ async def test_the_engines_round_at_the_start_gives_way_to_a_game_too(tmp_path: 
             "trying again once the game is over"
         )
         assert set(github.taken) == {copy_name("game-1")}
-        games_running.clear()
+        await game.quit()
         await wait_for_status(session, overlay_url, lambda line: line.endswith("3 sent in all"))
         assert len(github.taken) == 3
 
@@ -772,18 +792,10 @@ async def test_a_game_the_recorder_left_open_on_a_full_disk_is_sent_by_itself(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, is_mid_game: bool
 ) -> None:
     recordings = tmp_path / "recordings"
-    game_answers = [all_game_data(60.0)]
+    game = StandInGame(all_game_data(60.0))
     github = GitHubThatRefuses(HandClock(), refusal_count=0)
-
-    async def answer(_request: web.Request) -> web.Response:
-        if not game_answers:
-            return web.json_response({"errorCode": "RESOURCE_NOT_FOUND"}, status=404)
-        return web.json_response(game_answers[-1])
-
-    game = web.Application()
-    game.router.add_get("/liveclientdata/allgamedata", answer)
     async with (
-        serve(game) as game_url,
+        game as game_url,
         serve(github.application()) as github_url,
         aiohttp.ClientSession() as session,
     ):
@@ -805,9 +817,9 @@ async def test_a_game_the_recorder_left_open_on_a_full_disk_is_sent_by_itself(
                     assert held_back_line == (
                         "A recording stopped on an error: trying again once the game is over"
                     )
-                game_answers.append(all_game_data(61.0, [game_start_event(), game_end_event(61.0)]))
+                game.answer = all_game_data(61.0, [game_start_event(), game_end_event(61.0)])
                 await asyncio.sleep(0.2)
-                game_answers.clear()
+                await game.quit()
                 waiting_line = await wait_for_status(
                     session, overlay_url, lambda line: "not closed yet" in line
                 )
