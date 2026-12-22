@@ -1,11 +1,12 @@
 """Sightings: when your team last saw each enemy, from what the game gives only in sight.
 
-League's scoreboard is taken to show an enemy's creep score, items and level as they were when
-your team last saw them, so that a change in any of them means your team sees them now. That is
-the owner's idea (2026-10-28) and an assumption, to be checked on the first recording: if the
-game gives them through the fog too, an enemy jungler farming out of sight reads as seen. A
-champion kill is surer: an enemy who killed one of your team, or helped to, or whom your team
-killed, was in their sight.
+League's scoreboard shows an enemy's creep score, items and level as they were when your team last
+saw them, so that a change in any of them means your team sees them now. That was the owner's idea
+(2026-10-28), and five recorded games bear it out: an enemy's new item came up when they were out
+on the map in 26 of 28 cases, not in base where they bought it, and an enemy jungler's creep score
+at the end was half of what they had taken or less. The creep score, everyone's, comes only in
+tens. A champion kill is surer: an enemy who killed one of your team, or helped to, or whom your
+team killed, was in their sight.
 
 A sighting names no place. The minimap leaves out the likely place of an enemy seen in the last
 few seconds (`positions.seen_for_seconds` in `tuning.json`): the player sees where they are on

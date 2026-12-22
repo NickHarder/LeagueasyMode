@@ -266,7 +266,8 @@ class PositionClue(BaseModel):
     """A moment a player's place was known, or nearly: what pinned it, when, and where.
 
     Inferred from the feed and the scoreboard (`inference/clues.py`): an objective's takers were
-    at it, a respawn or a trip to base is in base, creep score rising is in a lane or the jungle.
+    at it, a respawn or an ally's trip to base is in base, creep score rising is in a lane or the
+    jungle.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

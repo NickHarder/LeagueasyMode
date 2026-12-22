@@ -4,7 +4,8 @@ Reading a recorded game took some 7 to 17 seconds a fixture (and some 50 for a w
 of it spent copying each answer whole, working the roles out again for every answer, and finding a
 feed name's player by searching the scoreboard. Those were cut without changing what is worked
 out: `expected-scores.json` holds what `main` scored on each fixture before the change (at
-562fe9d), and every estimator must score the same, to the last digit.
+562fe9d), and every estimator must score the same, to the last digit. A repair of an estimator that
+moves a score writes the new one in its own commit, which says why; the positions' have moved so.
 """
 
 import json
