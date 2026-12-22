@@ -32,6 +32,8 @@ PAGE_SECONDS=${SMOKE_TEST_PAGE_SECONDS:-60}
 SETTLE_SECONDS=${SMOKE_TEST_SETTLE_SECONDS:-5}
 # How long the app has to quit once asked, and its engine to stop after it.
 QUIT_SECONDS=30
+# The same after a failure, when all that is left to do is to stop what this script started.
+CLEANUP_SECONDS=10
 PAGES="/ summary.html trends.html settings.html how-to-use.html state history preferences"
 
 [ $# -eq 1 ] || { echo "smoke_test_app: usage: overlay/macos/scripts/smoke_test_app.sh <LeagueasyMode.app>" >&2; exit 64; }
@@ -65,10 +67,18 @@ HOME="$work_directory/home" "$contents/Helpers/uv" tool run --from "$wheel" \
 engine_pid=$!
 app_pid=""
 app_home="$work_directory/home"
-# Whatever happens, nothing this script started is left running.
+# Whatever happens, nothing this script started is left running. The app is asked to quit first,
+# for it then stops its engine; killed at once, it left its engine running for good. An app that
+# does not quit is killed, and its engine, whose Python is in the test's home folder, found by that.
 stop_everything() {
   kill "$engine_pid" 2>/dev/null || true
   if [ -n "$app_pid" ]; then
+    kill -TERM "$app_pid" 2>/dev/null || true
+    waited_seconds=0
+    while kill -0 "$app_pid" 2>/dev/null && [ "$waited_seconds" -lt "$CLEANUP_SECONDS" ]; do
+      sleep 1
+      waited_seconds=$((waited_seconds + 1))
+    done
     kill -9 "$app_pid" 2>/dev/null || true
   fi
   pkill -f "$app_home" 2>/dev/null || true

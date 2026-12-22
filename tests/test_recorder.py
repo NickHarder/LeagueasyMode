@@ -1,5 +1,5 @@
 import asyncio
-import os
+import dataclasses
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Final
@@ -32,6 +32,7 @@ from leagueasymode.league_client import LeagueClient
 from leagueasymode.recorder import RecorderTimings, record_games, record_one_game
 from leagueasymode.recording.file_format import ClientResource, RecordingEnded
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
+from leagueasymode.recording.recorder_lock import LOCK_FILE_NAME
 from leagueasymode.recording.sender import finish_interrupted_recordings
 from leagueasymode.recording.writer import RecordingWriter
 from local_servers import serve, unused_local_url
@@ -46,6 +47,13 @@ FAST_TIMINGS: Final = RecorderTimings(
 )
 STAND_IN_PASSWORD: Final = "stand-in"  # noqa: S105  the stand-in client's password
 TIMELINE: Final[JsonValue] = {"frames": [{"timestamp": 0, "participantFrames": {}}]}
+
+
+def names_beside_the_lock(recordings_directory: Path) -> list[str]:
+    """Every file `record_games` left in its folder, but the lock file it always makes there."""
+    file_names = sorted(path.name for path in recordings_directory.iterdir())
+    file_names.remove(LOCK_FILE_NAME)
+    return file_names
 
 
 def game_time_of(payload: JsonValue) -> JsonValue:
@@ -215,6 +223,56 @@ async def test_stopping_mid_game_keeps_what_was_recorded(tmp_path: Path) -> None
     assert isinstance(last_line, RecordingEnded)
     assert last_line.reason == "recording stopped"
     assert len(list(iter_game_frames(recording_path))) > 3
+
+
+async def test_a_stop_early_in_a_game_does_not_wait_for_the_questions_about_its_players(
+    tmp_path: Path,
+) -> None:
+    # An engine asked to stop in the game's first minute went through all its questions first, up
+    # to 40 seconds of them, while the app's next engine recorded the same game beside it.
+    client_application = stand_in_client(timeline_misses=0)
+    asked_about: list[str] = []
+    is_asking_about_players = asyncio.Event()
+
+    async def about_a_player_route(request: web.Request) -> web.Response:
+        asked_about.append(request.path)
+        is_asking_about_players.set()
+        # The stop comes while this one is being answered.
+        await asyncio.sleep(0.05)
+        return web.json_response(ranked_stats("GOLD", "I", 75, 20, 18))
+
+    client_application.router.add_get("/lol-ranked/v1/ranked-stats/{puuid}", about_a_player_route)
+    client_application.router.add_get(
+        "/lol-match-history/v1/products/lol/{puuid}/matches", about_a_player_route
+    )
+    status = StatusBoard()
+    stop_requested = asyncio.Event()
+    async with (
+        serve(an_endless_game()) as game_url,
+        serve(client_application) as client_url,
+        aiohttp.ClientSession() as session,
+    ):
+        recording_task = asyncio.create_task(
+            record_one_game(
+                GameApiClient(session, game_url, tls_context=None),
+                client_at(session, client_url),
+                tmp_path,
+                dataclasses.replace(FAST_TIMINGS, lookup_pause_seconds=0.02),
+                stop_requested,
+                status=status,
+            )
+        )
+        await asyncio.wait_for(is_asking_about_players.wait(), timeout=5)
+        stop_requested.set()
+        recording_path = await asyncio.wait_for(recording_task, timeout=5)
+    assert len(asked_about) == 1
+    assert recording_path is not None
+    lines = list(iter_recording_lines(recording_path))
+    assert isinstance(lines[-1], RecordingEnded)
+    assert lines[-1].reason == "recording stopped"
+    # The answer the stop came upon is kept.
+    recorded_paths = [line.path for line in lines if isinstance(line, ClientResource)]
+    assert asked_about[0] in recorded_paths
 
 
 async def test_nothing_is_written_until_a_game_answers(tmp_path: Path) -> None:
@@ -448,7 +506,7 @@ async def test_a_game_that_answers_on_past_the_post_game_window_is_one_recording
         stop_requested.set()
         recording_paths = await recording_task
     assert len(recording_paths) == 1
-    assert await asyncio.to_thread(os.listdir, tmp_path) == [recording_paths[0].name]
+    assert names_beside_the_lock(tmp_path) == [recording_paths[0].name]
     last_line = list(iter_recording_lines(recording_paths[0]))[-1]
     assert isinstance(last_line, RecordingEnded)
     assert last_line.reason == "game ended"
@@ -530,7 +588,7 @@ async def test_an_error_in_the_middle_of_a_game_closes_its_recording(
                 asyncio.Event(),
                 status=board,
             )
-    file_names = await asyncio.to_thread(os.listdir, tmp_path)
+    file_names = names_beside_the_lock(tmp_path)
     assert len(file_names) == 1 and file_names[0].endswith(".jsonl.xz")
     lines = list(iter_recording_lines(tmp_path / file_names[0]))
     assert isinstance(lines[-1], RecordingEnded)
@@ -603,7 +661,7 @@ async def test_an_error_that_keeps_coming_does_not_start_a_recording_every_few_s
         await recorder_task
     # Each try fails after 0.03 s; at one try every 0.08 s there would be about 25 recordings.
     # The pause doubles while the same error comes back: 0.05, 0.1, 0.2, 0.4, 0.8, 1.6.
-    recording_names = await asyncio.to_thread(os.listdir, recordings_directory)
+    recording_names = names_beside_the_lock(recordings_directory)
     assert 2 <= len(recording_names) <= 7
     assert all(name.endswith(".jsonl.xz") for name in recording_names)
 

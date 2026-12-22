@@ -8,6 +8,7 @@ the way the app does, with or without a window that loads the overlay page.
 import asyncio
 import contextlib
 import os
+import signal
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -22,7 +23,8 @@ UV_STAND_IN: Final = """#!/bin/sh
 exec "$STAND_IN_PYTHON" -c "from leagueasymode.cli import main; raise SystemExit(main(['run']))"
 """
 # The app: starts its engine with the log where the app keeps it, waits for the address, loads the
-# page as its web view would unless told not to, and stops its engine when asked to quit.
+# page as its web view would unless told not to, and stops its engine when asked to quit. It says
+# which process its engine is: the engine's command line names nothing of this test's.
 APP_STAND_IN: Final = """#!/bin/sh
 exec "$STAND_IN_PYTHON" "$0.py"
 """
@@ -33,6 +35,7 @@ log_path = pathlib.Path(os.environ["CFFIXED_USER_HOME"], "Library/Logs/Leagueasy
 log_path.parent.mkdir(parents=True)
 uv = pathlib.Path(sys.argv[0]).parent.parent / "Helpers" / "uv"
 engine = subprocess.Popen([uv, "tool", "run"], stdout=log_path.open("ab"), stderr=subprocess.STDOUT)
+pathlib.Path(os.environ["STAND_IN_ENGINE_PROCESS_ID_FILE"]).write_text(str(engine.pid))
 
 def quit_app(*_signal):
     engine.terminate()
@@ -69,8 +72,18 @@ def make_stand_in_app(app_path: Path) -> None:
         resource_path.write_text("a stand-in\n")
 
 
+def end_an_engine_left_running(process_id_path: Path) -> bool:
+    """End the engine the app under test started, and return whether it still ran."""
+    try:
+        os.kill(int(process_id_path.read_text()), signal.SIGKILL)
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return True
+
+
 async def run_smoke_test(tmp_path: Path, *, loads_the_page: bool) -> tuple[int, str]:
     make_stand_in_app(tmp_path / "LeagueasyMode.app")
+    engine_process_id_path = tmp_path / "engine-process-id"
     # The Mac's own tools, which have nothing to check in a stand-in.
     for tool in ("plutil", "codesign"):
         write_program(tmp_path / "tools" / tool, "#!/bin/sh\nexit 0\n")
@@ -86,6 +99,7 @@ async def run_smoke_test(tmp_path: Path, *, loads_the_page: bool) -> tuple[int, 
             "TMPDIR": str(tmp_path),
             "STAND_IN_PYTHON": sys.executable,
             "STAND_IN_LOADS_THE_PAGE": "yes" if loads_the_page else "no",
+            "STAND_IN_ENGINE_PROCESS_ID_FILE": str(engine_process_id_path),
             "SMOKE_TEST_PAGE_SECONDS": "3",
             "SMOKE_TEST_SETTLE_SECONDS": "0",
             "LEAGUEASYMODE_GAME_API_BASE_URL": unused_local_url(),
@@ -96,8 +110,15 @@ async def run_smoke_test(tmp_path: Path, *, loads_the_page: bool) -> tuple[int, 
             "LEAGUEASYMODE_RECORDINGS_DIRECTORY": str(tmp_path / "recordings"),
         },
     )
-    output, _ = await asyncio.wait_for(smoke_test.communicate(), timeout=60)
+    try:
+        output, _ = await asyncio.wait_for(smoke_test.communicate(), timeout=60)
+    finally:
+        was_an_engine_left = end_an_engine_left_running(engine_process_id_path)
     assert smoke_test.returncode is not None
+    # Whatever the script finds, it leaves no engine behind: one stayed for good after each run
+    # that failed, some 60 MB each.
+    assert engine_process_id_path.exists()
+    assert not was_an_engine_left, output.decode()
     return smoke_test.returncode, output.decode()
 
 

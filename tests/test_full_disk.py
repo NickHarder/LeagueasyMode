@@ -31,6 +31,7 @@ from test_recorder import (
     FAST_TIMINGS,
     a_game_of,
     an_endless_game,
+    names_beside_the_lock,
     no_client,
     scripted_game,
 )
@@ -123,8 +124,7 @@ async def test_a_full_disk_shows_as_a_problem_where_it_happened_and_leaves_no_em
     state, detail = recording_part_of(board.report())
     assert state == "problem"
     assert detail.endswith("stopped on an error (OSError); it starts again by itself")
-    left_names = await asyncio.to_thread(os.listdir, recordings_directory)
-    assert len(left_names) == left_count
+    assert len(names_beside_the_lock(recordings_directory)) == left_count
 
 
 async def test_a_disk_found_full_when_a_game_is_closed_shows_at_once(

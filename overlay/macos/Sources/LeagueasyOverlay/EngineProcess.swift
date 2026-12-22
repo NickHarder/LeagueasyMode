@@ -51,6 +51,13 @@ final class EngineProcess {
         }
     }
 
+    deinit {
+        // The engine stops by itself once nobody reads its output (`parent_watch.py`), also one whose
+        // `uv` ended without it. A handler still set can keep the pipe's reading end open; with
+        // none, the end closes with the pipe.
+        outputPipe.fileHandleForReading.readabilityHandler = nil
+    }
+
     /// Starts the engine.
     ///
     /// - Throws: The error `Process.run` gives when the program cannot be started.
@@ -66,10 +73,11 @@ final class EngineProcess {
         }
     }
 
-    /// Ends an engine that did not stop when asked, with the signal no program can ignore.
+    /// Ends an engine that did not stop when asked, with the signal no program can ignore: both
+    /// `uv`, which is the process started here, and the engine, its child.
     func endForGood() {
         if process.isRunning {
-            kill(process.processIdentifier, SIGKILL)
+            ProcessEnding.endForGood(process.processIdentifier)
         }
     }
 }

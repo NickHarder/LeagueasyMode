@@ -12,6 +12,8 @@ sources:
     resource: ../../src/leagueasymode/recording/delta.py
   - id: recorder
     resource: ../../src/leagueasymode/recorder.py
+  - id: recorder-lock
+    resource: ../../src/leagueasymode/recording/recorder_lock.py
   - id: anonymize
     resource: ../../src/leagueasymode/recording/anonymize.py
   - id: sender
@@ -133,6 +135,15 @@ page.[^game-trends]
 it, closing a game in progress with what it has. Recordings go to
 `~/Library/Application Support/LeagueasyMode/recordings/` on a Mac
 (`LEAGUEASYMODE_RECORDINGS_DIRECTORY` moves them).
+
+`leagueasymode run` records as well, and of the engines on one folder, whichever command started
+them, one records: two at once (a second copy of the app, an engine from a clone beside the app)
+recorded every game twice, and the history and the statistics counted both.[^recorder-lock] The
+others show the overlay, say on the status page that another engine records, and take over when
+that one stops. The one that records holds the system's lock on `.recorder.lock` in the folder and
+sets the file's time every 10 seconds; when that has not changed for a minute the engine hangs, and
+another records beside it. Where the file system has no locks each engine records. Every engine
+still sends: GitHub keeps the first copy of a recording that two send.
 
 # The file
 
@@ -333,6 +344,7 @@ in the middle.
 [^file-format]: `src/leagueasymode/recording/file_format.py`
 [^delta]: `src/leagueasymode/recording/delta.py`
 [^recorder]: `src/leagueasymode/recorder.py`
+[^recorder-lock]: `src/leagueasymode/recording/recorder_lock.py`
 [^league-client]: `src/leagueasymode/league_client.py`
 [^riot-tls]: `src/leagueasymode/riot_tls.py`
 [^anonymize]: `src/leagueasymode/recording/anonymize.py`
