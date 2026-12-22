@@ -61,6 +61,7 @@ def test_the_written_file_holds_every_value_and_reads_back_the_same(tmp_path: Pa
         "jungle_path",
         "positions",
         "experience",
+        "swiftplay_experience",
         "dragon",
         "backs",
         "gold",
@@ -140,3 +141,13 @@ def test_the_tuning_command_writes_every_value_once(
 def _part(board: StatusBoard, key: str) -> tuple[str, str]:
     part = next(part for part in board.report().parts if part.key == key)
     return part.state, part.detail
+
+
+def test_a_file_that_changes_one_swiftplay_value_keeps_swiftplays_others(tmp_path: Path) -> None:
+    tuning_path = tmp_path / "tuning.json"
+    tuning_path.write_text('{"swiftplay_experience": {"band_width_scale": 1.5}}')
+    tuning, problem = load_tuning(tuning_path)
+    assert problem is None
+    assert tuning.swiftplay_experience.band_width_scale == pytest.approx(1.5)
+    assert tuning.swiftplay_experience.starting_level == 3
+    assert changed_values(tuning) == ["swiftplay_experience.band_width_scale"]

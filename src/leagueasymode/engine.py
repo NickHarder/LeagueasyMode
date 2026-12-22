@@ -366,7 +366,9 @@ class GameTrackers:
         return cls(
             player_forms=PlayerFormTracker(),
             gold=GoldTracker(rules=tuning.gold),
-            experience=ExperienceTracker(rules=tuning.experience),
+            experience=ExperienceTracker(
+                rules=tuning.experience, swiftplay_rules=tuning.swiftplay_experience
+            ),
             backs=BackTracker(rules=tuning.backs),
             clues=ClueTracker(),
             sightings=SightingTracker(),

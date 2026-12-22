@@ -31,7 +31,7 @@ from leagueasymode.inference.backs import BackRules
 from leagueasymode.inference.build_path import BuildRules
 from leagueasymode.inference.callouts import CalloutRules
 from leagueasymode.inference.contests import ContestRules
-from leagueasymode.inference.experience import ExperienceRules
+from leagueasymode.inference.experience import ExperienceRules, SwiftplayExperienceRules
 from leagueasymode.inference.gold import GoldRules
 from leagueasymode.inference.intel import IntelRules
 from leagueasymode.inference.jungle_path import CampRules
@@ -55,6 +55,7 @@ class Tuning(BaseModel):
     jungle_path: CampRules = Field(default_factory=CampRules)
     positions: PositionRules = Field(default_factory=PositionRules)
     experience: ExperienceRules = Field(default_factory=ExperienceRules)
+    swiftplay_experience: SwiftplayExperienceRules = Field(default_factory=SwiftplayExperienceRules)
     dragon: DragonRules = Field(default_factory=DragonRules)
     backs: BackRules = Field(default_factory=BackRules)
     gold: GoldRules = Field(default_factory=GoldRules)

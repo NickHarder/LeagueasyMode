@@ -310,15 +310,21 @@ def test_a_recording_without_a_timeline_scores_no_gold(tmp_path: Path) -> None:
 
 
 def test_experience_is_scored_for_every_player_against_the_timeline(tmp_path: Path) -> None:
-    # Everyone stays level 1 with no experience; the estimate grows at each role's prior rate from
-    # 1:30, a solo laner 8.5 a second, a duo laner 6, a jungler 8, until the level's 279.
+    # Everyone stays level 1 with no experience to the end, so each estimate is off by the whole of
+    # itself: ten players at each of the 15 minute starts, the first 55 seconds after 1:05.
     recording = write_scored_recording(tmp_path, DEFAULT_PLAYERS, timeline=game_timeline())
-    experience, band = score_experience(read_recorded_game(recording))
-    at_two_minutes = 2 * (8.5 + 8.0 + 8.5 + 6.0 + 6.0) * 30
-    from_three_minutes = 10 * 13 * 279
-    assert experience.sample_count == 150
-    assert experience.value == pytest.approx((at_two_minutes + from_three_minutes) / 150, abs=0.1)
-    assert experience.describe().startswith("experience: 150 player-minutes, 257 experience off")
+    game = read_recorded_game(recording)
+    experience, band = score_experience(game)
+    amounts_off = [
+        estimate.experience
+        for minute in range(1, 16)
+        for estimate in game.minute_level_estimates[minute].values()
+    ]
+    assert experience.sample_count == len(amounts_off) == 150
+    assert experience.value == pytest.approx(sum(amounts_off) / 150)
+    # Below level 2's 280 throughout, and most of the way there from 3:00.
+    assert 200 < experience.value < 280
+    assert experience.describe().startswith("experience: 150 player-minutes, 249 experience off")
     assert band.estimator == "experience band"
 
 

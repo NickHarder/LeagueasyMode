@@ -385,7 +385,9 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
     items_payload = client_resources.get(ITEMS_PATH)
     item_catalog = ItemCatalog.from_client_items(items_payload) if items_payload else None
     gold_tracker = GoldTracker(rules=tuning.gold)
-    experience_tracker = ExperienceTracker(rules=tuning.experience)
+    experience_tracker = ExperienceTracker(
+        rules=tuning.experience, swiftplay_rules=tuning.swiftplay_experience
+    )
     back_tracker = BackTracker(rules=tuning.backs)
     clue_tracker = ClueTracker()
     jungle_tracker = JunglePathTracker(rules=tuning.jungle_path)

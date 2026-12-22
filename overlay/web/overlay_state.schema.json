@@ -597,7 +597,7 @@
     },
     "LevelEstimate": {
       "additionalProperties": false,
-      "description": "How far a player is to their next level, and when they reach the next of 6, 11 and 16.\n\nAn estimate for every player, yours included: the scoreboard gives levels, not experience.\nEach level-up seen pins a player's experience; between them it grows at their own rate\n(`inference/experience.py`), with a band that holds the truth about 4 times in 5.",
+      "description": "How far a player is to their next level, and when they reach the next of 6, 11 and 16.\n\nAn estimate for every player, yours included: the scoreboard gives levels, not experience.\nEach level-up seen pins a player's experience; between them it grows at their role's rate and\ntheir own pace (`inference/experience.py`), with a band that holds the truth about 4 times in 5.",
       "properties": {
         "experience": {
           "title": "Experience",

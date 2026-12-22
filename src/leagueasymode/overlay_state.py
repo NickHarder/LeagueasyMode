@@ -209,8 +209,8 @@ class LevelEstimate(BaseModel):
     """How far a player is to their next level, and when they reach the next of 6, 11 and 16.
 
     An estimate for every player, yours included: the scoreboard gives levels, not experience.
-    Each level-up seen pins a player's experience; between them it grows at their own rate
-    (`inference/experience.py`), with a band that holds the truth about 4 times in 5.
+    Each level-up seen pins a player's experience; between them it grows at their role's rate and
+    their own pace (`inference/experience.py`), with a band that holds the truth about 4 times in 5.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -223,7 +223,8 @@ class LevelEstimate(BaseModel):
     # 6, 11 or 16, the next level that ranks up an ultimate; None past 16.
     next_power_level: int | None
     power_level_at_game_time_seconds: float | None
-    # Half the band of that time, in seconds.
+    # How unsure the experience they have now makes that time, in seconds each side; what is still
+    # to come before it is as unsure again, and not in it.
     power_level_band_seconds: float | None
 
 

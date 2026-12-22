@@ -9,13 +9,13 @@
   [
    "experience",
    20,
-   253.45,
+   186.95,
    "mean_absolute_error_experience"
   ],
   [
    "experience band",
    20,
-   0.85,
+   0.8,
    "share_within_band"
   ],
   [
