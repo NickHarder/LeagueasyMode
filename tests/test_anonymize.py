@@ -23,7 +23,11 @@ from leagueasymode.recording.anonymize import IdentityLeakError, anonymize_recor
 from leagueasymode.recording.file_format import ClientResource
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
 from leagueasymode.recording.writer import RecordingWriter
+from synthetic_recordings import GAME_ID as RAW_GAME_ID
 from synthetic_recordings import (
+    SERVER_ADDRESS,
+    SERVER_PORT,
+    SPECTATOR_KEY,
     SYNTHETIC_PLAYERS,
     integer_zero_pointers,
     leaves_of,
@@ -359,3 +363,51 @@ def test_a_token_inside_other_text_stops_the_strict_copy(
     anonymize_recording(source_path, tmp_path / "anonymized.jsonl", is_strict=False)
     assert "/note" in caplog.text
     assert token not in caplog.text
+
+
+def test_a_strict_copy_of_a_realistic_raw_game_succeeds(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Review A-new1: blanking the session's ports wrote a 0 that, 0 being taken for an id, the
+    # leak check then reported; so no strict copy of any real game could be made, and every sent
+    # game logged a false "a name was left".
+    source_path = write_raw_recording(tmp_path, account_id=0)
+    copy_path = anonymize_recording(source_path, tmp_path / "strict.jsonl")
+    copy_text = recording_text(copy_path)
+    secrets = [
+        str(RAW_GAME_ID),
+        SERVER_ADDRESS,
+        str(SERVER_PORT),
+        SPECTATOR_KEY,
+        "eyJ",
+        "raw-puuid",
+    ]
+    for secret in [*secrets, "Quiet Otter", "Maple Syrup", "Tall Glass"]:
+        assert secret not in copy_text, secret
+    assert set(values_under(copy_path, "serverPort")) == {0}
+    assert values_under(copy_path, "reportGameId") == values_under(copy_path, "gameId")[:1]
+    lenient_path = anonymize_recording(source_path, tmp_path / "lenient.jsonl", is_strict=False)
+    assert recording_text(lenient_path) == copy_text
+    assert "left in the copy" not in caplog.text
+
+
+def test_a_leftover_identity_stops_the_strict_copy_without_being_printed(tmp_path: Path) -> None:
+    # Review A5: the error named each identity it found, so on a raw recording it printed the
+    # real name and number to the terminal. It names the place and the kind of value.
+    leftovers: JsonValue = {
+        "body": "gg Quiet Otter",
+        "spectatedGame": RAW_GAME_ID,
+        "Maple Syrup said": "hello",
+    }
+    source_path = write_raw_recording(tmp_path, extra_resources=[("/lol-test/v1/chat", leftovers)])
+    with pytest.raises(IdentityLeakError) as raised:
+        anonymize_recording(source_path, tmp_path / "copy.jsonl")
+    message = str(raised.value)
+    assert "/lol-test/v1/chat" in message
+    assert "/body: a player's name" in message
+    assert "/spectatedGame: an account, summoner or game number" in message
+    assert "(a place whose own name holds it): a player's name" in message
+    for identity in ["Quiet Otter", "Maple Syrup", str(RAW_GAME_ID)]:
+        assert identity not in message, identity
+    assert not (tmp_path / "copy.jsonl").exists()
+    assert not (tmp_path / "copy.jsonl.xz").exists()

@@ -46,6 +46,8 @@ def test_anonymize_refuses_when_a_name_would_stay(
     source_path = write_recording(tmp_path, player_name="Shadow Step")
     assert main(["anonymize", str(source_path)]) == 1
     assert "an identity would stay" in caplog.text
+    assert "/body: a player's name" in caplog.text
+    assert "Shadow Step" not in caplog.text
     assert not (tmp_path / "game-anonymized.jsonl.xz").exists()
 
 

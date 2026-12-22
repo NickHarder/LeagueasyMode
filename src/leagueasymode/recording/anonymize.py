@@ -65,7 +65,7 @@ CHAMPION_DATA_PATH_PATTERN: Final = re.compile(r"/champion-summary\.json|/champi
 CHAMPION_DATA_NAME_FIELD: Final = "name"
 PUUID_FIELDS: Final = frozenset({"puuid"})
 NUMBER_ID_FIELDS: Final = frozenset(
-    {"summonerId", "accountId", "currentAccountId", "gameId", "matchId"}
+    {"summonerId", "accountId", "currentAccountId", "gameId", "matchId", "reportGameId"}
 )
 # The gameflow session's game server address and the key to spectate the game: no one's name, but
 # per-game values the copy has no use for (audit DQ-08). With them, the end-of-game block's chat
@@ -85,7 +85,15 @@ SESSION_SECRET_FIELDS: Final = frozenset(
 # is not readable text, so no search for a name finds what it holds: the real game's id, the
 # region and the account. A string that is one is blanked; one inside other text is a leak.
 JWT_PATTERN: Final = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
+# What a leak is said to be. An error or a log names the kind of value and where it is, never the
+# value: on a raw recording that would print a real name or number.
+NAME_LEAK: Final = "a player's name"
+PUUID_LEAK: Final = "a PUUID"
+NUMBER_LEAK: Final = "an account, summoner or game number"
 JWT_LEAK: Final = "a JWT"
+# Shown in place of a pointer when a key on the way is itself an identity.
+HIDDEN_POINTER: Final = "(a place whose own name holds it)"
+MOST_LEAKS_SHOWN: Final = 5
 # Text that Riot writes about the game itself. It is neither changed nor searched: a champion
 # called like a player is still that champion.
 GAME_CONTENT_FIELDS: Final = frozenset(
@@ -218,13 +226,13 @@ class IdentityMap:
         return field_name in NAME_FIELDS
 
     def leaks_in(self, text: str) -> list[str]:
-        """Return the identities that a string still holds.
+        """Return the kinds of identity that a string still holds.
 
         Args:
             text: The string, already replaced.
 
         Returns:
-            The identities found in it, empty when none is.
+            Each kind found in it once, never the identity itself; empty when none is.
         """
         # A player called like a champion is not searched for: every skin, ability and tip of
         # that champion would hold the name.
@@ -233,14 +241,20 @@ class IdentityMap:
             for name in self.name_pseudonyms
             if len(name) >= SHORTEST_SEARCHED_NAME_LENGTH and name not in self.champion_names
         ]
-        found_names = [name for name in searched_names if name in text]
-        found_puuids = [puuid for puuid in self.puuid_pseudonyms if puuid in text]
-        found_numbers = [
-            str(number_id)
+        has_name = any(name in text for name in searched_names)
+        has_puuid = any(puuid in text for puuid in self.puuid_pseudonyms)
+        has_number = any(
+            re.search(rf"(?<!\d){number_id}(?!\d)", text) is not None
             for number_id, _ in self._searched_numbers()
-            if re.search(rf"(?<!\d){number_id}(?!\d)", text)
-        ]
-        return [*found_names, *found_puuids, *found_numbers]
+        )
+        has_token = JWT_PATTERN.search(text) is not None
+        kinds_found = {
+            NAME_LEAK: has_name,
+            PUUID_LEAK: has_puuid,
+            NUMBER_LEAK: has_number,
+            JWT_LEAK: has_token,
+        }
+        return [kind for kind, is_found in kinds_found.items() if is_found]
 
     def is_searched_number(self, number: int) -> bool:
         """Return whether a number is an identity long enough to be one wherever it appears.
@@ -381,7 +395,7 @@ def anonymize_value(
 
 
 def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) -> list[str]:
-    """Return where in a JSON value an identity is still found, as JSON Pointers with the identity.
+    """Return where in a JSON value an identity is still found, as JSON Pointers with its kind.
 
     Args:
         value: The value, already anonymized.
@@ -389,15 +403,15 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
         identity_map: The identities.
 
     Returns:
-        One entry per leak, `<pointer>: <identity>`; empty when there is none.
+        One entry per leak, `<pointer>: <kind of identity>`; empty when there is none. A pointer
+        can itself hold an identity, when a key is one; `_handle_leaks` hides such a pointer.
     """
     if isinstance(value, dict):
         return [
             leak
             for key, item in value.items()
             for leak in (
-                [f"{path}/{key} (as a key): {found}" for found in identity_map.leaks_in(key)]
-                + [f"{path}/{key} (as a key): {JWT_LEAK}" for _ in JWT_PATTERN.finditer(key)]
+                [f"{path}/{key} (as a key): {kind}" for kind in identity_map.leaks_in(key)]
                 + (
                     _jwt_leaks(item, f"{path}/{key}")
                     if key in GAME_CONTENT_FIELDS
@@ -412,10 +426,7 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
             for leak in find_identity_leaks(item, f"{path}/{index}", identity_map)
         ]
     if isinstance(value, str):
-        return [
-            *(f"{path}: {found}" for found in identity_map.leaks_in(value)),
-            *_jwt_leaks(value, path),
-        ]
+        return [f"{path}: {kind}" for kind in identity_map.leaks_in(value)]
     # Under an identity's field every number was replaced; anywhere else only a number long
     # enough to be searched for in text is an identity, and a short one is a statistic.
     if (
@@ -423,7 +434,7 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
         and not isinstance(value, bool)
         and identity_map.is_searched_number(value)
     ):
-        return [f"{path}: {value}"]
+        return [f"{path}: {NUMBER_LEAK}"]
     return []
 
 
@@ -563,7 +574,7 @@ def _write_anonymized_lines(
         elif isinstance(record, ClientResource):
             anonymized_path = identity_map.replace_text(record.path)
             _handle_leaks(
-                identity_map.leaks_in(anonymized_path),
+                [f"(the path): {kind}" for kind in identity_map.leaks_in(anonymized_path)],
                 "client resource path",
                 identity_map,
                 is_strict=is_strict,
@@ -608,28 +619,35 @@ def _handle_leaks(
 ) -> None:
     """Stop the copy when there is any leak, or when not strict, log where each one is.
 
-    The log never holds an identity: each entry is cut to its pointer, and a pointer that itself
-    holds one (a key that is a name) is not shown.
+    Neither the error nor the log holds an identity: each says where a leak is and, in the error,
+    what kind of value it is; a pointer that itself holds one (a key that is a name) is not shown.
 
     Args:
-        leaks: What was found, one entry each, as `<pointer>: <identity>`.
+        leaks: What was found, one entry each, as `<pointer>: <kind of identity>`.
         where: What was searched, for the error message.
-        identity_map: The identities, to keep them out of the log.
+        identity_map: The identities, to keep them out of the message.
         is_strict: Whether a leak stops the copy rather than being logged.
 
     Raises:
         IdentityLeakError: When strict, there is at least one leak.
     """
-    if leaks and not is_strict:
-        pointers = [leak.split(": ", 1)[0] for leak in leaks[:5]]
+    if not leaks:
+        return
+    pointers_and_kinds = [leak.rpartition(": ") for leak in leaks[:MOST_LEAKS_SHOWN]]
+    shown_pointers_and_kinds = [
+        (HIDDEN_POINTER if identity_map.leaks_in(pointer) else pointer, kind)
+        for pointer, _, kind in pointers_and_kinds
+    ]
+    if not is_strict:
         logger.warning(
             "a name was left in the copy at %s",
-            ", ".join(
-                "(a pointer holding it)" if identity_map.leaks_in(pointer) else pointer
-                for pointer in pointers
-            ),
+            ", ".join(pointer for pointer, _ in shown_pointers_and_kinds),
         )
-    elif leaks:
-        raise IdentityLeakError(
-            f"an identity would stay in the copy ({where}): {'; '.join(leaks[:5])}"
-        )
+        return
+    shown_leaks = "; ".join(f"{pointer}: {kind}" for pointer, kind in shown_pointers_and_kinds)
+    more_leaks = (
+        f" (and {len(leaks) - MOST_LEAKS_SHOWN} more)" if len(leaks) > MOST_LEAKS_SHOWN else ""
+    )
+    raise IdentityLeakError(
+        f"an identity would stay in the copy ({where}): {shown_leaks}{more_leaks}"
+    )
