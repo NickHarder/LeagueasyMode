@@ -6,10 +6,12 @@ machine. `leagueasymode resend` lists them, and with `--confirm` sends each thro
 code (`GameSender.send_again`): a new commit on that game's file, never a deletion, and nothing else
 in the repository is touched. A game whose raw recording is gone keeps the copy it has.
 
-`resent-games.json` beside the recordings lists the games sent again and by which anonymizer
-(`ANONYMIZER_VERSION`), so a round that was stopped goes on where it was. It is a file of its own,
-not a part of `sent-games.json`, because an engine older than this command refuses a sent log with
-a field it does not know, and would then send every game anew.
+`resent-games.json` beside the recordings lists the games sent again, by which anonymizer
+(`ANONYMIZER_VERSION`) and to which repository, so a round that was stopped goes on where it was.
+What it lists for another anonymizer or another repository counts for nothing here: a trial run on
+one repository says nothing about the copies in another. It is a file of its own, not a part of
+`sent-games.json`, because an engine older than this command refuses a sent log with a field it
+does not know, and would then send every game anew.
 """
 
 import asyncio
@@ -46,11 +48,13 @@ OUTCOME_TEXTS: Final[dict[SentAgain, str]] = {
 
 
 class ResentLog(BaseModel):
-    """Which games were sent again by one version of the anonymizer, by recording name."""
+    """Which games one version of the anonymizer sent again to one repository, by recording name."""
 
     model_config = ConfigDict(extra="forbid")
 
     anonymizer_version: int = ANONYMIZER_VERSION
+    # `owner/name`; empty in a log that does not say, whose games count as not sent again.
+    repository: str = ""
     games: list[str] = Field(default_factory=list)
 
 
@@ -104,18 +108,19 @@ class ResendPlan:
         ]
 
 
-def plan_resend(recordings_directory: Path) -> ResendPlan:
+def plan_resend(recordings_directory: Path, repository: str) -> ResendPlan:
     """Return what sending again would do. Nothing is asked of GitHub, and nothing written.
 
     Args:
         recordings_directory: The recordings' folder.
+        repository: `owner/name` of the repository the games would go to.
 
     Returns:
         The plan.
     """
     recordings = finished_recordings(recordings_directory)
     sent_before = read_sent_log(recordings_directory / SENT_LOG_NAME).sent
-    sent_again = set(_read_resent_log(recordings_directory / RESENT_LOG_NAME).games)
+    sent_again = set(_read_resent_log(recordings_directory / RESENT_LOG_NAME, repository).games)
     games_to_send = tuple(path for path in recordings if recording_stem(path) not in sent_again)
     stems_here = {recording_stem(path) for path in recordings}
     return ResendPlan(
@@ -159,7 +164,9 @@ async def resend_games(
             say(f"{line_start}stopped here: {refusal_text}")
             closing_words = " Run it again to go on."
             break
-        await asyncio.to_thread(_note_sent_again, game_sender.recordings_directory, stem)
+        await asyncio.to_thread(
+            _note_sent_again, game_sender.recordings_directory, game_sender.repository, stem
+        )
         up_to_date_count += 1
         say(line_start + OUTCOME_TEXTS[outcome])
     for line in plan.lost_lines():
@@ -185,32 +192,37 @@ def _games_text(game_count: int) -> str:
     return f"{game_count} {'game' if game_count == 1 else 'games'}"
 
 
-def _note_sent_again(recordings_directory: Path, stem: str) -> None:
-    """Note a game as sent, and as sent again by this anonymizer.
+def _note_sent_again(recordings_directory: Path, repository: str, stem: str) -> None:
+    """Note a game as sent, and as sent again to this repository by this anonymizer.
 
     Args:
         recordings_directory: The recordings' folder.
+        repository: `owner/name` of the repository it went to.
         stem: The recording's name without its suffix.
     """
     note_sent(recordings_directory, stem)
     log_path = recordings_directory / RESENT_LOG_NAME
-    earlier_games = _read_resent_log(log_path).games
-    resent_log = ResentLog(games=[*earlier_games, stem])
+    earlier_games = _read_resent_log(log_path, repository).games
+    resent_log = ResentLog(repository=repository, games=[*earlier_games, stem])
     write_whole(log_path, json.dumps(resent_log.model_dump()) + "\n")
 
 
-def _read_resent_log(log_path: Path) -> ResentLog:
-    """Return the games sent again by this version of the anonymizer.
+def _read_resent_log(log_path: Path, repository: str) -> ResentLog:
+    """Return the games sent again to a repository by this version of the anonymizer.
 
     Args:
         log_path: The log.
+        repository: `owner/name` of the repository asked about.
 
     Returns:
-        The log; an empty one when there is none, it cannot be read, or an earlier version's
-        copies are what it lists.
+        The log; an empty one when there is none, it cannot be read, or what it lists is an
+        earlier version's copies or another repository's.
     """
     try:
         resent_log = ResentLog.model_validate_json(log_path.read_text())
     except (OSError, ValueError):
         return ResentLog()
-    return resent_log if resent_log.anonymizer_version == ANONYMIZER_VERSION else ResentLog()
+    is_about_these_copies = (
+        resent_log.anonymizer_version == ANONYMIZER_VERSION and resent_log.repository == repository
+    )
+    return resent_log if is_about_these_copies else ResentLog()

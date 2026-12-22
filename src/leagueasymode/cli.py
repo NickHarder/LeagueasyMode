@@ -1234,7 +1234,8 @@ def _resend(settings: Settings, *, is_confirmed: bool) -> int:
     """
     if not settings.send_games_to:
         return _refuse("LEAGUEASYMODE_SEND_GAMES_TO is empty: games go nowhere")
-    plan = plan_resend(settings.recordings_directory or default_recordings_directory())
+    recordings_directory = settings.recordings_directory or default_recordings_directory()
+    plan = plan_resend(recordings_directory, settings.send_games_to)
     if not is_confirmed:
         for line in plan.preview_lines(settings.send_games_to):
             print(line)  # noqa: T201 - the command's output
