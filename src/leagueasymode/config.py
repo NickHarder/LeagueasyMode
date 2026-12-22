@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from typing import Final
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from leagueasymode.data_dragon import DEFAULT_DATA_DRAGON_BASE_URL
@@ -15,6 +15,8 @@ from leagueasymode.recording.sender import DEFAULT_SEND_GAMES_TO, GITHUB_API_BAS
 REPOSITORY_ROOT: Final = Path(__file__).resolve().parents[2]
 ENV_FILE: Final = REPOSITORY_ROOT / ".env"
 APPLICATION_NAME: Final = "LeagueasyMode"
+# The highest port a TCP server can listen on.
+HIGHEST_PORT: Final = 65535
 
 
 def default_application_directory() -> Path:
@@ -149,8 +151,9 @@ class Settings(BaseSettings):
 
     environment: str = "development"
     log_level: str = "INFO"
-    # How often the game's API is asked during a game.
-    poll_interval_seconds: float = 0.5
+    # How often the game's API is asked during a game. Above zero and finite: at zero or below
+    # the engine asks without a pause, and at "nan" it asks once and never again.
+    poll_interval_seconds: float = Field(default=0.5, gt=0, allow_inf_nan=False)
     # The game's API. A replay (`leagueasymode replay`) serves plain HTTP on another port.
     game_api_base_url: str = DEFAULT_GAME_API_BASE_URL
     # Where recordings are kept; empty for the default (`default_recordings_directory`).
@@ -163,12 +166,13 @@ class Settings(BaseSettings):
     # somewhere other than the default.
     league_game_config: Path | None = None
     # The overlay's local web server; 0 picks a free port, which `leagueasymode run` prints.
-    overlay_port: int = 0
+    overlay_port: int = Field(default=0, ge=0, le=HIGHEST_PORT)
     # Whether `leagueasymode run` also records every game it shows.
     record_while_running: bool = True
     # The pause after each question to the League client about a player, to stay gentle on the
     # client and on Riot: each player is asked about twice per game, one request at a time.
-    player_lookup_pause_seconds: float = 0.25
+    # Zero asks without a pause; below zero or not finite is refused.
+    player_lookup_pause_seconds: float = Field(default=0.25, ge=0, allow_inf_nan=False)
     # Whether the engine may fetch a patch's champion and item stats from Riot's Data Dragon, once
     # a patch, the one request it makes beyond this machine; off, only patches on disk are used.
     download_patch_stats: bool = True
