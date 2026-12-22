@@ -226,7 +226,8 @@ async def test_a_game_the_client_gives_no_more_is_asked_for_five_times_in_all(
         assert machine.part() == (
             "ok",
             "Fetched 24 games played without the app since 28 October; the League client lists"
-            " no game before 1 November",
+            " no game before 1 November; 1 older game asked for by its id did not come, and is"
+            " asked for no more",
         )
 
 
@@ -253,7 +254,8 @@ async def test_with_nothing_fetched_it_is_not_said_that_no_game_was_played(
         said = (
             "ok",
             "Fetched no game played without the app since 28 October; the League client lists"
-            " no game before 29 October",
+            " no game before 29 October; 1 older game asked for by its id did not come, and is"
+            " asked for no more",
         )
         async with running(machine.fetcher()):
             await until(lambda: machine.part()[0] == "ok")
@@ -262,6 +264,53 @@ async def test_with_nothing_fetched_it_is_not_said_that_no_game_was_played(
         await catch_up_once(machine, client)
         assert machine.part() == said
         assert asked_count(client, gone) == missed_games.MOST_TRIES_BY_ID
+
+
+@pytest.mark.parametrize(
+    ("trouble", "last_answer"),
+    [("gone", "HTTP 404"), ("failing", "HTTP 500"), ("broken off", "no answer")],
+)
+async def test_how_the_client_refused_a_game_given_up_is_in_the_log(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, trouble: str, last_answer: str
+) -> None:
+    client = StandInLeagueClient([], window_game_count=WINDOW)
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        older_games = await machine_with_older_games(machine, client, 3)
+        older_paths = {details_path_of(game) for game in older_games}
+        client.answers_instead = dict.fromkeys(older_paths if trouble == "gone" else ())
+        client.failing_paths = older_paths if trouble == "failing" else set()
+        client.broken_off_paths = older_paths if trouble == "broken off" else set()
+        with caplog.at_level("INFO", logger="leagueasymode"):
+            async with running(machine.fetcher()):
+                await until(lambda: machine.part()[0] == "ok")
+        assert machine.part()[1].endswith(
+            "; 3 older games asked for by their ids did not come, and are asked for no more"
+        )
+    given_up_lines = [line for line in caplog.messages if "did not give missed-" in line]
+    assert given_up_lines == [
+        f"the League client did not give missed-{game.created_at:%Y-%m-%dT%H-%M-%SZ} by its id"
+        f" 5 times ({last_answer} the last time): asked for no more"
+        for game in older_games
+    ]
+
+
+async def test_while_a_listed_game_is_left_the_page_says_what_is_given_up_too(
+    tmp_path: Path,
+) -> None:
+    client = StandInLeagueClient([], window_game_count=WINDOW)
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        older_games = await machine_with_older_games(machine, client, 2)
+        # The client lists the newest and never gives it: that one is waited for without end.
+        refused_games = [client.games[0], *older_games]
+        client.answers_instead = {details_path_of(game): None for game in refused_games}
+        for _ in range(missed_games.MOST_TRIES_BY_ID):
+            await catch_up_once(machine, client)
+        assert machine.part() == (
+            "waiting",
+            "Fetched 20 games played without the app; the League client did not give 1 more:"
+            " asked for again later; 2 older games asked for by their ids did not come, and are"
+            " asked for no more",
+        )
 
 
 async def test_many_older_games_gone_do_not_hold_up_those_behind_them(tmp_path: Path) -> None:

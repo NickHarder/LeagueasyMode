@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T21:04:53Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T21:06:09Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -276,14 +276,14 @@ How far back the client answers by id is not known, so such a game is given up o
 five times, whatever the reason. If the client says each time that it has no such game (a 404), that
 takes some two hours of the same client running, however many the games. With any other answer, or
 none, a catch-up stops after five of them, so it takes about one catch-up for each game, an hour
-apart at most: some 18 hours for 21 games. Which of the two the client gives is not known. Each start
-of the client or of the app is a catch-up too, so five starts can use the five tries up. The tries
-are counted in `catch-up.json` and so over any number of starts, apart from those made while the game
-was listed, so that one refused often then has all five to come. Fewer could lose a game to one bad
-evening of Riot's servers; asking without end would leave the status page waiting for good.
-`MOST_TRIES_BY_ID` in the code changes it. Giving up is in the engine's log and not on the status
-page, whose line stays true: it says how many games were fetched, and how far back the client's list
-goes.
+apart at most: some 18 hours for 21 games. Which of the two the client gives is not known. Each
+start of the client or of the app is a catch-up too, so five starts can use the five tries up. The
+tries are counted in `catch-up.json` and so over any number of starts, apart from those made while
+the game was listed, so that one refused often then has all five to come. Fewer could lose a game to
+one bad evening of Riot's servers; asking without end would leave the status page waiting for good.
+`MOST_TRIES_BY_ID` in the code changes it. The status page says how many games were given up, and
+the engine's log which, and with what HTTP status the client refused each the last time, or that no
+answer came: that is how the first real answers for older games will be seen.
 
 Held on 2026-12-22 against the 47 recordings, the 45 with their own game's answer were all taken for
 recorded, and with its own recording left out exactly that game was missed in 44 of the 45 (the other
@@ -338,11 +338,12 @@ prints `?` for the mode, the map and the patch, which it looks for in the live a
 when, or what the client did not give. If the client's list ends after the first recording, it says
 so: "the League client lists no game before 4 November". Of the games before that only those whose
 ids are known can be fetched; "older games are not asked for, as the client does not say who is
-signed in" means that none can. "No game was played without the app" means that none is known;
-"Fetched no game played without the app", that there was one the client did not give by its id, or
-may have been one that could not be read. A listed game whose id, creation or length is not worded
-as in the recordings cannot be fetched: the part is a problem then, "1 game in the League client's
-list could not be read", until it can be.
+signed in" means that none can, and "3 older games asked for by their ids did not come, and are
+asked for no more", that these were given up. "No game was played without the app" means that none
+is known; "Fetched no game played without the app", that there was one the client did not give by
+its id, or may have been one that could not be read. A listed game whose id, creation or length is
+not worded as in the recordings cannot be fetched: the part is a problem then, "1 game in the League
+client's list could not be read", until it can be.
 
 # Anonymized copies
 

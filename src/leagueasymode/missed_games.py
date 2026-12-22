@@ -806,9 +806,11 @@ class MissedGamesFetcher:
             )
             if game_to_fetch.is_given_up(log_now):
                 logger.info(
-                    "the League client did not give %s by its id %d times: asked for no more",
+                    "the League client did not give %s by its id %d times (%s the last time):"
+                    " asked for no more",
                     missed_game_stem(game_to_fetch.game),
                     MOST_TRIES_BY_ID,
+                    _last_answer_text(questions.client),
                 )
                 catch_up.given_up_count += 1
                 catch_up.to_fetch_count -= 1
@@ -1277,11 +1279,18 @@ def _older_games_text(catch_up: _CatchUp, end: _End) -> str:
     """
     if end not in {_End.FINISHED, _End.INCOMPLETE, _End.PLAYER_UNKNOWN}:
         return ""
-    if not catch_up.is_older_unasked:
-        return ""
-    return "; older games are not asked for, as the client does not say who is signed in" + (
-        ": asked again later" if end is _End.PLAYER_UNKNOWN else ""
-    )
+    if catch_up.is_older_unasked:
+        return "; older games are not asked for, as the client does not say who is signed in" + (
+            ": asked again later" if end is _End.PLAYER_UNKNOWN else ""
+        )
+    if catch_up.given_up_count == 1:
+        return "; 1 older game asked for by its id did not come, and is asked for no more"
+    if catch_up.given_up_count:
+        return (
+            f"; {catch_up.given_up_count} older games asked for by their ids did not come, and"
+            " are asked for no more"
+        )
+    return ""
 
 
 def _caught_up_text(catch_up: _CatchUp, fetched_count: int, now: datetime.datetime) -> str:
