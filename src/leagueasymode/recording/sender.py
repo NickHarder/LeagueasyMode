@@ -13,12 +13,13 @@ A game that cannot be read, or a copy lying among the recordings, is withheld, a
 until the app is updated. The copy goes to `games/<name>-anonymized.jsonl.xz` in the repository that
 `LEAGUEASYMODE_SEND_GAMES_TO` names, through GitHub's contents API; empty sends nothing.
 `sent-games.json` beside the recordings lists what was sent and what was withheld, so each game is
-sent once. The token is read from the Keychain for each round, and is never written anywhere, shown
-or logged.
+sent once; a copy there already is replaced only by `leagueasymode resend` (`resend.py`). The token
+is read from the Keychain for each round, and is never written anywhere, shown or logged.
 """
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import ssl
@@ -27,12 +28,13 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 import aiohttp
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from leagueasymode.atomic_write import write_whole
 from leagueasymode.crash_reports import CRASH_REPORTS_FOLDER
@@ -70,6 +72,8 @@ HTTP_TOO_MANY_REQUESTS: Final = 429
 # What GitHub's 422 says when the file is already there: a file is replaced only with its "sha".
 # A 422 for anything else (content it cannot take) has put no file there.
 ALREADY_THERE_WORDS: Final = ("sha", "wasn't supplied")
+# How the status page's line on a refusal ends: the next round tries again by itself.
+SENDING_AGAIN_LATER: Final = "sending again later"
 # A recording left open this long is written by no engine: the timeline is waited for ten minutes.
 STALE_RECORDING_SECONDS: Final = 20 * 60.0
 REASON_CLOSED_LATER: Final = "closed later: the engine stopped before it closed the recording"
@@ -77,6 +81,8 @@ REASON_CLOSED_LATER: Final = "closed later: the engine stopped before it closed 
 logger = logging.getLogger(__name__)
 
 type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
+# What sending a game again did to its copy in the repository.
+type SentAgain = Literal["replaced", "added", "unchanged"]
 
 
 class SentLog(BaseModel):
@@ -298,7 +304,8 @@ class GameSender:
             except Exception as error:
                 logger.exception("could not send the games")
                 self._note(
-                    "problem", f"Could not send games ({type(error).__name__}): sending again later"
+                    "problem",
+                    f"Could not send games ({type(error).__name__}): {SENDING_AGAIN_LATER}",
                 )
 
     async def _send_round(self) -> None:
@@ -308,7 +315,7 @@ class GameSender:
             return
         await asyncio.to_thread(close_stale_recordings, self.recordings_directory, time.time())
         log_path = self.recordings_directory / SENT_LOG_NAME
-        sent_log = await asyncio.to_thread(_read_sent_log, log_path)
+        sent_log = await asyncio.to_thread(read_sent_log, log_path)
         if sent_log.withheld_by != self.build:
             # Another build may hold the fix that this one's anonymizer lacked: try them again.
             sent_log.withheld = []
@@ -411,8 +418,66 @@ class GameSender:
         copy_bytes = await _copy_to_send(recording_path)
         await self._put(_copy_path_in_repository(recording_path), copy_bytes, token)
 
-    async def _put(self, repository_path: str, file_bytes: bytes, token: str) -> None:
-        """Put a file in the repository, unless it is there already.
+    async def send_again(self, recording_path: Path, token: str) -> SentAgain:
+        """Make one game's copy again and put it in the place of the one in the repository.
+
+        GitHub replaces a file only for who names the content they replace, by its "sha". That is
+        a new commit on that one file: the copy replaced stays in the repository's history, and no
+        other file is asked for or put. A copy already the same makes no commit.
+
+        Args:
+            recording_path: The recording.
+            token: The GitHub token.
+
+        Returns:
+            What became of the copy in the repository.
+
+        Raises:
+            WithheldError: No copy of it can be made.
+            SendRefusedError: GitHub, or the way to it, would not take it.
+        """
+        async with self._round_lock:
+            copy_bytes = await _copy_to_send(recording_path)
+            repository_path = _copy_path_in_repository(recording_path)
+            replaced_sha = await self._sha_of(repository_path, token)
+            if replaced_sha == git_blob_sha(copy_bytes):
+                return "unchanged"
+            is_put = await self._put(repository_path, copy_bytes, token, replaced_sha=replaced_sha)
+            if not is_put:
+                raise SendRefusedError("another copy of it was put there meanwhile")
+            return "added" if replaced_sha is None else "replaced"
+
+    async def _sha_of(self, repository_path: str, token: str) -> str | None:
+        """Ask GitHub for the "sha" of a file's content, which replacing it takes.
+
+        Args:
+            repository_path: The file's path in the repository.
+            token: The GitHub token.
+
+        Returns:
+            The sha; None when GitHub finds no such file, which it also says of a repository the
+            token cannot see: putting the file there is then refused.
+
+        Raises:
+            SendRefusedError: GitHub, or the way to it, did not say.
+        """
+        answer_status, answer = await self._ask_github("GET", repository_path, token)
+        if answer_status == HTTP_NOT_FOUND:
+            return None
+        sha = answer.get("sha") if isinstance(answer, dict) else None
+        if answer_status != HTTP_OK or not isinstance(sha, str):
+            raise SendRefusedError(self._refusal_text(answer_status, repository_path))
+        return sha
+
+    async def _put(
+        self,
+        repository_path: str,
+        file_bytes: bytes,
+        token: str,
+        *,
+        replaced_sha: str | None = None,
+    ) -> bool:
+        """Put a file in the repository, unless one is there already that is not to be replaced.
 
         Only a created or replaced file, and GitHub's 422 for a file already there, count as
         there; any other answer is a refusal said as what it is.
@@ -421,15 +486,63 @@ class GameSender:
             repository_path: Its path in the repository.
             file_bytes: Its content.
             token: The GitHub token.
+            replaced_sha: The sha of the content it replaces; None to replace none.
+
+        Returns:
+            Whether it was put; False when one was there already, which is left as it is.
 
         Raises:
             SendRefusedError: GitHub, or the way to it, would not take it.
         """
-        url = f"{self.api_base_url}/repos/{self.repository}/contents/{repository_path}"
-        body = {
-            "message": f"Add {repository_path.rpartition('/')[2]}",
-            "content": base64.b64encode(file_bytes).decode("ascii"),
-        }
+        file_name = repository_path.rpartition("/")[2]
+        body = {"content": base64.b64encode(file_bytes).decode("ascii")}
+        answer_status, answer = await self._ask_github(
+            "PUT",
+            repository_path,
+            token,
+            {**body, "message": f"Add {file_name}"}
+            if replaced_sha is None
+            else {
+                **body,
+                "message": f"Replace {file_name} with a copy made again",
+                "sha": replaced_sha,
+            },
+        )
+        if answer_status in {HTTP_CREATED, HTTP_OK}:
+            return True
+        answer_message = answer.get("message") if isinstance(answer, dict) else None
+        is_already_there = (
+            answer_status == HTTP_UNPROCESSABLE
+            and isinstance(answer_message, str)
+            and all(words in answer_message for words in ALREADY_THERE_WORDS)
+        )
+        if is_already_there:
+            return False
+        raise SendRefusedError(self._refusal_text(answer_status, repository_path))
+
+    async def _ask_github(
+        self,
+        method: Literal["GET", "PUT"],
+        repository_path: str,
+        token: str,
+        body: dict[str, str] | None = None,
+    ) -> tuple[int, JsonValue]:
+        """Ask GitHub's contents API about one file, or to put it.
+
+        Args:
+            method: Whether to ask or to put.
+            repository_path: The file's path in the repository.
+            token: The GitHub token.
+            body: What is put; None to ask.
+
+        Returns:
+            The answer's HTTP status, and its JSON; None for an answer that is none.
+
+        Raises:
+            SendRefusedError: GitHub could not be reached.
+        """
+        quoted_path = urllib.parse.quote(repository_path)
+        url = f"{self.api_base_url}/repos/{self.repository}/contents/{quoted_path}"
         headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
@@ -437,27 +550,19 @@ class GameSender:
             "User-Agent": "LeagueasyMode",
         }
         try:
-            async with self.session.put(
+            async with self.session.request(
+                method,
                 url,
                 json=body,
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS),
                 ssl=self.tls_context if self.tls_context is not None else True,
             ) as response:
-                answer_status = response.status
-                answer_message = (
-                    await _message_of(response) if answer_status == HTTP_UNPROCESSABLE else ""
-                )
+                return response.status, await _json_of(response)
         except (aiohttp.ClientError, TimeoutError) as error:
             raise SendRefusedError(
-                f"Could not reach GitHub ({type(error).__name__}): sending again later"
+                f"Could not reach GitHub ({type(error).__name__}): {SENDING_AGAIN_LATER}"
             ) from None
-        is_already_there = answer_status == HTTP_UNPROCESSABLE and all(
-            words in answer_message for words in ALREADY_THERE_WORDS
-        )
-        if answer_status in {HTTP_CREATED, HTTP_OK} or is_already_there:
-            return
-        raise SendRefusedError(self._refusal_text(answer_status, repository_path))
 
     def _refusal_text(self, answer_status: int, repository_path: str) -> str:
         """Say what an answer of GitHub's that took no file means, for the status page.
@@ -482,10 +587,10 @@ class GameSender:
             )
         if answer_status == HTTP_UNPROCESSABLE:
             file_name = repository_path.rpartition("/")[2]
-            return f"GitHub answered 422: it would not take {file_name}; sending again later"
+            return f"GitHub answered 422: it would not take {file_name}; {SENDING_AGAIN_LATER}"
         if answer_status == HTTP_TOO_MANY_REQUESTS:
-            return "GitHub answered 429: too many requests; sending again later"
-        return f"GitHub answered {answer_status}: sending again later"
+            return f"GitHub answered 429: too many requests; {SENDING_AGAIN_LATER}"
+        return f"GitHub answered {answer_status}: {SENDING_AGAIN_LATER}"
 
     def _note_round(
         self,
@@ -564,6 +669,9 @@ async def _copy_to_send(recording_path: Path) -> bytes:
     except AlreadyAnonymizedError as error:
         logger.warning("withheld: %s", error)
         raise WithheldError("already an anonymized copy") from error
+    except RecordingFormatError as error:
+        logger.warning("withheld %s: %s", recording_path.name, error)
+        raise WithheldError("could not be read") from error
     except Exception as error:
         logger.exception("withheld %s: it could not be read", recording_path.name)
         raise WithheldError("could not be read") from error
@@ -603,24 +711,56 @@ async def _anonymized_copy_of(recording_path: Path) -> bytes:
             raise
 
 
-async def _message_of(response: aiohttp.ClientResponse) -> str:
-    """Return the message of an answer of GitHub's API.
+async def _json_of(response: aiohttp.ClientResponse) -> JsonValue:
+    """Return what an answer of GitHub's API holds.
 
     Args:
         response: The answer.
 
     Returns:
-        Its `message`; empty when the answer is no JSON object, or has none.
+        Its JSON; None when it is none.
     """
     try:
-        answer = await response.json(content_type=None)
+        answer: JsonValue = await response.json(content_type=None)
     except ValueError:
-        return ""
-    message = answer.get("message") if isinstance(answer, dict) else None
-    return message if isinstance(message, str) else ""
+        return None
+    return answer
 
 
-def _read_sent_log(log_path: Path) -> SentLog:
+def git_blob_sha(file_bytes: bytes) -> str:
+    """Return the "sha" git, and so GitHub's contents API, knows a file's content by.
+
+    Args:
+        file_bytes: The content.
+
+    Returns:
+        The sha, in hexadecimal.
+    """
+    header = f"blob {len(file_bytes)}\0".encode()
+    # git names content by SHA-1; it protects nothing here.
+    return hashlib.sha1(header + file_bytes, usedforsecurity=False).hexdigest()
+
+
+def note_sent(recordings_directory: Path, stem: str) -> None:
+    """Note a game as sent in the sent log, so that no later round sends it.
+
+    The log is read again for each game: the engine may be running, and writes it too.
+
+    Args:
+        recordings_directory: The recordings' folder.
+        stem: The recording's name without its suffix.
+    """
+    log_path = recordings_directory / SENT_LOG_NAME
+    sent_log = read_sent_log(log_path)
+    if stem in sent_log.sent and stem not in sent_log.withheld:
+        return
+    if stem not in sent_log.sent:
+        sent_log.sent.append(stem)
+    sent_log.withheld = [withheld for withheld in sent_log.withheld if withheld != stem]
+    _write_sent_log(log_path, sent_log)
+
+
+def read_sent_log(log_path: Path) -> SentLog:
     """Return the sent log, empty when there is none or it cannot be read.
 
     Args:

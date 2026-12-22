@@ -116,6 +116,10 @@ GAME_CONTENT_FIELDS: Final = frozenset(
         "InhibKilled",
     }
 )
+# Which anonymizer a copy was made by. Raised when a change makes the copies already sent worth
+# making again, for `leagueasymode resend` to replace them: 2 keeps the zeros and the champions'
+# names that 1 damaged.
+ANONYMIZER_VERSION: Final = 2
 TAG_LINE_PSEUDONYM: Final = "ANON"
 NAME_PSEUDONYM_PREFIX: Final = "Player "
 PUUID_PSEUDONYM_PREFIX: Final = "anonymous-puuid-"
