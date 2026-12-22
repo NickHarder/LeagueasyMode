@@ -6,6 +6,14 @@ skill has the format.
 
 ## 2026-12-22
 
+- Seven findings of a second review of the engine fixed. A side of more than five without
+  positions, which Arena may send, no longer stops every answer. A player's record is known for one
+  game and asked for again at the next, where it had stood still from the first game after the app
+  started; the client answers no more questions for it while games are recorded, since the recorder
+  asks them all anyway. This ends "answers kept for the next game" of the phase 3 plan. A new game
+  stops the last one's lookups, and a client that lists no game is asked again. A reconnect is not
+  followed by minutes of old callouts, a player first seen in another form gets their champion back,
+  and an unknown name in `preferences.json` or `layout.json` costs that name alone.
 - A whole-project review, asked for by the owner: eight critics and six verifiers, 73 claims checked.
   Its findings and their order are in `docs/audit/review-2026-12-22.md`. The gravest: the anonymized
   copies of the recorded games, the two fixtures included, have every 0 replaced by a pseudonym
