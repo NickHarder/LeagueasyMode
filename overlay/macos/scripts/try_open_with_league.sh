@@ -8,9 +8,10 @@
 # Then it quits the app, which must stay closed at the next look, starts the client anew, which must
 # open the app again, and turns the switch off, which must leave nothing behind.
 #
-# It takes about a minute and a half, most of it the wait for launchd's first look, and under three
-# minutes at the very most: every wait has its limit. Whatever happens, the agent, the app and the
-# stand-in client are gone when it ends.
+# It should take about a minute and a half, most of it the wait for launchd's first look. Every wait
+# has its limit, 185 seconds in all with the last one while it cleans up, so it ends by itself after a
+# little over three minutes at the very most; CI gives it five. Whatever happens, the agent, the app
+# and the stand-in client are gone when it ends.
 #
 # It works on the user's own home folder and settings, as launchd and `open` do, so it runs only
 # where CI=true, as on GitHub's machines, and not beside a League client, the app or an agent that

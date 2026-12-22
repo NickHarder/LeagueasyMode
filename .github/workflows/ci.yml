@@ -200,11 +200,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       # The menu's "Open with League", with this Mac's own launchd, which looks once a minute. The
-      # script gives up by itself before the three minutes are over. It hangs on launchd's timing on a
-      # busy machine, so on a push it says what it found without keeping the build from the player; a
-      # pull request or a manual run fails with it.
+      # script gives up by itself, after a little over three minutes at most, and says which step
+      # failed. It hangs on launchd's timing on a busy machine, so on a push it says what it found
+      # without keeping the build from the player; a pull request or a manual run fails with it.
       - run: overlay/macos/scripts/try_open_with_league.sh "$RUNNER_TEMP/app/LeagueasyMode.app"
-        timeout-minutes: 3
+        timeout-minutes: 5
         continue-on-error: ${{ github.event_name == 'push' }}
 
   # Each push to main whose checks all pass is published as a prerelease, tagged build-<run number>,

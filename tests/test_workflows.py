@@ -63,13 +63,14 @@ def test_only_the_dependency_audit_runs_by_the_week() -> None:
 
 def test_only_the_try_of_open_with_league_may_fail_and_only_on_a_push() -> None:
     # It waits for a Mac's launchd: its timing must never hold up a release, and a pull request that
-    # breaks the switch must still fail.
+    # breaks the switch must still fail. The script's own waits can come to a little over three
+    # minutes (185 seconds), and it is not to be cut off before it says which step failed.
     ci_text = workflow_text("ci.yml")
     assert ci_text.count("continue-on-error") == 1
     try_step = (
         "      - run: overlay/macos/scripts/try_open_with_league.sh "
         '"$RUNNER_TEMP/app/LeagueasyMode.app"\n'
-        "        timeout-minutes: 3\n"
+        "        timeout-minutes: 5\n"
         "        continue-on-error: ${{ github.event_name == 'push' }}\n"
     )
     assert try_step in jobs_of("ci.yml")["macos-app"]
