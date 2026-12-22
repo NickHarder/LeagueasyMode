@@ -46,6 +46,7 @@ from leagueasymode.overlay_state import (
     PlayerIntel,
     PositionClue,
     PositionEstimate,
+    QueueRecord,
     RankedStanding,
     RegionChance,
     TeamGold,
@@ -79,6 +80,7 @@ EVERY_OPTION: Final = OverlayPreferences(
     click_to_mark=True,
     detailed_enemy_rows=True,
     show_experimental_estimates=True,
+    show_queue_records=True,
 )
 ROLES: Final = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
 ALLY_CHAMPIONS: Final = ("Garen", "Lee Sin", "Ahri", "Jinx", "Thresh")
@@ -105,6 +107,25 @@ CAMP_PLACES: Final = (
     ("their red", 7100.0, 10900.0),
     ("their krugs", 6400.0, 12100.0),
 )
+# An ARAM's players: their level, their games in its queue and how many they won, their streak, and
+# their games on their champion and how many of those they won. The spread is the recorded games':
+# most have not had their champion lately, a few have hardly played the queue.
+ARAM_PLAYERS: Final[dict[str, tuple[tuple[int, int, int, int, int, int], ...]]] = {
+    "ally": (
+        (6, 21, 12, 4, 1, 1),
+        (5, 19, 9, -1, 0, 0),
+        (6, 20, 11, 1, 3, 2),
+        (7, 3, 1, -2, 0, 0),
+        (6, 0, 0, 0, 0, 0),
+    ),
+    "enemy": (
+        (6, 20, 6, -5, 1, 0),
+        (5, 17, 10, 2, 0, 0),
+        (5, 21, 14, 3, 2, 1),
+        (6, 16, 8, -1, 0, 0),
+        (5, 12, 7, 1, 1, 0),
+    ),
+}
 # What each widget covers, as [left, top, right, bottom], by its id; the two strips that span the
 # window's width by what they hold, which is all of them that shows. A widget not showing is left
 # out.
@@ -249,6 +270,60 @@ def grandmaster_intel(league_points: int) -> PlayerIntel:
         ten_minute_creep_score=78.4,
         ten_minute_gold=3512,
         ten_minute_games=5,
+    )
+
+
+def aram_card(slot: int, side: Literal["ally", "enemy"]) -> PlayerCard:
+    """A player of an ARAM: Mayhem at about 6:00, three in five of whom played the Rift lately."""
+    level, game_count, win_count, streak, champion_games, champion_wins = ARAM_PLAYERS[side][slot]
+    has_rift_games = slot % 2 == 0
+    return PlayerCard(
+        champion_name=(ALLY_CHAMPIONS if side == "ally" else ENEMY_CHAMPIONS)[slot],
+        side=side,
+        is_you=side == "ally" and slot == 2,
+        position="",
+        level=level,
+        is_dead=False,
+        respawns_at_game_time_seconds=None,
+        item_gold=3300 + 450 * slot,
+        intel=PlayerIntel(
+            ranked=RankedStanding(
+                queue="solo", tier="GOLD", division="II", league_points=40, wins=50, losses=47
+            ),
+            recent_game_count=5 if has_rift_games else 0,
+            recent_win_count=2 if has_rift_games else 0,
+            streak=1 if has_rift_games else 0,
+            champion_game_count=0,
+            champion_win_count=0,
+            usual_position="",
+            is_off_role=False,
+        ),
+        queue_record=QueueRecord(
+            recent_game_count=game_count,
+            recent_win_count=win_count,
+            streak=streak,
+            champion_game_count=champion_games,
+            champion_win_count=champion_wins,
+            is_main_champion=champion_games >= 3,
+            is_one_trick=False,
+        ),
+        enemy_slot=slot + 1 if side == "enemy" else None,
+        marked_spell_names=["Flash", OTHER_SUMMONER_SPELLS[slot]] if side == "enemy" else [],
+    )
+
+
+def aram_state(preferences: OverlayPreferences | None = None) -> OverlayState:
+    """An ARAM: Mayhem at 6:00 with each player's record on the Rift and in this queue."""
+    return OverlayState(
+        is_game_running=True,
+        is_summoners_rift=False,
+        game_time_seconds=360.0,
+        players=[
+            *(aram_card(slot, "ally") for slot in range(5)),
+            *(aram_card(slot, "enemy") for slot in range(5)),
+        ],
+        team_item_gold=TeamItemGold(ally_item_gold=21000, enemy_item_gold=20600),
+        preferences=preferences or OverlayPreferences(),
     )
 
 

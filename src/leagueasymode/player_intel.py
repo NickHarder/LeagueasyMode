@@ -174,6 +174,7 @@ class HistoryGame(RiotPayloadModel):
     game_creation: int = Field(default=0, alias="gameCreation")
     game_duration_seconds: int = Field(default=0, alias="gameDuration")
     map_id: int = Field(default=0, alias="mapId")
+    queue_id: int = Field(default=0, alias="queueId")
     participants: list[HistoryParticipant] = Field(default_factory=list)
     participant_identities: list[HistoryIdentity] = Field(
         default_factory=list, alias="participantIdentities"
@@ -226,9 +227,16 @@ class GameflowPlayer(RiotPayloadModel):
     champion_id: int = Field(default=0, alias="championId")
 
 
-class GameflowGameData(RiotPayloadModel):
-    """The game in progress: each team's players."""
+class GameflowQueue(RiotPayloadModel):
+    """The queue of the game in progress, by the client's id: 2400 for ARAM: Mayhem."""
 
+    queue_id: int = Field(default=0, alias="id")
+
+
+class GameflowGameData(RiotPayloadModel):
+    """The game in progress: its queue, and each team's players."""
+
+    queue: GameflowQueue | None = None
     team_one: list[GameflowPlayer] = Field(default_factory=list, alias="teamOne")
     team_two: list[GameflowPlayer] = Field(default_factory=list, alias="teamTwo")
 
@@ -271,6 +279,15 @@ class RecentGame:
 
 
 @dataclass(frozen=True)
+class QueueGame:
+    """One of a player's recent games off Summoner's Rift: its queue, champion and result."""
+
+    queue_id: int
+    champion_id: int
+    is_win: bool
+
+
+@dataclass(frozen=True)
 class EarlyGame:
     """One of a player's recent games at 10:00: their position, creep score and gold earned."""
 
@@ -284,6 +301,7 @@ class PlayerRecord:
     """A player's rank and recent games, newest first, and where they start in the jungle."""
 
     ranked: RankedStanding | None
+    # Those on Summoner's Rift; the counts below are of them alone.
     recent_games: tuple[RecentGame, ...]
     # Counted over their recent jungle games: where they started, and where they were at 4:00;
     # None when they rarely jungle or no game said.
@@ -291,14 +309,19 @@ class PlayerRecord:
     four_minute_sides: FourMinuteSides | None = None
     # Their newest games at 10:00, newest first; a game whose timeline did not say is left out.
     early_games: tuple[EarlyGame, ...] = ()
+    # The recent games on any other map, newest first, whatever their queue: the record is kept
+    # for later games, which may be of another queue than this one.
+    games_off_the_rift: tuple[QueueGame, ...] = ()
 
 
 @dataclass(frozen=True)
 class GamePlayerRecord:
-    """A player's record, with the champion they play in this game."""
+    """A player's record, with the champion they play in this game and the game's queue."""
 
     champion_id: int
     record: PlayerRecord
+    # 0 when the client does not say, and for a custom game.
+    queue_id: int = 0
 
 
 # Each player's record by their team ("ORDER" or "CHAOS") and their champion's alias in lowercase,
@@ -347,18 +370,6 @@ def recent_games_of(payload: JsonValue | None, puuid: str) -> list[RecentGame]:
     Returns:
         The games; empty when the answer cannot be read.
     """
-    try:
-        history = MatchHistory.model_validate(payload)
-    except ValidationError:
-        return []
-    counted_games = [
-        (game, line)
-        for game in history.games.games
-        if game.map_id == SUMMONERS_RIFT_MAP_ID
-        and game.game_duration_seconds >= SHORTEST_COUNTED_GAME_SECONDS
-        and (line := game.line_of(puuid)) is not None
-    ]
-    newest_first = sorted(counted_games, key=lambda pair: pair[0].game_creation, reverse=True)
     return [
         RecentGame(
             champion_id=line.champion_id,
@@ -371,8 +382,51 @@ def recent_games_of(payload: JsonValue | None, puuid: str) -> list[RecentGame]:
             team_id=line.team_id,
             participant_id=line.participant_id,
         )
-        for game, line in newest_first
+        for game, line in _counted_games(payload, puuid)
+        if game.map_id == SUMMONERS_RIFT_MAP_ID
     ]
+
+
+def games_off_the_rift_of(payload: JsonValue | None, puuid: str) -> list[QueueGame]:
+    """Return a player's recent games on any map but Summoner's Rift, newest first, no remakes.
+
+    Args:
+        payload: The client's answer for the player's match history, or None.
+        puuid: The player.
+
+    Returns:
+        The games; empty when the answer cannot be read.
+    """
+    return [
+        QueueGame(queue_id=game.queue_id, champion_id=line.champion_id, is_win=line.stats.win)
+        for game, line in _counted_games(payload, puuid)
+        if game.map_id != SUMMONERS_RIFT_MAP_ID
+    ]
+
+
+def _counted_games(
+    payload: JsonValue | None, puuid: str
+) -> list[tuple[HistoryGame, HistoryParticipant]]:
+    """Return a player's recent games on every map with their line in each, remakes left out.
+
+    Args:
+        payload: The client's answer for the player's match history, or None.
+        puuid: The player.
+
+    Returns:
+        The games, newest first; empty when the answer cannot be read.
+    """
+    try:
+        history = MatchHistory.model_validate(payload)
+    except ValidationError:
+        return []
+    counted_games = [
+        (game, line)
+        for game in history.games.games
+        if game.game_duration_seconds >= SHORTEST_COUNTED_GAME_SECONDS
+        and (line := game.line_of(puuid)) is not None
+    ]
+    return sorted(counted_games, key=lambda pair: pair[0].game_creation, reverse=True)
 
 
 def timeline_paths(
@@ -477,6 +531,7 @@ async def load_player_records(
     if not puuids_in_game(session_payload):
         return {}
     players = _players_in_game(session_payload, await client.get_json(CHAMPION_SUMMARY_PATH))
+    queue_id = _queue_id_of(session_payload)
     records: PlayerRecords = {}
     for key, player in players:
         record = cache.get(player.puuid) or await _look_up(
@@ -485,7 +540,7 @@ async def load_player_records(
         if record is None:
             continue
         cache[player.puuid] = record
-        records[key] = GamePlayerRecord(player.champion_id, record)
+        records[key] = GamePlayerRecord(player.champion_id, record, queue_id)
     return records
 
 
@@ -520,9 +575,9 @@ def recorded_player_records(
         Each player's record by team and champion; empty when the recording lists no game.
     """
     records: PlayerRecords = {}
-    players = _players_in_game(
-        client_resources.get(GAMEFLOW_SESSION_PATH), client_resources.get(CHAMPION_SUMMARY_PATH)
-    )
+    session_payload = client_resources.get(GAMEFLOW_SESSION_PATH)
+    queue_id = _queue_id_of(session_payload)
+    players = _players_in_game(session_payload, client_resources.get(CHAMPION_SUMMARY_PATH))
     for key, player in players:
         history_payload = client_resources.get(
             MATCH_HISTORY_PATH_TEMPLATE.format(puuid=player.puuid)
@@ -539,7 +594,7 @@ def recorded_player_records(
             },
         )
         if record is not None:
-            records[key] = GamePlayerRecord(player.champion_id, record)
+            records[key] = GamePlayerRecord(player.champion_id, record, queue_id)
     return records
 
 
@@ -572,6 +627,7 @@ def player_record(
         jungle_starts=jungle_starts,
         four_minute_sides=four_minute_sides,
         early_games=_early_games(recent_games, timeline_payloads, rules),
+        games_off_the_rift=tuple(games_off_the_rift_of(history_payload, puuid)),
     )
 
 
@@ -710,6 +766,19 @@ def puuids_in_game(session_payload: JsonValue | None) -> list[str]:
     """
     game_data = _gameflow_session_of(session_payload).game_data
     return [player.puuid for player in [*game_data.team_one, *game_data.team_two] if player.puuid]
+
+
+def _queue_id_of(session_payload: JsonValue | None) -> int:
+    """Return the queue of the game in progress.
+
+    Args:
+        session_payload: The client's answer for its gameflow session, or None.
+
+    Returns:
+        The client's id of the queue; 0 when the session does not say.
+    """
+    queue = _gameflow_session_of(session_payload).game_data.queue
+    return queue.queue_id if queue is not None else 0
 
 
 def _gameflow_session_of(payload: JsonValue | None) -> GameflowSession:

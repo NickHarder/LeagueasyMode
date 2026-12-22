@@ -14,6 +14,7 @@ from playwright.async_api import Page, Route, expect
 
 from leagueasymode.overlay_state import OverlayPreferences, TeamGold, TeamItemGold
 from pushed_states import (
+    aram_state,
     hold_details,
     open_pushed_page,
     push_sign_of_life,
@@ -440,3 +441,53 @@ async def test_in_the_busiest_state_no_widget_leaves_the_window_and_no_two_overl
             and boxes[second][1] < boxes[first][3]
         ]
         assert overlapping == []
+
+
+# Each row of the overview's record, games on the champion and tags, your team's rows first.
+OVERVIEW_RECORDS: Final = """() =>
+    [...document.querySelectorAll('#overview .overview-row')].map((row) => [
+        row.querySelector('.overview-record').textContent,
+        row.querySelector('.overview-champion-record').textContent,
+        ...[...row.querySelectorAll('.overview-tag')].map((tag) => tag.textContent),
+    ])
+"""
+
+
+async def test_in_aram_the_overviews_record_is_of_its_queue_once_turned_on(tmp_path: Path) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        await hold_details(page, is_held=True)
+        await push_state(page, aram_state())
+        await expect(page.locator("#overview .overview-row")).to_have_count(10)
+        # Off, the default, the record is of the Rift as before: empty for who did not play it.
+        rift_records = [["2\u20133", ""], ["", ""], ["2\u20133", ""], ["", ""], ["2\u20133", ""]]
+        assert await page.evaluate(OVERVIEW_RECORDS) == rift_records * 2
+        await push_state(page, aram_state(OverlayPreferences(show_queue_records=True)))
+        assert await page.evaluate(OVERVIEW_RECORDS) == [
+            ["12\u20139", "1 game 100%", "Won 4"],
+            ["9\u201310", ""],
+            ["11\u20139", "3 games 67%", "Main"],
+            ["1\u20132", ""],
+            ["", ""],
+            ["6\u201314", "1 game 0%", "Lost 5"],
+            ["10\u20137", ""],
+            ["14\u20137", "2 games 50%", "Won 3"],
+            ["8\u20138", ""],
+            ["7\u20135", "1 game 0%"],
+        ]
+        # The rest of the row stays, and so do the enemies' own rows.
+        await expect(page.locator("#overview .overview-rank").first).to_have_text("G2")
+        await hold_details(page, is_held=False)
+        await expect(page.locator("#overview")).to_be_hidden()
+
+
+async def test_on_the_rift_the_queues_records_setting_changes_nothing(tmp_path: Path) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        await hold_details(page, is_held=True)
+        rift_html = []
+        for is_turned_on in (False, True):
+            preferences = OverlayPreferences(show_queue_records=is_turned_on)
+            state = worst_case_state().model_copy(update={"preferences": preferences})
+            await push_state(page, state)
+            await expect(page.locator("#overview .overview-row")).to_have_count(10)
+            rift_html.append(await page.locator("#overview").inner_html())
+        assert rift_html[0] == rift_html[1]

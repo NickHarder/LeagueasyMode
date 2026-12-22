@@ -16,7 +16,12 @@ from leagueasymode.inference.cooldowns import (
     player_ultimate_rank,
 )
 from leagueasymode.inference.gold import PlayerKey, player_key
-from leagueasymode.inference.intel import INTEL_RULES, IntelRules, player_intel
+from leagueasymode.inference.intel import (
+    INTEL_RULES,
+    IntelRules,
+    player_intel,
+    queue_record_of,
+)
 from leagueasymode.inference.positions import (
     POSITION_RULES,
     PositionRules,
@@ -34,6 +39,7 @@ from leagueasymode.overlay_state import (
     PlayerIntel,
     PositionClue,
     PositionEstimate,
+    QueueRecord,
     TeamItemGold,
 )
 from leagueasymode.patch_data import ItemCatalog
@@ -106,6 +112,11 @@ def player_cards(
             finished_item_names=_finished_item_names(player, item_catalog),
             combat_stats=combat_stats_of(snapshot, player, patch_stats),
             intel=_intel(player, role_guesses[index], player_records, intel_rules),
+            queue_record=(
+                None
+                if snapshot.game_data.is_summoners_rift
+                else _queue_record(player, player_records, intel_rules)
+            ),
             gold=gold_estimates.get(player_key(player)) if gold_estimates is not None else None,
             level_estimate=(
                 level_estimates.get(player_key(player)) if level_estimates is not None else None
@@ -323,6 +334,25 @@ def _intel(
         team=player.team,
         rules=rules,
     )
+
+
+def _queue_record(
+    player: ScoreboardPlayer, player_records: PlayerRecords | None, rules: IntelRules
+) -> QueueRecord | None:
+    """Return a player's recent games in this game's queue, matched as their intel is.
+
+    Args:
+        player: The player.
+        player_records: Each player's record; None while unknown.
+        rules: The intel's hand-set thresholds.
+
+    Returns:
+        The record; None when the player has none, or this game's queue is not known.
+    """
+    game_record = player_records.get(player_key(player)) if player_records is not None else None
+    if game_record is None or game_record.queue_id <= 0:
+        return None
+    return queue_record_of(game_record.record, game_record.champion_id, game_record.queue_id, rules)
 
 
 def _item_gold(player: ScoreboardPlayer, item_catalog: ItemCatalog | None) -> int | None:

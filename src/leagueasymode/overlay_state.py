@@ -166,6 +166,27 @@ class PlayerIntel(BaseModel):
     ten_minute_games: int = 0
 
 
+class QueueRecord(BaseModel):
+    """What a player's recent games in this game's queue say, in a game off Summoner's Rift.
+
+    Counted as `PlayerIntel` counts the games on the Rift, from the same match history: in an
+    ARAM: Mayhem, those in ARAM: Mayhem and no other.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    recent_game_count: int
+    recent_win_count: int
+    # Wins in a row from the latest game when positive, losses when negative.
+    streak: int
+    champion_game_count: int
+    champion_win_count: int
+    # Whether this game's champion is the one they played most (in at least three games), and
+    # whether most of many games were on it.
+    is_main_champion: bool
+    is_one_trick: bool
+
+
 class GoldEstimate(BaseModel):
     """A player's gold: what they have earned this game, and what they hold unspent.
 
@@ -324,6 +345,9 @@ class PlayerCard(BaseModel):
     combat_stats: CombatStats | None = None
     # None until the League client has answered for this player.
     intel: PlayerIntel | None = None
+    # Off the Rift: their recent games in this game's queue. None on the Rift, until the client
+    # has answered, and in a custom game, whose queue every custom game shares.
+    queue_record: QueueRecord | None = None
     # None while the engine does not follow the game's gold.
     gold: GoldEstimate | None = None
     # None while the engine does not follow the players' experience.
@@ -658,6 +682,9 @@ class OverlayPreferences(BaseModel):
     # games (an independent review, 2026-11-04: a win chance no better than a coin flip, likely
     # places right 25% to 38% of the time).
     show_experimental_estimates: bool = False
+    # Off the Rift, as in ARAM, the overview's record is of the queue being played and not of
+    # their games on the Rift; off until the owner has seen it.
+    show_queue_records: bool = False
 
 
 # The widgets the player can move; the minimap layer stays over League's minimap.

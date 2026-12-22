@@ -22,6 +22,7 @@ export const PREFERENCE_NAMES = [
     "detailed_enemy_rows",
     "details_on_hold",
     "show_experimental_estimates",
+    "show_queue_records",
 ];
 /** The widgets the player can move; the minimap layer stays over League's minimap. */
 export const MOVABLE_WIDGETS = ["objective_strip", "callouts", "enemy_strip", "you_panel", "overview"];
@@ -181,6 +182,17 @@ export function isPlayerIntel(value) {
         isNumberOrNull(value["ten_minute_gold"]) &&
         typeof value["ten_minute_games"] === "number");
 }
+/** Return whether a value is a player's record in this game's queue as the engine sends it. */
+export function isQueueRecord(value) {
+    return (isRecord(value) &&
+        typeof value["recent_game_count"] === "number" &&
+        typeof value["recent_win_count"] === "number" &&
+        typeof value["streak"] === "number" &&
+        typeof value["champion_game_count"] === "number" &&
+        typeof value["champion_win_count"] === "number" &&
+        typeof value["is_main_champion"] === "boolean" &&
+        typeof value["is_one_trick"] === "boolean");
+}
 /** Return whether a value is a player's gold as the engine sends it. */
 export function isGoldEstimate(value) {
     return (isRecord(value) &&
@@ -261,6 +273,7 @@ export function isPlayerCard(value) {
         isArrayOf(value["finished_item_names"], (name) => typeof name === "string") &&
         (value["combat_stats"] === null || isCombatStats(value["combat_stats"])) &&
         (value["intel"] === null || isPlayerIntel(value["intel"])) &&
+        (value["queue_record"] === null || isQueueRecord(value["queue_record"])) &&
         (value["gold"] === null || isGoldEstimate(value["gold"])) &&
         (value["level_estimate"] === null || isLevelEstimate(value["level_estimate"])) &&
         (value["last_back"] === null || isBackEstimate(value["last_back"])) &&

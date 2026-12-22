@@ -110,6 +110,21 @@ export interface PlayerIntel {
   readonly ten_minute_games: number;
 }
 
+/**
+ * What a player's recent games in this game's queue say, off the Rift: in an ARAM: Mayhem, those in
+ * ARAM: Mayhem and no other. Counted as `PlayerIntel` counts their games on the Rift.
+ */
+export type QueueRecord = Pick<
+  PlayerIntel,
+  | "recent_game_count"
+  | "recent_win_count"
+  | "streak"
+  | "champion_game_count"
+  | "champion_win_count"
+  | "is_main_champion"
+  | "is_one_trick"
+>;
+
 /** A spell the player marked an enemy as having used, and when it is back: an estimate. */
 export interface CooldownTimer {
   readonly cooldown_id: string;
@@ -206,6 +221,8 @@ export interface PlayerCard {
   readonly finished_item_names: readonly string[];
   readonly combat_stats: CombatStats | null;
   readonly intel: PlayerIntel | null;
+  /** Off the Rift: their recent games in this game's queue; null on it, or while not known. */
+  readonly queue_record: QueueRecord | null;
   readonly gold: GoldEstimate | null;
   readonly level_estimate: LevelEstimate | null;
   readonly last_back: BackEstimate | null;
@@ -384,6 +401,7 @@ export interface OverlayPreferences {
   readonly detailed_enemy_rows: boolean;
   readonly details_on_hold: boolean;
   readonly show_experimental_estimates: boolean;
+  readonly show_queue_records: boolean;
 }
 
 /** The preferences' names, in the settings page's order. */
@@ -404,6 +422,7 @@ export const PREFERENCE_NAMES = [
   "detailed_enemy_rows",
   "details_on_hold",
   "show_experimental_estimates",
+  "show_queue_records",
 ] as const satisfies readonly (keyof OverlayPreferences)[];
 
 /** The widgets the player can move; the minimap layer stays over League's minimap. */
@@ -652,6 +671,20 @@ export function isPlayerIntel(value: unknown): value is PlayerIntel {
   );
 }
 
+/** Return whether a value is a player's record in this game's queue as the engine sends it. */
+export function isQueueRecord(value: unknown): value is QueueRecord {
+  return (
+    isRecord(value) &&
+    typeof value["recent_game_count"] === "number" &&
+    typeof value["recent_win_count"] === "number" &&
+    typeof value["streak"] === "number" &&
+    typeof value["champion_game_count"] === "number" &&
+    typeof value["champion_win_count"] === "number" &&
+    typeof value["is_main_champion"] === "boolean" &&
+    typeof value["is_one_trick"] === "boolean"
+  );
+}
+
 /** Return whether a value is a player's gold as the engine sends it. */
 export function isGoldEstimate(value: unknown): value is GoldEstimate {
   return (
@@ -755,6 +788,7 @@ export function isPlayerCard(value: unknown): value is PlayerCard {
     isArrayOf(value["finished_item_names"], (name: unknown): name is string => typeof name === "string") &&
     (value["combat_stats"] === null || isCombatStats(value["combat_stats"])) &&
     (value["intel"] === null || isPlayerIntel(value["intel"])) &&
+    (value["queue_record"] === null || isQueueRecord(value["queue_record"])) &&
     (value["gold"] === null || isGoldEstimate(value["gold"])) &&
     (value["level_estimate"] === null || isLevelEstimate(value["level_estimate"])) &&
     (value["last_back"] === null || isBackEstimate(value["last_back"])) &&

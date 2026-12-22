@@ -1186,21 +1186,28 @@ function overviewTags(intel) {
     }
     return tags;
 }
-/** Return a player's row in the overview. */
-function overviewRowElement(card) {
+/**
+ * Return a player's row in the overview. With `isQueueRecordShown`, the record, the games on the
+ * champion and the tags are of this game's queue, for a player whose record there is known.
+ */
+function overviewRowElement(card, isQueueRecordShown) {
     const row = document.createElement("div");
     row.className = "overview-row";
     row.dataset["champion"] = card.champion_name;
     row.dataset["side"] = card.side;
-    const intel = card.intel;
+    const queueRecord = isQueueRecordShown ? card.queue_record : null;
+    const intel = card.intel === null || queueRecord === null ? card.intel : { ...card.intel, ...queueRecord };
     const recordText = intel === null || intel.recent_game_count === 0
         ? ""
         : `${String(intel.recent_win_count)}\u2013${String(intel.recent_game_count - intel.recent_win_count)}`;
+    // In a queue's record one game on the champion is the usual count, and none is not news: ARAM
+    // deals the champions, and two in three players of the recorded ones had not had theirs lately.
+    const gamesWord = queueRecord?.champion_game_count === 1 ? "game" : "games";
     const championRecordText = intel === null
         ? ""
         : intel.champion_game_count > 0
-            ? `${String(intel.champion_game_count)} games ${String(Math.round((intel.champion_win_count / intel.champion_game_count) * PERCENT))}%`
-            : intel.recent_game_count >= GAMES_TO_CALL_A_CHAMPION_NEW
+            ? `${String(intel.champion_game_count)} ${gamesWord} ${String(Math.round((intel.champion_win_count / intel.champion_game_count) * PERCENT))}%`
+            : queueRecord === null && intel.recent_game_count >= GAMES_TO_CALL_A_CHAMPION_NEW
                 ? "new on champ"
                 : "";
     const cells = [
@@ -1250,6 +1257,7 @@ function renderOverview() {
     }
     const allyCards = teamCards(state, "ally");
     const enemyCards = teamCards(state, "enemy");
+    const isQueueRecordShown = !state.is_summoners_rift && state.preferences.show_queue_records;
     const teamElement = (side, cards) => {
         const column = document.createElement("div");
         column.className = "overview-team";
@@ -1257,7 +1265,7 @@ function renderOverview() {
         const heading = document.createElement("div");
         heading.className = "overview-heading";
         heading.textContent = side === "ally" ? "Your team" : "Enemy team";
-        column.append(heading, ...cards.map(overviewRowElement));
+        column.append(heading, ...cards.map((card) => overviewRowElement(card, isQueueRecordShown)));
         return column;
     };
     const lanes = document.createElement("div");
