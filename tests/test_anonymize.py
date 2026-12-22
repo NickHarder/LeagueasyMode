@@ -21,6 +21,7 @@ from game_payloads import (
 )
 from leagueasymode.recording.anonymize import (
     AlreadyAnonymizedError,
+    AnonymizingStoppedError,
     IdentityLeakError,
     anonymize_recording,
     is_anonymized_copy,
@@ -463,3 +464,31 @@ def test_a_leftover_of_an_interrupted_run_is_replaced_not_appended_to(tmp_path: 
     assert recording_text(copy_path) == clean_text
     assert len(list(iter_game_frames(copy_path))) == 3
     assert not leftover_path.exists()
+
+
+def test_a_copy_asked_to_stop_stops_at_the_next_line_and_leaves_nothing(tmp_path: Path) -> None:
+    # Review I7: a whole game takes minutes to copy, and an engine asked to stop waits for it.
+    source_path = write_raw_recording(tmp_path)
+    line_count = len(list(iter_recording_lines(source_path)))
+    asked_count: list[int] = []
+
+    def never() -> bool:
+        asked_count.append(1)
+        return False
+
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", should_stop=never)
+    copy_path.unlink()
+    # Asked before each line, each of the times the recording is read.
+    questions_in_all = len(asked_count)
+    assert questions_in_all >= 4 * line_count
+    for stop_at in (1, line_count + 1, questions_in_all):
+        asked_count.clear()
+
+        def stop_here(stop_at: int = stop_at) -> bool:
+            asked_count.append(1)
+            return len(asked_count) >= stop_at
+
+        with pytest.raises(AnonymizingStoppedError):
+            anonymize_recording(source_path, tmp_path / "copy.jsonl", should_stop=stop_here)
+        assert len(asked_count) == stop_at
+        assert [path.name for path in tmp_path.iterdir()] == [source_path.name]

@@ -2,12 +2,14 @@
 
 import asyncio
 import base64
+import contextlib
 import json
 import lzma
 import os
 import subprocess
+import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -22,6 +24,8 @@ from leagueasymode.engine import OverlayEngine
 from leagueasymode.engine_status import StatusBoard
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.overlay_server import create_overlay_application
+from leagueasymode.recording import sender as sender_module
+from leagueasymode.recording.anonymize import AnonymizingStoppedError
 from leagueasymode.recording.sender import (
     SENT_LOG_NAME,
     GameSender,
@@ -404,6 +408,43 @@ async def test_a_send_that_github_never_answers_does_not_keep_the_engine_from_st
             overlay_task.cancel()
     # Not sent, and not marked as sent: the next start sends it.
     assert not (recordings / SENT_LOG_NAME).exists()
+
+
+async def test_a_round_given_up_stops_the_copy_it_was_making(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Giving up the await alone leaves the thread at work, and the engine alive until it ends.
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-one", "game-two"])
+    has_begun = threading.Event()
+    has_stopped = threading.Event()
+
+    def copy_until_asked_to_stop(
+        _source: Path, _copy: Path, *, is_strict: bool, should_stop: Callable[[], bool]
+    ) -> Path:
+        assert not is_strict
+        has_begun.set()
+        deadline_seconds = time.monotonic() + 10
+        while time.monotonic() < deadline_seconds:
+            if should_stop():
+                has_stopped.set()
+                raise AnonymizingStoppedError
+            time.sleep(0.01)
+        raise TimeoutError
+
+    monkeypatch.setattr(sender_module, "anonymize_recording", copy_until_asked_to_stop)
+    github = FakeGitHub()
+    sending = asyncio.create_task(
+        send_with(github, recordings, TOKEN, StatusBoard(home_directory=tmp_path))
+    )
+    assert await asyncio.to_thread(has_begun.wait, 10)
+    sending.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await sending
+    assert await asyncio.to_thread(has_stopped.wait, 5)
+    # Neither sent nor withheld: the next start sends it.
+    assert not (recordings / SENT_LOG_NAME).exists()
+    assert "withheld" not in caplog.text
 
 
 def github_answering(status: int, message: str) -> web.Application:

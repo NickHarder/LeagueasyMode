@@ -24,6 +24,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -414,16 +415,17 @@ class GameSender:
             SendRefusedError: GitHub, or the way to it, would not take it.
         """
         copy_name = recording_stem(recording_path) + ANONYMIZED_SUFFIX + COMPRESSED_SUFFIX
-        with tempfile.TemporaryDirectory(prefix="leagueasymode-send-") as temporary_directory:
-            plain_copy_path = Path(temporary_directory) / (copy_name.removesuffix(".xz"))
-            try:
-                copy_path = await asyncio.to_thread(
-                    anonymize_recording, recording_path, plain_copy_path, is_strict=False
-                )
-            except Exception:
-                logger.exception("withheld %s: it could not be read", recording_path.name)
-                return False
-            copy_bytes = await asyncio.to_thread(copy_path.read_bytes)
+        is_given_up = threading.Event()
+        try:
+            copy_bytes = await asyncio.to_thread(
+                _anonymized_copy_bytes, recording_path, is_given_up.is_set
+            )
+        except Exception:
+            logger.exception("withheld %s: it could not be read", recording_path.name)
+            return False
+        finally:
+            # A round given up ends this wait, not the thread: that one looks here at each line.
+            is_given_up.set()
         await self._put(f"{GAMES_FOLDER}/{copy_name}", copy_bytes, token)
         return True
 
@@ -540,6 +542,29 @@ class GameSender:
         logger.info("sending games: %s", detail)
         if self.status is not None:
             self.status.set_part("sending", state, detail)
+
+
+def _anonymized_copy_bytes(recording_path: Path, should_stop: Callable[[], bool]) -> bytes:
+    """Return a recording's anonymized copy, made in a temporary folder that goes with it.
+
+    The folder is this function's, not its caller's, so that nobody removes it under a copy
+    still being written when a round is given up.
+
+    Args:
+        recording_path: The recording.
+        should_stop: Returns whether to give the copy up.
+
+    Returns:
+        The compressed copy.
+    """
+    with tempfile.TemporaryDirectory(prefix="leagueasymode-send-") as temporary_directory:
+        copy_path = anonymize_recording(
+            recording_path,
+            Path(temporary_directory) / f"copy{PLAIN_SUFFIX}",
+            is_strict=False,
+            should_stop=should_stop,
+        )
+        return copy_path.read_bytes()
 
 
 async def _message_of(response: aiohttp.ClientResponse) -> str:
