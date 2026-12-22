@@ -186,9 +186,12 @@ def compute_overlay_state(
         friend_riot_ids=friend_riot_ids,
     )
     # The win chance reads the dragons taken, none off the Rift; only the Rift shows the timer.
+    # Swiftplay shows no dragon or epic monster timer, and so announces, suggests and weighs
+    # none: its recorded games contradict the standard Rift's spawn rules, the only ones known.
+    has_objective_timers = snapshot.game_data.has_standard_rift_objectives
     dragons_taken = dragon_timer(snapshot, tuning.dragon)
-    dragon = dragons_taken if on_the_rift else None
-    objectives = objective_timers(snapshot) if on_the_rift else []
+    dragon = dragons_taken if has_objective_timers else None
+    objectives = objective_timers(snapshot) if has_objective_timers else []
     buffs = buff_timers(snapshot) if on_the_rift else []
     # Off the Rift only the inhibitors are timed (the owner, 2026-10-29: "no ARAM timers except
     # inhib"), at ARAM's own respawn time, which the owner's recorded ARAMs set.
@@ -240,7 +243,7 @@ def compute_overlay_state(
                 patch_stats=patch_stats,
                 rules=tuning.contests,
             )
-            if on_the_rift
+            if has_objective_timers
             else []
         ),
         you=(

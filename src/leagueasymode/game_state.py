@@ -214,6 +214,10 @@ class ActivePlayer(RiotPayloadModel):
 RIFT_MAP_NUMBERS: Final = frozenset({0, 11})
 
 
+# Swiftplay: the Rift's map with objective rules of its own, which no source here gives.
+SWIFTPLAY_GAME_MODE: Final = "SWIFTPLAY"
+
+
 class GameData(RiotPayloadModel):
     """The game itself: its mode, its clock and the map's state."""
 
@@ -234,6 +238,28 @@ class GameData(RiotPayloadModel):
             True on the Rift, or when the map is not named.
         """
         return self.map_number in RIFT_MAP_NUMBERS
+
+    @property
+    def is_swiftplay(self) -> bool:
+        """Whether the game is a Swiftplay: on the Rift's map, by rules of its own.
+
+        Returns:
+            True when the game's mode is Swiftplay's.
+        """
+        return self.game_mode == SWIFTPLAY_GAME_MODE
+
+    @property
+    def has_standard_rift_objectives(self) -> bool:
+        """Whether the dragons and epic monsters follow the standard Rift's spawn rules.
+
+        Not in Swiftplay: both recorded Swiftplay games contradict them (the Elder Dragon after
+        two dragons, Baron dead before 20:00 and back in under 6:00, no Herald or Voidgrub event
+        at all), and two games are too few to write Swiftplay's own rules from.
+
+        Returns:
+            True on the Rift in any mode but Swiftplay.
+        """
+        return self.is_summoners_rift and not self.is_swiftplay
 
 
 class GameSnapshot(RiotPayloadModel):

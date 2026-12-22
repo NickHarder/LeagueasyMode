@@ -34,6 +34,11 @@ INHIBITOR_RESPAWN_SECONDS: Final = 300.0
 # every one of 9 inhibitors came back 250 seconds after it fell, to the second.
 HOWLING_ABYSS_MAP_NUMBER: Final = 12
 HOWLING_ABYSS_INHIBITOR_RESPAWN_SECONDS: Final = 250.0
+# Who the feed names as the killer of a structure that fell by itself. From 25:26 of the recorded
+# Swiftplay of 2026-10-30 every standing turret and inhibitor of both teams fell that way, with
+# the game still on: a turret's killer was a turret (its own name), an inhibitor's "Unknown".
+SELF_FALLEN_TURRET_KILLER_PREFIX: Final = "Turret_"
+SELF_FALLEN_INHIBITOR_KILLER: Final = "Unknown"
 
 
 class DragonRules(BaseModel):
@@ -249,11 +254,33 @@ def buff_timers(snapshot: GameSnapshot) -> list[BuffTimer]:
     ]
 
 
+def fell_by_itself(snapshot: GameSnapshot, structure_kill: GameEvent) -> bool:
+    """Return whether a turret or inhibitor fell by itself, as Swiftplay's do late in a game.
+
+    Such a fall is not something a team did or can answer: it starts no respawn timer and opens
+    no inhibitor to call out. Read in Swiftplay only, the one mode whose recordings show it; a
+    minion's kill, which every mode has, is an ordinary one.
+
+    Args:
+        snapshot: The game's state.
+        structure_kill: A `TurretKilled` or `InhibKilled` event of its feed.
+
+    Returns:
+        Whether the feed names a turret or "Unknown" as the killer, in a Swiftplay.
+    """
+    killer_name = structure_kill.killer_name or ""
+    return snapshot.game_data.is_swiftplay and (
+        killer_name == SELF_FALLEN_INHIBITOR_KILLER
+        or killer_name.startswith(SELF_FALLEN_TURRET_KILLER_PREFIX)
+    )
+
+
 def inhibitor_timers(snapshot: GameSnapshot) -> list[InhibitorTimer]:
     """Return the inhibitors that are down, with when each comes back.
 
     An inhibitor is back when its respawn time passes or the feed says it respawned, whichever
-    comes first. A name this module does not recognize is left out.
+    comes first. A name this module does not recognize is left out, and so is an inhibitor that
+    fell by itself (`fell_by_itself`), which no rule known here brings back.
 
     The respawn time is the Rift's 5:00 there and ARAM's 4:10 on the Howling Abyss, both
     confirmed; on any other map the Rift's stands in, unconfirmed.
@@ -286,7 +313,12 @@ def inhibitor_timers(snapshot: GameSnapshot) -> list[InhibitorTimer]:
             and event.event_time_seconds >= kill_event.event_time_seconds
             for event in snapshot.event_list.events
         )
-        if inhibitor is None or has_respawned or game_time_seconds >= respawns_at_seconds:
+        if (
+            inhibitor is None
+            or has_respawned
+            or game_time_seconds >= respawns_at_seconds
+            or fell_by_itself(snapshot, kill_event)
+        ):
             continue
         timers.append(
             InhibitorTimer(
