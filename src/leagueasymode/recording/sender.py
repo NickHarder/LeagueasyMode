@@ -43,6 +43,7 @@ from leagueasymode.recording.file_format import (
     RecordingFormatError,
 )
 from leagueasymode.recording.writer import (
+    STALE_RECORDING_SECONDS,
     claimed_leftover,
     close_unfinished_recording,
     compress_recording,
@@ -68,8 +69,6 @@ HTTP_TOO_MANY_REQUESTS: Final = 429
 # What GitHub's 422 says when the file is already there: a file is replaced only with its "sha".
 # A 422 for anything else (content it cannot take) has put no file there.
 ALREADY_THERE_WORDS: Final = ("sha", "wasn't supplied")
-# A recording left open this long is written by no engine: the timeline is waited for ten minutes.
-STALE_RECORDING_SECONDS: Final = 20 * 60.0
 REASON_CLOSED_LATER: Final = "closed later: the engine stopped before it closed the recording"
 
 logger = logging.getLogger(__name__)
@@ -139,7 +138,8 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
     A recording is written plain and compressed when it is closed; one a crash left plain is
     never closed. Its lines are kept as they are, the reader skipping a last one cut off part
     way. A recording a live engine holds, this one or another, is left alone
-    (`writer.claimed_leftover`): a second engine on the same folder cuts no game in two.
+    (`writer.claimed_leftover`): a second engine on the same folder cuts no game in two. One that
+    cannot be opened, locked or compressed is named in the log and passed over.
 
     The compressed file gets its name only when it is complete (`writer.compress_recording`), so
     a stop in the middle leaves the plain file and nothing under the recording's name. A
@@ -157,25 +157,23 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
         return []
     finished = []
     for plain_path in sorted(directory.glob(f"*{PLAIN_SUFFIX}")):
-        with claimed_leftover(plain_path) as is_claimed:
-            if not is_claimed:
-                logger.info("left %s alone: a running engine is writing it", plain_path.name)
-                continue
-            try:
+        try:
+            with claimed_leftover(plain_path) as is_claimed:
+                if not is_claimed:
+                    logger.info("left %s alone: a running engine may write it", plain_path.name)
+                    continue
                 if plain_path.stat().st_size == 0:
                     plain_path.unlink()
                     logger.info("removed %s, which holds nothing", plain_path.name)
                     continue
                 finished.append(compress_recording(plain_path))
-            except OSError as error:
-                # A leftover that cannot be finished now (a full disk) must not keep the engine
-                # from starting: it stays plain, whole, for the next start.
-                logger.warning(
-                    "could not finish %s (%s): left as it is",
-                    plain_path.name,
-                    type(error).__name__,
-                )
-                continue
+        except OSError as error:
+            # A leftover that cannot be finished now (a full disk, a file that does not open)
+            # must not keep the engine from starting: it stays plain, whole, for the next start.
+            logger.warning(
+                "could not finish %s (%s): left as it is", plain_path.name, type(error).__name__
+            )
+            continue
         logger.info("finished %s, which a stop of the engine had left open", plain_path.name)
     return finished
 

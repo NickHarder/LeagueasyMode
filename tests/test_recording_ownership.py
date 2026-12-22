@@ -1,6 +1,8 @@
 """A recording belongs to the engine writing it: no other engine may finish it meanwhile."""
 
 import datetime
+import errno
+import fcntl
 import lzma
 import os
 import signal
@@ -14,12 +16,12 @@ import pytest
 
 from leagueasymode.recording.file_format import RecordingEnded, SnapshotDelta, SnapshotKeyframe
 from leagueasymode.recording.reader import iter_recording_lines
-from leagueasymode.recording.sender import (
+from leagueasymode.recording.sender import close_stale_recordings, finish_interrupted_recordings
+from leagueasymode.recording.writer import (
     STALE_RECORDING_SECONDS,
-    close_stale_recordings,
-    finish_interrupted_recordings,
+    RecordingInUseError,
+    RecordingWriter,
 )
-from leagueasymode.recording.writer import RecordingInUseError, RecordingWriter
 
 STARTED_AT: Final = datetime.datetime(2026, 10, 8, 14, 0, tzinfo=datetime.UTC)
 RECORDING_NAME: Final = "game-2026-10-08T14-00-00Z.jsonl"
@@ -222,3 +224,89 @@ def test_a_half_compressed_recording_beside_its_plain_file_is_made_again_from_it
     assert finish_interrupted_recordings(tmp_path) == [compressed_path]
     assert not plain_path.exists()
     assert snapshot_count_of(compressed_path) == 5
+
+
+def answer_every_lock_with(monkeypatch: pytest.MonkeyPatch, error_number: int) -> list[int]:
+    """Refuse every lock with one error, and return the descriptors it was asked for on."""
+    asked_descriptors: list[int] = []
+
+    def refuse(file_descriptor: int, _operation: int) -> None:
+        asked_descriptors.append(file_descriptor)
+        raise OSError(error_number, os.strerror(error_number))
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    return asked_descriptors
+
+
+def make_old(file_path: Path) -> None:
+    long_ago_seconds = time.time() - STALE_RECORDING_SECONDS - 60
+    os.utime(file_path, (long_ago_seconds, long_ago_seconds))
+
+
+@pytest.mark.parametrize(
+    "error_number", [errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.ENOSYS]
+)
+def test_a_game_is_recorded_in_a_folder_whose_file_system_has_no_locks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error_number: int
+) -> None:
+    answer_every_lock_with(monkeypatch, error_number)
+    recording_writer = RecordingWriter(tmp_path / RECORDING_NAME)
+    recording_writer.write_started(STARTED_AT, "test", 0.5)
+    recording_writer.write_snapshot(0.0, {"gameData": {"gameTime": 0.0}})
+    recording_writer.write_ended(1.0, "game ended")
+    assert snapshot_count_of(recording_writer.close()) == 1
+
+
+def test_without_locks_a_leftover_is_finished_only_once_no_engine_can_be_writing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer_every_lock_with(monkeypatch, errno.ENOTSUP)
+    plain_path = write_leftover(tmp_path)
+    # Written a moment ago: another engine may be at it, and nothing here can tell.
+    assert finish_interrupted_recordings(tmp_path) == []
+    assert snapshot_count_of(plain_path) == 5
+    make_old(plain_path)
+    finished = finish_interrupted_recordings(tmp_path)
+    assert [snapshot_count_of(path) for path in finished] == [5]
+
+
+def test_without_locks_a_send_round_still_closes_a_recording_left_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer_every_lock_with(monkeypatch, errno.ENOTSUP)
+    make_old(write_leftover(tmp_path))
+    closed = close_stale_recordings(tmp_path, time.time())
+    assert [snapshot_count_of(path) for path in closed] == [5]
+
+
+def test_a_leftover_that_cannot_be_opened_is_passed_over_and_the_others_are_finished(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    write_leftover(tmp_path)
+    # A folder under a recording's name cannot be opened as a file, whoever asks.
+    (tmp_path / "game-2026-10-01T00-00-00Z.jsonl").mkdir()
+    with caplog.at_level("WARNING"):
+        finished = finish_interrupted_recordings(tmp_path)
+    assert [path.name for path in finished] == [RECORDING_NAME + ".xz"]
+    assert "could not finish game-2026-10-01T00-00-00Z.jsonl (IsADirectoryError)" in caplog.text
+
+
+def test_a_leftover_whose_lock_fails_is_passed_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    plain_path = write_leftover(tmp_path)
+    answer_every_lock_with(monkeypatch, errno.EIO)
+    with caplog.at_level("WARNING"):
+        assert finish_interrupted_recordings(tmp_path) == []
+    assert f"could not finish {RECORDING_NAME} (OSError)" in caplog.text
+    assert snapshot_count_of(plain_path) == 5
+
+
+def test_a_recording_that_cannot_be_locked_is_not_held_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked_descriptors = answer_every_lock_with(monkeypatch, errno.EIO)
+    with pytest.raises(OSError, match=os.strerror(errno.EIO)):
+        RecordingWriter(tmp_path / RECORDING_NAME)
+    with pytest.raises(OSError, match=os.strerror(errno.EBADF)):
+        os.fstat(asked_descriptors[0])
