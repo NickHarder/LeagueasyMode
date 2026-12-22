@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:50:19Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T08:14:33Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -537,8 +537,12 @@ usual place, so it is dropped at a height with a place clear of League's HUD.[^l
 ```bash
 uv run leagueasymode replay <recording> --speed 10          # a stand-in game API and client on 127.0.0.1:2998
 LEAGUEASYMODE_GAME_API_BASE_URL=http://127.0.0.1:2998 \
-LEAGUEASYMODE_LEAGUE_CLIENT_BASE_URL=http://127.0.0.1:2998 uv run leagueasymode run
+LEAGUEASYMODE_LEAGUE_CLIENT_BASE_URL=http://127.0.0.1:2998 \
+LEAGUEASYMODE_RECORD_WHILE_RUNNING=False uv run leagueasymode run
 ```
+
+Without the last setting the replay is recorded as a game of its own, to the app's folder: scored,
+shown as the last game and, with a token, sent.
 
 Then open the printed address in a browser.[^replay] `uv run pytest -m browser` renders the page in
 Chromium against a replay (Chromium from `uv run playwright install chromium`, or
