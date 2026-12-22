@@ -24,8 +24,9 @@
 set -eu
 
 STARTUP_SECONDS=180
-# How long the app stays up after its engine announced, to catch a crash on loading the page.
-SETTLE_SECONDS=5
+# How long the app stays up after its engine announced, to catch a crash on loading the page. The
+# script's own tests give it less (tests/test_app_smoke_script.py).
+SETTLE_SECONDS=${SMOKE_TEST_SETTLE_SECONDS:-5}
 # How long the app has to quit once asked, and its engine to stop after it.
 QUIT_SECONDS=30
 PAGES="/ summary.html settings.html how-to-use.html state history preferences"
@@ -43,8 +44,13 @@ codesign --verify --strict --deep "$app"
 [ -s "$contents/Resources/AppIcon.icns" ] || { echo "smoke_test_app: no AppIcon.icns in the app" >&2; exit 1; }
 
 # The player's real logs' folder, where the app's engine log goes if the app does not follow the
-# home folder it is given below.
+# home folder it is given below. The player's own app may be running and writing a log there; the
+# app under test would start a new one, another file with another number.
 real_log="${HOME:-/nonexistent}/Library/Logs/LeagueasyMode/engine.log"
+# A file's number on its disk (its inode), or nothing when there is no such file.
+file_number() {
+  ls -i "$1" 2>/dev/null | awk '{ print $1 }'
+}
 work_directory=$(mktemp -d)
 mkdir "$work_directory/home"
 cd "$work_directory"
@@ -104,34 +110,39 @@ fi
 # given as arguments, which the app's defaults read first: no update check, so that the app under
 # test cannot install another build over itself, and no How to use page opened in a browser.
 app_log="$app_home/Library/Logs/LeagueasyMode/engine.log"
-started_marker="$work_directory/app-started"
-: > "$started_marker"
-sleep 1
+players_log_number=$(file_number "$real_log")
 HOME="$app_home" CFFIXED_USER_HOME="$app_home" "$contents/MacOS/LeagueasyOverlay" \
   -checksForUpdates NO -installsUpdatesAutomatically NO -hasShownHowToUse YES \
   > "$work_directory/app.out" 2> "$work_directory/app.err" &
 app_pid=$!
 
-# The address in an engine log written since the app was started: in the home folder the app was
-# given, or in the real one if the app did not follow it.
+# The log of the app's engine: in the home folder the app was given, or a new one in the real one if
+# the app did not follow it; nothing until there is one.
+app_engine_log() {
+  if [ -f "$app_log" ]; then
+    echo "$app_log"
+  elif [ "$(file_number "$real_log")" != "$players_log_number" ]; then
+    echo "$real_log"
+  fi
+}
+
+# The address the app's engine announced in its log.
 announced_by_app() {
-  for log in "$app_log" "$real_log"; do
-    if [ -f "$log" ] && [ -n "$(find "$log" -newer "$started_marker" 2>/dev/null)" ]; then
-      sed -n 's/^LEAGUEASYMODE_OVERLAY_URL=//p' "$log"
-    fi
-  done | tail -n 1
+  log=$(app_engine_log)
+  if [ -n "$log" ]; then
+    sed -n 's/^LEAGUEASYMODE_OVERLAY_URL=//p' "$log" | tail -n 1
+  fi
 }
 
 # What the app and its engine said, for a failure's report.
 show_app_output() {
   echo "smoke_test_app: the app's own output:" >&2
   cat "$work_directory/app.out" "$work_directory/app.err" >&2 || true
-  for log in "$app_log" "$real_log"; do
-    if [ -f "$log" ]; then
-      echo "smoke_test_app: $log:" >&2
-      cat "$log" >&2 || true
-    fi
-  done
+  log=$(app_engine_log)
+  if [ -n "$log" ]; then
+    echo "smoke_test_app: $log:" >&2
+    cat "$log" >&2 || true
+  fi
 }
 
 app_overlay_url=""
@@ -168,7 +179,7 @@ fi
 # Ask the app to quit, and end it for good if it has not after QUIT_SECONDS, so that the wait below
 # always returns; its exit status then says which of the two ended it (137 is the kill).
 kill -TERM "$app_pid"
-( sleep "$QUIT_SECONDS"; kill -9 "$app_pid" 2>/dev/null ) &
+( sleep "$QUIT_SECONDS"; kill -9 "$app_pid" ) > /dev/null 2>&1 &
 watchdog_pid=$!
 app_status=0
 wait "$app_pid" || app_status=$?
