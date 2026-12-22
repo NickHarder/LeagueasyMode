@@ -474,6 +474,8 @@ def anonymize_recording(
         IdentityLeakError: When strict, an identity would still be in the copy; nothing is left
             behind.
         CopyStoppedError: A stop was requested; nothing is left behind.
+        OSError: The recording cannot be read, or the copy not written, as on a full disk; nothing
+            is left behind.
         ValueError: The destination does not end in `.jsonl`.
     """
     if not destination_plain_path.name.endswith(PLAIN_SUFFIX):
@@ -506,11 +508,11 @@ def anonymize_recording(
                 identity_map,
                 is_strict=is_strict,
             )
-        except (IdentityLeakError, CopyStoppedError):
+            return writer.close()
+        except (IdentityLeakError, CopyStoppedError, OSError):
             writer.abandon()
-            destination_plain_path.unlink()
+            destination_plain_path.unlink(missing_ok=True)
             raise
-    return writer.close()
 
 
 @contextlib.contextmanager

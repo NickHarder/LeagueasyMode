@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, and how a copy is anonymized before it may enter the repository.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:07:27Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:09:00Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -180,7 +180,9 @@ status page sends a round at once. Only an anonymized copy is sent, as above, to
 `games/<name>-anonymized.jsonl.xz` through GitHub's contents API. A name the anonymizer could not
 remove no longer withholds a game (until 2026-10-29 it did, and the owner's game of 18:07 that day
 was held back that way); only a game that cannot be read is withheld, and tried again only by the
-next build. `sent-games.json` beside the
+next build. A disk with no room for the copy withholds nothing: the round stops, the status page
+says "Could not write a copy of a game (the disk is full)", and the next round tries again.
+`sent-games.json` beside the
 recordings lists what was sent, what was withheld and by which build. A recording stays open after its game
 until the client gives the match timeline, up to ten minutes; an app quit or updated in that
 time left it open, so it never counted as finished, and none of the owner's ARAM and Swiftplay
