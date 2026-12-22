@@ -277,7 +277,8 @@ class LeagueClient:
         self.request_timeout: Final = aiohttp.ClientTimeout(total=request_timeout_seconds)
         self.shared_answers: Final = shared_answers
         # Whether the last question asked here found nobody, as once the client has quit. One that
-        # refuses, or takes too long, is there.
+        # refuses, takes too long or breaks the connection off is there: were it taken for gone,
+        # the one question that breaks off each time would be asked again without end.
         self.is_gone = False
 
     async def get_json(self, path: str) -> JsonValue | None:
@@ -317,7 +318,7 @@ class LeagueClient:
                 response_bytes = await response.read()
         except (aiohttp.ClientError, TimeoutError, ssl.SSLError) as error:
             logger.debug("League client did not answer %s: %s", path, type(error).__name__)
-            self.is_gone = not isinstance(error, TimeoutError)
+            self.is_gone = isinstance(error, aiohttp.ClientConnectorError)
             return None
         try:
             return JSON_VALUE_ADAPTER.validate_json(response_bytes)

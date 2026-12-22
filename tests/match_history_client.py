@@ -240,6 +240,8 @@ class StandInLeagueClient:
     is_summoner_known: bool = True
     # Answered in place of a page, a game or a timeline of the history, by path; None is a 404.
     answers_instead: dict[str, JsonValue] = field(default_factory=dict)
+    # The questions, by path, that break the connection off instead of an answer.
+    broken_off_paths: set[str] = field(default_factory=set)
     # Told of each question before it is answered: a test starts a game there, say.
     on_question: Callable[[str], None] = lambda _path: None
     asked_paths: list[str] = field(default_factory=list)
@@ -251,6 +253,8 @@ class StandInLeagueClient:
         async def answer(request: web.Request) -> web.Response:
             self.asked_paths.append(request.path_qs)
             self.on_question(request.path_qs)
+            if request.path_qs in self.broken_off_paths and request.transport is not None:
+                request.transport.close()
             payload = self._payload_of(request)
             if payload is None:
                 return web.json_response({"httpStatus": 404, "message": "Not found"}, status=404)

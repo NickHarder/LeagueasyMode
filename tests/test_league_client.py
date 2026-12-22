@@ -138,6 +138,21 @@ async def test_a_client_that_takes_too_long_is_still_there() -> None:
     assert not client.is_gone
 
 
+async def test_a_client_that_breaks_the_connection_off_is_still_there() -> None:
+    application = web.Application()
+
+    async def break_off(request: web.Request) -> web.Response:
+        assert request.transport is not None
+        request.transport.close()
+        return web.json_response({})
+
+    application.router.add_get("/broken", break_off)
+    async with serve(application) as base_url, aiohttp.ClientSession() as session:
+        client = LeagueClient(session, base_url, SERVER_PASSWORD, tls_context=None)
+        assert await client.get_json("/broken") is None
+        assert not client.is_gone
+
+
 def test_the_credentials_never_print_the_password() -> None:
     assert CLIENT_PASSWORD not in repr(ClientCredentials(port=54321, password=CLIENT_PASSWORD))
 

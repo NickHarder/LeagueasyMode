@@ -545,6 +545,29 @@ async def test_a_game_whose_details_do_not_come_is_left_for_the_next_time(tmp_pa
         assert machine.kept_names() == names_of([second, third])
 
 
+async def test_a_game_whose_question_breaks_the_connection_off_holds_up_no_other(
+    tmp_path: Path,
+) -> None:
+    [fourth, third, second, first] = games_since(FIRST_GAME, 3)
+    client = StandInLeagueClient(
+        [fourth, third, second, first], broken_off_paths={details_path_of(third)}
+    )
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded(machine.recordings, first)
+        one_try = MissedGamesTimings(look_seconds=0.01, question_pause_seconds=0.0)
+        async with running(machine.fetcher(one_try)):
+            await until(lambda: len(machine.kept_names()) == 2)
+            await machine.looks()
+        assert machine.kept_names() == names_of([second, fourth])
+        # The client runs, so it is not waited for: the game is asked for again, and not at once.
+        assert machine.part() == (
+            "waiting",
+            "Fetched 2 games played without the app; the League client did not give 1 more:"
+            " asked for again later",
+        )
+    assert client.asked_paths.count(SUMMONER_PATH) == 1
+
+
 async def test_a_client_that_gives_no_games_details_is_asked_for_a_few_and_let_be(
     tmp_path: Path,
 ) -> None:
