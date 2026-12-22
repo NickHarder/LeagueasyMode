@@ -16,6 +16,7 @@ import pytest
 from aiohttp import web
 from playwright.async_api import Locator, Page, async_playwright, expect
 
+from browser_pages import shown_texts, too_faint
 from game_payloads import all_game_data, game_start_event
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.game_api import GameApiClient
@@ -201,6 +202,21 @@ async def test_forty_games_compare_the_last_ten_with_all(tmp_path: Path) -> None
         await keep_screenshot(page, "feature-trends-40-games")
         await page.emulate_media(color_scheme="dark")
         await keep_screenshot(page, "feature-trends-40-games-dark")
+
+
+async def test_every_text_is_dark_enough_to_read_in_the_light(tmp_path: Path) -> None:
+    async with open_trends(keep_many_games(tmp_path)) as page:
+        await expect(page.locator(".trends-left-out")).not_to_be_empty(timeout=10_000)
+        light_texts = await shown_texts(page)
+        places = {text.place for text in light_texts}
+        assert places >= {"a.page-link", "th", "p.trends-note", "p.trends-left-out"}
+        assert too_faint(light_texts) == []
+        # In the dark they were bright enough, and stay as they were.
+        await page.emulate_media(color_scheme="dark")
+        dark_color_by_place = {text.place: text.color for text in await shown_texts(page)}
+        assert dark_color_by_place["a.page-link"] == "rgb(57, 135, 229)"
+        assert dark_color_by_place["p.trends-note"] == "rgb(137, 135, 129)"
+        assert dark_color_by_place["p.trends-left-out"] == "rgb(137, 135, 129)"
 
 
 async def test_a_narrow_window_scrolls_the_tables_and_not_the_page(tmp_path: Path) -> None:

@@ -6,6 +6,7 @@ refused value says where games go; any other command says so in one line and fai
 
 import asyncio
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from pydantic import ValidationError
 
 from leagueasymode import cli
 from leagueasymode.config import (
+    REPOSITORY_ROOT,
     LoadedSettings,
     SettingProblem,
     Settings,
@@ -28,6 +30,7 @@ from leagueasymode.config import (
 from leagueasymode.engine_status import EngineStatus
 from leagueasymode.recording.sender import DEFAULT_SEND_GAMES_TO, GITHUB_API_BASE_URL
 from local_servers import unused_local_url
+from test_rift_invariants import RECORDED_GAMES_VARIABLE
 
 SENDING_VARIABLE: Final = "LEAGUEASYMODE_SEND_GAMES_TO"
 GITHUB_ADDRESS_VARIABLE: Final = "LEAGUEASYMODE_GITHUB_API_BASE_URL"
@@ -241,6 +244,87 @@ def test_an_empty_name_that_is_no_setting_and_says_nothing_of_sending_is_no_prob
     tmp_path: Path,
 ) -> None:
     loaded = loaded_from(tmp_path, "LEAGUEASYMODE_LOG_LEVLE=", "OTHER_SEND_GAMES_TO=")
+    assert loaded.problems == ()
+    assert loaded.settings.send_games_to == DEFAULT_SEND_GAMES_TO
+
+
+@pytest.mark.parametrize(
+    ("variable_name", "value", "sends_to"),
+    [
+        ("LEAGUEASYMODE_SEND_GAMS_TO", "", ""),
+        ("LEAGUEASYMODE_SEND_GAMS_TO", "owner/games", ""),
+        ("leagueasymode_send_gams_to", "", ""),
+        ("LEAGUEASYMODE_LOG_LEVLE", "DEBUG", DEFAULT_SEND_GAMES_TO),
+    ],
+)
+def test_a_misspelled_name_in_the_environment_counts_as_one_in_a_settings_file(
+    monkeypatch: pytest.MonkeyPatch, variable_name: str, value: str, sends_to: str
+) -> None:
+    monkeypatch.setenv(variable_name, value)
+    loaded = load_settings(())
+    assert loaded.settings.send_games_to == sends_to
+    assert [problem.describe() for problem in loaded.problems] == [
+        f"{variable_name.upper()}: no setting has this name"
+    ]
+    assert loaded.problems[0].stops_sending == (sends_to == "")
+
+
+def test_a_misspelled_name_in_the_environment_and_in_a_file_is_one_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LEAGUEASYMODE_LOG_LEVLE", "DEBUG")
+    assert len(loaded_from(tmp_path, "LEAGUEASYMODE_LOG_LEVLE=DEBUG").problems) == 1
+
+
+def test_a_name_in_the_environment_that_is_no_setting_but_is_read_elsewhere_is_no_problem(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # What the macOS app reads or hands to its engine, as its own source writes the names.
+    app_variables = {
+        name
+        for source_file in (REPOSITORY_ROOT / "overlay" / "macos" / "Sources").rglob("*.swift")
+        for name in re.findall(r'"(LEAGUEASYMODE_[A-Z_]+)"', source_file.read_text())
+    }
+    assert app_variables >= {"LEAGUEASYMODE_BUILD", "LEAGUEASYMODE_REPOSITORY"}
+    retired_variables = {"LEAGUEASYMODE_ENVIRONMENT", "LEAGUEASYMODE_MODEL_API_KEY"}
+    for variable_name in (*app_variables, *retired_variables, RECORDED_GAMES_VARIABLE):
+        monkeypatch.setenv(variable_name, "set")
+    # Left empty, and close to nothing that says where games go: passed over as in a file.
+    monkeypatch.setenv("LEAGUEASYMODE_LOG_LEVLE", "")
+    loaded = load_settings(())
+    assert loaded.problems == ()
+    assert loaded.settings.send_games_to == DEFAULT_SEND_GAMES_TO
+
+
+@pytest.mark.parametrize(
+    ("line", "sends_to"),
+    [
+        ("SEND_GAMES_TO=", ""),
+        ("SEND_GAMES_TO=owner/games", ""),
+        ("export send_games_to=", ""),
+        ("GITHUB_API_BASE_URL=https://github.example.com", ""),
+        ("LOG_LEVEL=DEBUG", DEFAULT_SEND_GAMES_TO),
+    ],
+)
+def test_a_settings_name_without_its_prefix_in_a_file_counts_as_a_misspelled_one(
+    tmp_path: Path, line: str, sends_to: str
+) -> None:
+    loaded = loaded_from(tmp_path, line)
+    assert loaded.settings.send_games_to == sends_to
+    assert loaded.settings.log_level == "INFO"
+    written_name = line.removeprefix("export ").partition("=")[0].upper()
+    assert [problem.describe() for problem in loaded.problems] == [
+        f"{written_name}: a setting's name starts with LEAGUEASYMODE_"
+    ]
+    assert loaded.problems[0].stops_sending == (sends_to == "")
+
+
+def test_a_name_without_the_prefix_left_empty_or_in_the_environment_is_another_programs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    monkeypatch.setenv("SEND_GAMES_TO", "")
+    loaded = loaded_from(tmp_path, "LOG_LEVEL=", "OTHER_SETTING=1")
     assert loaded.problems == ()
     assert loaded.settings.send_games_to == DEFAULT_SEND_GAMES_TO
 

@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:10:31Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:38:49Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -239,7 +239,8 @@ A recording holds other players' names, so only an anonymized copy is committed:
 The owner (2026-10-28) wanted the games played with the overlay to reach the scoring without a step
 of theirs, in a private repository of their own: `NickHarder/LeagueasyMode-recordings`
 (`LEAGUEASYMODE_SEND_GAMES_TO`; empty sends nothing, wherever it is left empty).[^sender] A sending
-setting that is refused, a misspelled name close to one, or a settings file that cannot be read,
+setting that is refused, a misspelled name close to one (in a settings file or in the environment,
+or one without its `LEAGUEASYMODE_` in a settings file), or a settings file that cannot be read,
 which may have turned sending off, sends nothing either, and "Sending games" says why. `leagueasymode run` sends every
 finished recording not yet sent when it starts and after each game, and "Send games now" on the
 status page sends a round at once. Only an anonymized copy is sent, as above, to

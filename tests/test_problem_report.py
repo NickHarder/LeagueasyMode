@@ -1,5 +1,6 @@
 """Problem reports: one click on the Mac sends what is needed to find what went wrong."""
 
+import asyncio
 import datetime
 import itertools
 import json
@@ -13,6 +14,8 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from game_payloads import DEFAULT_PLAYERS, all_game_data
+from leagueasymode import cli
+from leagueasymode.config import Settings
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.engine_status import StatusBoard
 from leagueasymode.game_api import GameApiClient
@@ -273,6 +276,32 @@ def test_a_report_made_while_the_engine_stops_goes_without_its_game(
     assert [record.getMessage() for record in caplog.records] == [
         "left the game out of the report: the engine was asked to stop"
     ]
+
+
+@pytest.mark.parametrize(
+    ("is_stopping", "expected_names"),
+    [(False, ["game-so-far.jsonl.xz", "report.json"]), (True, ["report.json"])],
+)
+async def test_the_engines_reports_go_without_the_game_once_it_is_asked_to_stop(
+    tmp_path: Path, *, is_stopping: bool, expected_names: list[str]
+) -> None:
+    recordings = tmp_path / "recordings"
+    recordings.mkdir()
+    write_source_recording(tmp_path).rename(recordings / "game-now.jsonl.xz")
+    settings = Settings(recordings_directory=recordings, send_games_to="")
+    status = StatusBoard(home_directory=tmp_path)
+    stop_requested = asyncio.Event()
+    if is_stopping:
+        stop_requested.set()
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None), poll_interval_seconds=1
+        )
+        game_sender = cli._game_sender(session, settings, status)
+        make_report = cli._report_maker(engine, status, game_sender, settings, stop_requested)
+        report_name = await make_report("", {})
+    report_directory = recordings / REPORTS_FOLDER / report_name
+    assert sorted(path.name for path in report_directory.iterdir()) == expected_names
 
 
 def test_a_report_made_while_the_game_is_recorded_holds_no_name_added_meanwhile(

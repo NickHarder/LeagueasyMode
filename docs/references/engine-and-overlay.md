@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:31:27Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:50:19Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -104,7 +104,7 @@ game API ─▶ GameApiClient ─▶ GameSnapshot ─▶ estimators ─▶ Overl
 - **`leagueasymode run`** starts the engine and the overlay's local server, records every game
   as `record` does (`LEAGUEASYMODE_RECORD_WHILE_RUNNING`), and prints one line,
   `LEAGUEASYMODE_OVERLAY_URL=http://127.0.0.1:<port>/`, which the macOS app reads to load the
-  page.[^cli]
+  page. An app that quits before the engine has printed it is an ordinary stop, not a crash.[^cli]
 - **The engine** asks the game twice a second, reads the answer into typed models, runs the
   estimators and, when the result differs from the last, hands it to every subscriber. A reader
   that falls behind gets the latest state only. The callouts are the one part that remembers:
@@ -113,11 +113,14 @@ game API ─▶ GameApiClient ─▶ GameSnapshot ─▶ estimators ─▶ Overl
   in a row without one (`polling.unanswered_polls_before_no_game` in `tuning.json`, 3 seconds). A
   game that comes back after a silence keeps its marks, moments and team calls. It is another game
   when its clock has started over, or when fewer than half of its players were in the last one;
-  every tracker then starts over with it.[^engine]
+  every tracker then starts over with it. While the game keeps answering, a list that still holds
+  everyone known before is the same game, however many bots the Practice Tool adds at once.[^engine]
 - **Every player stays on the champion they play** (`PlayerFormTracker`). The game gives a form as
   the player's champion (Viego's possessed champion, "GnarBig", what Neeko looks like), and the
   estimators follow players by champion; so each is given back their own, by team and name, before
-  anything reads the answer. Two players on one champion in a team stay two.[^player-forms]
+  anything reads the answer. Two players on one champion in a team stay two.[^player-forms] Neither
+  is given a rank or a record: the client knows players by team and champion, and does not say
+  which of the two is which.[^player-intel]
 - **The models of Riot's answer ignore fields they do not know**, unlike the project's own
   contracts, which refuse them: Riot adds fields between patches, and refusing one would stop the
   overlay mid-game on a patch day. The recorder keeps every answer whole, so nothing is lost.[^game-state]
@@ -366,8 +369,11 @@ has no clone, reads `settings.env` in the application's directory instead; where
 repository's wins, and a real environment variable wins over either. Each value is checked when it
 is read. `leagueasymode run`, which the app starts with nobody there to read an error, goes on with
 the default in the place of a value it refuses, and warns; every other command stops with one line.
-A setting that says where games go is the exception: refused, no game is sent. Two settings nothing
-read, `LEAGUEASYMODE_ENVIRONMENT` and `LEAGUEASYMODE_MODEL_API_KEY`, are gone, and passed over in an
+A setting that says where games go is the exception: refused, no game is sent. A name with the
+prefix that is no setting's, in a file or in the environment, and a setting's name without the
+prefix in a file, count as misspelled: each is named the same way, and no game is sent when the
+name may be meant for a setting that says where games go. Two settings nothing read,
+`LEAGUEASYMODE_ENVIRONMENT` and `LEAGUEASYMODE_MODEL_API_KEY`, are gone, and passed over in an
 older file.
 
 ## Tuning
@@ -462,7 +468,8 @@ the gold lead each minute, the timeline's when Riot sent it, else the overlay's 
 swings with what happened in each; and the key moments, a dot for whose good each was. The
 accuracy history is still kept (`/history`), shown nowhere. Each chart has a crosshair whose
 readout lists every line at the minute under the pointer, the same with the arrow keys once
-focused, and a table of its values beneath. Light or dark with the system. Before any game it says
+focused, and a table of its values beneath. Light or dark with the system; in the light every text
+on it and on the trends page has a contrast of at least 4.5:1, measured by a test. Before any game it says
 so.
 
 `/trends.html` (`overlay/web/src/trends.ts`), linked from that window, holds the numbers over every
