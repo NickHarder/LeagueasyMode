@@ -1,0 +1,168 @@
+"""ARAM's snowball ("Mark"): marked while its name is blank, and back sooner after a dash.
+
+While its owner can dash to what it hit, for 3 seconds, the scoreboard gives the spell no name. A
+dash takes a quarter off what is left of the cooldown: in the owner's 38 games of ARAM: Mayhem a
+snowball dashed with was back after about 36 seconds, and one that was not after about 47.
+"""
+
+import dataclasses
+from typing import Final
+
+import pytest
+from pydantic import JsonValue
+
+from game_payloads import DEFAULT_PLAYERS, PlayerSeed, all_game_data
+from leagueasymode.engine import OverlayEngine
+from test_engine_gaps import ScriptedGame, engine_on
+
+# In ARAM the strip keeps the scoreboard's order: Zed is the third enemy listed.
+ZED_SLOT: Final = 3
+# The patch's 80 seconds, by the 70 summoner spell haste of ARAM's map.
+SNOWBALL_COOLDOWN_SECONDS: Final = 80.0 * 100 / 170
+HIT_AT_SECONDS: Final = 600.0
+
+
+def aram_answer(
+    game_time_seconds: float, *, zed_snowball: str = "Mark", ally_snowball: str = "Mark"
+) -> JsonValue:
+    """An answer in which an enemy and an ally on one champion have a snowball, named or blank."""
+
+    def in_aram(seed: PlayerSeed) -> PlayerSeed:
+        if seed.champion_name == "Zed":
+            return dataclasses.replace(seed, summoner_spells=("Flash", zed_snowball))
+        if seed.champion_name == "Garen":
+            return dataclasses.replace(
+                seed, champion_name="Zed", summoner_spells=("Flash", ally_snowball)
+            )
+        return seed
+
+    return all_game_data(
+        game_time_seconds,
+        players=tuple(in_aram(seed) for seed in DEFAULT_PLAYERS),
+        map_number=12,
+        game_mode="KIWI",
+    )
+
+
+def hit_and(open_seconds: float) -> list[JsonValue | None]:
+    """The answers of a hit at 600.0 whose dash was open for so long, twice a second."""
+    blank_count = int(open_seconds * 2)
+    return [
+        aram_answer(HIT_AT_SECONDS - 0.5),
+        *(
+            aram_answer(HIT_AT_SECONDS + place * 0.5, zed_snowball="")
+            for place in range(blank_count)
+        ),
+        aram_answer(HIT_AT_SECONDS + open_seconds),
+        aram_answer(HIT_AT_SECONDS + open_seconds + 0.5),
+    ]
+
+
+async def take_answers(engine: OverlayEngine, count: int) -> None:
+    for _ in range(count):
+        await engine._take_one_answer()
+
+
+def ready_at(engine: OverlayEngine) -> list[float]:
+    return [timer.ready_at_game_time_seconds for timer in engine.current_state.cooldowns]
+
+
+async def test_a_snowball_can_be_marked_while_its_name_is_blank() -> None:
+    engine = await engine_on(ScriptedGame(hit_and(open_seconds=3.0)))
+    await take_answers(engine, 1)
+    zed_card = next(
+        card
+        for card in engine.current_state.players
+        if card.champion_name == "Zed" and card.marked_spell_names
+    )
+    assert zed_card.marked_spell_names == ["Flash", "Mark"]
+    timer = engine.mark_cooldown(ZED_SLOT, "summoner")
+    assert timer is not None
+    assert (timer.champion_name, timer.spell_name, timer.label) == ("Zed", "Mark", "MAR")
+    assert timer.ready_at_game_time_seconds == pytest.approx(
+        HIT_AT_SECONDS + SNOWBALL_COOLDOWN_SECONDS
+    )
+
+
+async def test_a_dash_takes_a_quarter_off_what_is_left_of_a_marked_snowball() -> None:
+    engine = await engine_on(ScriptedGame(hit_and(open_seconds=1.0)))
+    await take_answers(engine, 1)
+    marked = engine.mark_cooldown(ZED_SLOT, "summoner")
+    flash = engine.mark_cooldown(ZED_SLOT, "flash")
+    assert marked is not None
+    assert flash is not None
+    await take_answers(engine, 1)
+    assert ready_at(engine)[0] == marked.ready_at_game_time_seconds
+    await take_answers(engine, 1)
+    # Named again at 601.0: the dash was taken, with 46.1 seconds left. Flash keeps its own.
+    after_the_dash = [
+        pytest.approx(601.0 + 0.75 * (SNOWBALL_COOLDOWN_SECONDS - 1.0)),
+        flash.ready_at_game_time_seconds,
+    ]
+    assert ready_at(engine) == after_the_dash
+    assert engine.current_state.cooldowns[0].cooldown_id == marked.cooldown_id
+    # Once, not at every answer after it.
+    await take_answers(engine, 1)
+    assert ready_at(engine) == after_the_dash
+
+
+async def test_a_snowball_not_dashed_with_keeps_its_whole_cooldown() -> None:
+    # Named again when the 3 seconds are over, which two answers a second can show as 2.5.
+    for open_seconds in (2.5, 3.0, 3.5):
+        engine = await engine_on(ScriptedGame(hit_and(open_seconds)))
+        await take_answers(engine, 1)
+        marked = engine.mark_cooldown(ZED_SLOT, "summoner")
+        assert marked is not None
+        await take_answers(engine, int(open_seconds * 2) + 1)
+        assert ready_at(engine) == [marked.ready_at_game_time_seconds], open_seconds
+
+
+async def test_a_snowball_marked_after_its_dash_is_back_as_soon() -> None:
+    engine = await engine_on(
+        ScriptedGame([*hit_and(open_seconds=1.0), aram_answer(630.0), aram_answer(640.0)])
+    )
+    await take_answers(engine, 4)
+    for marked_at_seconds, cooldown_seconds in (
+        (601.5, 0.75 * SNOWBALL_COOLDOWN_SECONDS),
+        (630.0, 0.75 * SNOWBALL_COOLDOWN_SECONDS),
+        # It came back at 636 at the latest: this is another one, not dashed with, or that missed.
+        (640.0, SNOWBALL_COOLDOWN_SECONDS),
+    ):
+        assert engine.current_state.game_time_seconds == marked_at_seconds
+        timer = engine.mark_cooldown(ZED_SLOT, "summoner")
+        assert timer is not None
+        assert timer.ready_at_game_time_seconds == pytest.approx(
+            marked_at_seconds + cooldown_seconds
+        )
+        await take_answers(engine, 1)
+
+
+async def test_an_allys_dash_shortens_no_mark_of_an_enemy() -> None:
+    engine = await engine_on(
+        ScriptedGame(
+            [
+                aram_answer(599.5),
+                aram_answer(600.0, ally_snowball=""),
+                aram_answer(600.5),
+            ]
+        )
+    )
+    marked = engine.mark_cooldown(ZED_SLOT, "summoner")
+    assert marked is not None
+    await take_answers(engine, 2)
+    assert ready_at(engine) == [marked.ready_at_game_time_seconds]
+
+
+async def test_a_spell_that_took_the_snowballs_place_is_not_named_after_it() -> None:
+    # Some of Mayhem's augments give a player another spell in its place.
+    engine = await engine_on(
+        ScriptedGame(
+            [
+                aram_answer(599.5),
+                aram_answer(600.0, zed_snowball="Augment_Totentanz"),
+                aram_answer(600.5, zed_snowball=""),
+            ]
+        )
+    )
+    await take_answers(engine, 2)
+    assert engine.mark_cooldown(ZED_SLOT, "summoner") is None

@@ -43,6 +43,7 @@ from leagueasymode.inference.players import (
     team_item_gold,
 )
 from leagueasymode.inference.sightings import SightingTracker
+from leagueasymode.inference.snowballs import SnowballTracker
 from leagueasymode.inference.structures import lane_structures
 from leagueasymode.inference.wards import WardTracker
 from leagueasymode.inference.win_chance import (
@@ -347,6 +348,7 @@ class GameTrackers:
 
     player_forms: PlayerFormTracker
     feed: FeedTracker
+    snowballs: SnowballTracker
     gold: GoldTracker
     experience: ExperienceTracker
     backs: BackTracker
@@ -369,6 +371,7 @@ class GameTrackers:
         return cls(
             player_forms=PlayerFormTracker(),
             feed=FeedTracker(),
+            snowballs=SnowballTracker(),
             gold=GoldTracker(rules=tuning.gold),
             experience=ExperienceTracker(rules=tuning.experience),
             backs=BackTracker(rules=tuning.backs),
@@ -643,7 +646,13 @@ class OverlayEngine:
         """
         if self._last_snapshot is None:
             return None
-        timer = marked_cooldown(self._last_snapshot, enemy_slot, spell, self._patch_stats)
+        timer = marked_cooldown(
+            self._last_snapshot,
+            enemy_slot,
+            spell,
+            self._patch_stats,
+            snowballs=self._trackers.snowballs,
+        )
         if timer is not None:
             self._cooldown_timers = [*self._cooldown_timers, timer]
             logger.info("marked %s's %s", timer.champion_name, timer.spell_name)
@@ -703,13 +712,21 @@ class OverlayEngine:
         )
         if is_new_game:
             self._forget_the_last_game()
-        # Every player as themselves and the game's whole feed, before anything is worked out or
-        # remembered about either.
+        # Every player as themselves, the game's whole feed and every snowball by its name, before
+        # anything is worked out or remembered about any of them.
         snapshot = (
-            self._trackers.feed.with_whole_feed(self._trackers.player_forms.in_own_forms(answer))
+            self._trackers.snowballs.with_every_name(
+                self._trackers.feed.with_whole_feed(
+                    self._trackers.player_forms.in_own_forms(answer)
+                )
+            )
             if answer is not None
             else None
         )
+        if snapshot is not None:
+            self._cooldown_timers = self._trackers.snowballs.shortened(
+                self._cooldown_timers, snapshot.game_data.game_time_seconds
+            )
         computed_state = compute_overlay_state(
             snapshot if snapshot is not None else payload,
             self._item_catalog,
