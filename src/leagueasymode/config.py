@@ -21,6 +21,7 @@ from pydantic import (
     ValidationInfo,
     ValidatorFunctionWrapHandler,
     field_validator,
+    model_validator,
 )
 from pydantic_settings import (
     BaseSettings,
@@ -54,6 +55,9 @@ SENDING_FIELDS: Final = frozenset({SEND_GAMES_TO_FIELD, "github_api_base_url"})
 # What pydantic calls a name that is no setting's, and puts before a check's own message.
 UNKNOWN_NAME_ERROR: Final = "extra_forbidden"
 CHECK_MESSAGE_PREFIX: Final = "Value error, "
+# Settings nothing read, now gone. `.env.example` listed them and is there to be copied, so a
+# player's file may still hold them: they are passed over, where any other unknown name is an error.
+RETIRED_SETTINGS: Final = frozenset({"environment", "model_api_key"})
 
 
 def default_application_directory() -> Path:
@@ -190,7 +194,6 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    environment: str = "development"
     log_level: str = "INFO"
     # How often the game's API is asked during a game. Above zero and finite: at zero or below
     # the engine asks without a pause, and at "nan" it asks once and never again.
@@ -258,10 +261,19 @@ class Settings(BaseSettings):
     github_token: SecretStr | None = None
     # GitHub's API, or a stand-in's.
     github_api_base_url: str = GITHUB_API_BASE_URL
-    # The model provider's key, for anything that calls the real model. An empty line in `.env`
-    # leaves it unset. To change provider, change this value and the model id; no other place holds
-    # a key.
-    model_api_key: SecretStr | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _pass_over_retired_settings(cls, values: dict[str, object]) -> dict[str, object]:
+        """Leave out the settings that are gone, which an older `.env` may still hold.
+
+        Args:
+            values: What the files and the environment give, by setting.
+
+        Returns:
+            The same without `RETIRED_SETTINGS`.
+        """
+        return {name: value for name, value in values.items() if name not in RETIRED_SETTINGS}
 
     @classmethod
     def settings_customise_sources(

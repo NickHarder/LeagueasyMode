@@ -3,8 +3,20 @@
  * history. Mirrors `leagueasymode.game_summary` (`overlay/web/game_summary.schema.json`) and the
  * accuracy history's lines (`leagueasymode.accuracy_history`).
  */
+/** What a moment of the feed is. */
+export const MOMENT_KINDS = [
+    "kill",
+    "dragon",
+    "elder",
+    "baron",
+    "herald",
+    "voidgrubs",
+    "turret",
+    "inhibitor",
+];
 const SIDES = new Set(["ally", "enemy"]);
 const RESULTS = new Set(["win", "loss"]);
+const KNOWN_MOMENT_KINDS = new Set(MOMENT_KINDS);
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -21,6 +33,7 @@ function isSummaryMoment(value) {
     return (isRecord(value) &&
         typeof value["game_time_seconds"] === "number" &&
         typeof value["kind"] === "string" &&
+        KNOWN_MOMENT_KINDS.has(value["kind"]) &&
         typeof value["side"] === "string" &&
         SIDES.has(value["side"]) &&
         typeof value["text"] === "string");

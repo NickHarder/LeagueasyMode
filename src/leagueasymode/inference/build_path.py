@@ -14,12 +14,18 @@ into shares of the chance (a softmax):
 
 What is left to pay is the item's price less the components held toward it; the gold tracker's
 estimate gives the chance they hold that much now, and their income so far when they will.
+
+Scoring the whole catalog takes about a millisecond and is asked for ten players on every answer of
+the game, while an inventory changes every minute or so: an answer is remembered for as long as its
+catalog is in use.
 """
 
 import math
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Final
+from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, ConfigDict
 
@@ -28,7 +34,7 @@ from leagueasymode.game_state import ScoreboardPlayer
 from leagueasymode.inference.gold import GOLD_RULES, chance_of_affording
 from leagueasymode.overlay_state import GoldEstimate, NextItemEstimate
 from leagueasymode.patch_data import BOOTS_CATEGORY, CatalogItem, ItemCatalog
-from leagueasymode.player_intel import PlayerRecord
+from leagueasymode.player_intel import PlayerRecord, RecentGame
 
 # The stat categories of the client's items that suit each class. A first guess, to fit on
 # recordings.
@@ -59,6 +65,9 @@ HIGHEST_RIFT_ITEM_ID: Final = 9999
 # Income is counted from when passive gold starts, and over at least a minute.
 INCOME_STARTS_AT_SECONDS: Final = GOLD_RULES.passive_gold_rates[0][0]
 SHORTEST_INCOME_SECONDS: Final = 60.0
+# A catalog's remembered answers are dropped when there are this many. A recorded game needs some
+# 200, but a catalog can outlive its game, when the League client does not answer at the next.
+REMEMBERED_ANSWER_COUNT: Final = 4096
 
 
 class BuildRules(BaseModel):
@@ -80,6 +89,35 @@ class BuildRules(BaseModel):
 
 
 BUILD_RULES: Final = BuildRules()
+
+
+@dataclass(frozen=True, slots=True)
+class BuildSituation:
+    """All that a player's likeliest next item follows from, besides the patch's items."""
+
+    # Each item they hold with its count; and the names an item only for their champion may give.
+    held_counts: frozenset[tuple[int, int]]
+    champion_names: frozenset[str]
+    main_categories: frozenset[str]
+    second_categories: frozenset[str]
+    recent_games: tuple[RecentGame, ...]
+    champion_id: int
+    rules: BuildRules
+
+
+@dataclass(frozen=True, slots=True)
+class LikeliestItem:
+    """The likeliest next item of a situation: its chance, and what is left to pay for it."""
+
+    item: CatalogItem
+    likelihood: float
+    remaining_gold: int
+
+
+# The answers worked out for each catalog, which go when the catalog does.
+_likeliest_items_by_catalog: Final = WeakKeyDictionary[
+    ItemCatalog, dict[BuildSituation, LikeliestItem | None]
+]()
 
 
 def next_item(
@@ -113,34 +151,26 @@ def next_item(
     held = Counter[int]()
     for item in player.items:
         held[item.item_id] += item.count
-    candidates = [
-        item
-        for item in item_catalog.items_by_id.values()
-        if _is_candidate(item, player, held, item_catalog)
-    ]
-    if not candidates:
-        return None
-    main_classes, second_classes = _classes_of(player, patch_stats)
-    invested_golds = [
-        _invested_gold(candidate.item_id, Counter(held), item_catalog) for candidate in candidates
-    ]
-    scores = [
-        rules.component_weight * invested_gold / max(candidate.price_total, 1)
-        + rules.history_weight * _history_share(candidate.item_id, record, champion_id, rules)
-        + rules.class_weight
-        * _class_fit(candidate, main_classes, second_classes, rules.main_class_share)
-        for candidate, invested_gold in zip(candidates, invested_golds, strict=True)
-    ]
-    best_index = max(range(len(candidates)), key=scores.__getitem__)
-    best_item = candidates[best_index]
-    weights_total = sum(
-        math.exp(rules.sharpness * (score - scores[best_index])) for score in scores
+    main_categories, second_categories = _classes_of(player, patch_stats)
+    likeliest = _remembered_likeliest_item(
+        BuildSituation(
+            held_counts=frozenset(held.items()),
+            champion_names=frozenset({player.champion_alias(), player.champion_name}),
+            main_categories=main_categories,
+            second_categories=second_categories,
+            recent_games=record.recent_games if record is not None else (),
+            champion_id=champion_id,
+            rules=rules,
+        ),
+        item_catalog,
     )
-    remaining_gold = round(best_item.price_total - invested_golds[best_index])
+    if likeliest is None:
+        return None
+    remaining_gold = likeliest.remaining_gold
     return NextItemEstimate(
-        item_id=best_item.item_id,
-        item_name=best_item.name,
-        likelihood=1.0 / weights_total,
+        item_id=likeliest.item.item_id,
+        item_name=likeliest.item.name,
+        likelihood=likeliest.likelihood,
         remaining_gold=remaining_gold,
         chance_to_afford=chance_of_affording(gold, remaining_gold) if gold is not None else None,
         affordable_at_game_time_seconds=(
@@ -149,14 +179,84 @@ def next_item(
     )
 
 
+def _remembered_likeliest_item(
+    situation: BuildSituation, item_catalog: ItemCatalog
+) -> LikeliestItem | None:
+    """Return a situation's likeliest next item, worked out only the first time it is asked for.
+
+    Args:
+        situation: The player's situation.
+        item_catalog: The patch's items.
+
+    Returns:
+        The item, or None without any candidate.
+    """
+    remembered_items = _likeliest_items_by_catalog.setdefault(item_catalog, {})
+    if situation not in remembered_items:
+        if len(remembered_items) >= REMEMBERED_ANSWER_COUNT:
+            remembered_items.clear()
+        remembered_items[situation] = _likeliest_item(situation, item_catalog)
+    return remembered_items[situation]
+
+
+def _likeliest_item(situation: BuildSituation, item_catalog: ItemCatalog) -> LikeliestItem | None:
+    """Return a situation's likeliest next item, by scoring every item that could be it.
+
+    Args:
+        situation: The player's situation.
+        item_catalog: The patch's items.
+
+    Returns:
+        The item, or None without any candidate.
+    """
+    rules = situation.rules
+    held = Counter(dict(situation.held_counts))
+    candidates = [
+        item
+        for item in item_catalog.items_by_id.values()
+        if _is_candidate(item, situation.champion_names, held, item_catalog)
+    ]
+    if not candidates:
+        return None
+    invested_golds = [
+        _invested_gold(candidate.item_id, Counter(held), item_catalog) for candidate in candidates
+    ]
+    scores = [
+        rules.component_weight * invested_gold / max(candidate.price_total, 1)
+        + rules.history_weight
+        * _history_share(candidate.item_id, situation.recent_games, situation.champion_id, rules)
+        + rules.class_weight
+        * _class_fit(
+            candidate,
+            situation.main_categories,
+            situation.second_categories,
+            rules.main_class_share,
+        )
+        for candidate, invested_gold in zip(candidates, invested_golds, strict=True)
+    ]
+    best_index = max(range(len(candidates)), key=scores.__getitem__)
+    best_item = candidates[best_index]
+    weights_total = sum(
+        math.exp(rules.sharpness * (score - scores[best_index])) for score in scores
+    )
+    return LikeliestItem(
+        item=best_item,
+        likelihood=1.0 / weights_total,
+        remaining_gold=round(best_item.price_total - invested_golds[best_index]),
+    )
+
+
 def _is_candidate(
-    item: CatalogItem, player: ScoreboardPlayer, held: Counter[int], item_catalog: ItemCatalog
+    item: CatalogItem,
+    champion_names: frozenset[str],
+    held: Counter[int],
+    item_catalog: ItemCatalog,
 ) -> bool:
     """Return whether an item could be a player's next finished one.
 
     Args:
         item: The item.
-        player: The player.
+        champion_names: What an item only for the player's champion may call it.
         held: Their inventory's counts by item id.
         item_catalog: The patch's items.
 
@@ -171,7 +271,7 @@ def _is_candidate(
         and BOOTS_CATEGORY not in item.categories
         and held[item.item_id] == 0
         and not item.required_ally
-        and item.required_champion in {"", player.champion_alias(), player.champion_name}
+        and (not item.required_champion or item.required_champion in champion_names)
     )
 
 
@@ -198,20 +298,19 @@ def _invested_gold(item_id: int, held: Counter[int], item_catalog: ItemCatalog) 
 
 
 def _history_share(
-    item_id: int, record: PlayerRecord | None, champion_id: int, rules: BuildRules
+    item_id: int, games: tuple[RecentGame, ...], champion_id: int, rules: BuildRules
 ) -> float:
     """Return how often a player's recent games ended with an item, those on their champion first.
 
     Args:
         item_id: The item.
-        record: Their recent games; None when unknown.
+        games: Their recent games; empty when unknown.
         champion_id: Their champion's id.
         rules: How much other champions' games count.
 
     Returns:
         The share, from 0 to 1.
     """
-    games = record.recent_games if record is not None else ()
     champion_games = [game for game in games if game.champion_id == champion_id]
     if champion_games:
         return sum(1 for game in champion_games if item_id in game.item_ids) / len(champion_games)

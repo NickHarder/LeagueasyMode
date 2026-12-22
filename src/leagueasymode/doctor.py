@@ -26,6 +26,7 @@ from typing import Final
 
 from pydantic import JsonValue
 
+from leagueasymode.clock_text import game_time_text
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH
 from leagueasymode.patch_data import GAME_VERSION_PATH, game_version_of
 from leagueasymode.recorder import (
@@ -60,7 +61,6 @@ UNREADABLE_SIGN: Final = "cannot be read"
 CHAMPION_ALIAS_FIELD: Final = "alias"
 NAME_PSEUDONYM_PATTERN: Final = re.compile(rf"{NAME_PSEUDONYM_PREFIX}\d+")
 NOT_KNOWN: Final = "?"
-SECONDS_PER_MINUTE: Final = 60
 
 
 @dataclass(frozen=True)
@@ -100,8 +100,7 @@ class RecordingCheckup:
         length = (
             NOT_KNOWN
             if self.game_length_seconds is None
-            else f"{int(self.game_length_seconds) // SECONDS_PER_MINUTE}:"
-            f"{int(self.game_length_seconds) % SECONDS_PER_MINUTE:02d}"
+            else game_time_text(int(self.game_length_seconds))
         )
         events = ", ".join(f"{name} {count}" for name, count in sorted(self.event_counts.items()))
         parts = [

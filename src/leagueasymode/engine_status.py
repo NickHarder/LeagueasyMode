@@ -23,6 +23,7 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from leagueasymode.build_info import build_label
+from leagueasymode.clock_text import SECONDS_PER_MINUTE, game_time_text
 from leagueasymode.game_api import NoAnswer
 from leagueasymode.game_state import GameSnapshot
 
@@ -87,7 +88,6 @@ READ_EVENT_NAMES: Final = frozenset(
 )
 # The fields that could not be read that the report keeps, the latest ones.
 KEPT_UNREADABLE_FIELD_COUNT: Final = 20
-SECONDS_PER_MINUTE: Final = 60
 
 
 class StatusPart(BaseModel):
@@ -205,14 +205,14 @@ class StatusBoard:
         self._last_answer_at = self.clock()
         self._event_counts = Counter(event.event_name for event in snapshot.event_list.events)
         game_data = snapshot.game_data
-        whole_seconds = int(game_data.game_time_seconds)
-        minutes, seconds = divmod(whole_seconds, SECONDS_PER_MINUTE)
+        # The seconds that have passed, as the game's own clock shows them.
+        clock = game_time_text(int(game_data.game_time_seconds))
         spectating_text = "" if snapshot.active_player is not None else "; no player of yours"
         self.set_part(
             "game",
             "ok",
             f"Answering: {game_data.game_mode or 'an unnamed mode'} on map "
-            f"{game_data.map_number}, {minutes}:{seconds:02d} in, "
+            f"{game_data.map_number}, {clock} in, "
             f"{len(snapshot.players)} players{spectating_text}",
         )
 

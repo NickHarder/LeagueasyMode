@@ -13,10 +13,11 @@ from typing import Final
 
 from pydantic import JsonValue
 
+from leagueasymode.clock_text import game_time_text
 from leagueasymode.roast.client_json import as_list, as_object, as_whole_number
 from leagueasymode.roast.exhibits import Exhibit, ExhibitSource
 from leagueasymode.roast.lanes import lane_opponents, lane_outcome, lane_outcome_formula
-from leagueasymode.roast.numbers import format_clock, format_count, format_signed
+from leagueasymode.roast.numbers import format_count, format_signed
 from leagueasymode.roast.players import RoastPlayer
 from leagueasymode.roast.rules import LaneRules
 
@@ -233,7 +234,7 @@ def _lane_exhibits(
                 key=f"clock_{minute}",
                 label=f"The timeline's frame for minute {minute}",
                 value=timestamp,
-                display=format_clock(round(timestamp / MILLISECONDS_PER_SECOND)),
+                display=game_time_text(timestamp / MILLISECONDS_PER_SECOND),
                 unit="game clock",
                 source=ExhibitSource(kind="timeline", path=f"frames[{frame_index}].timestamp"),
             )
@@ -548,7 +549,7 @@ def _clock_exhibit(key: str, label: str, located: LocatedEvent, participant_id: 
         key=key,
         label=label,
         value=timestamp,
-        display=format_clock(timestamp // MILLISECONDS_PER_SECOND),
+        display=game_time_text(timestamp // MILLISECONDS_PER_SECOND),
         unit="game clock",
         source=ExhibitSource(kind="timeline", path=f"{located.path}.timestamp"),
         participant_id=participant_id,
@@ -865,7 +866,7 @@ def _carry_index_exhibits(
                     key=keys[1],
                     label=f"Time {player.champion}'s teammates spent dead, combined",
                     value=seconds_dead,
-                    display=format_clock(seconds_dead),
+                    display=game_time_text(seconds_dead),
                     unit="dead",
                     source=ExhibitSource(
                         kind="computation",

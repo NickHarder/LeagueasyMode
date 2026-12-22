@@ -12,11 +12,11 @@ any callout. The wording is a first draft for the owner to tune, and it is text 
 - A Baron or Elder buff just taken: push or defend, force a fight or avoid one.
 """
 
-import math
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
+from leagueasymode.clock_text import countdown_text
 from leagueasymode.overlay_state import (
     BuffTimer,
     Callout,
@@ -26,7 +26,6 @@ from leagueasymode.overlay_state import (
     PlayerCard,
 )
 
-SECONDS_PER_MINUTE: Final = 60
 OBJECTIVE_NAMES: Final = {
     "dragon": "Dragon",
     "elder_dragon": "Elder",
@@ -116,7 +115,8 @@ def _objective_windows(
             f"suggest:objective:{objective_name}:{spawns_at_seconds:.0f}:"
             f"{window.ends_at_game_time_seconds:.0f}:{window.enemy_dead_count}",
             f"{_objective_text(objective_name, spawns_at_seconds, game_time_seconds)}, "
-            f"{window.enemy_dead_count} {enemy_text} down for {_clock_text(window_seconds_left)}: "
+            f"{window.enemy_dead_count} {enemy_text} down for "
+            f"{countdown_text(window_seconds_left)}: "
             "take it",
             game_time_seconds,
         )
@@ -152,7 +152,7 @@ def _jungler_down(
     return [
         _suggestion(
             f"suggest:jungler:{jungler.respawns_at_game_time_seconds:.0f}",
-            f"Their jungler is down for {_clock_text(seconds_down)}: {advice}",
+            f"Their jungler is down for {countdown_text(seconds_down)}: {advice}",
             game_time_seconds,
         )
     ]
@@ -176,7 +176,7 @@ def _spells_down(
         _suggestion(
             f"suggest:spell:{timer.cooldown_id}",
             f"{timer.champion_name} has no {timer.spell_name} for "
-            f"{_clock_text(timer.ready_at_game_time_seconds - game_time_seconds)}: "
+            f"{countdown_text(timer.ready_at_game_time_seconds - game_time_seconds)}: "
             + ("punish it" if timer.spell == "flash" else "fight now"),
             game_time_seconds,
         )
@@ -203,7 +203,7 @@ def _buffs_taken(
         _suggestion(
             f"suggest:buff:{buff.buff}:{buff.holder}:{buff.ends_at_game_time_seconds:.0f}",
             f"{'You have' if buff.holder == 'ally' else 'They have'} {BUFF_NAMES[buff.buff]} for "
-            f"{_clock_text(buff.ends_at_game_time_seconds - game_time_seconds)}: "
+            f"{countdown_text(buff.ends_at_game_time_seconds - game_time_seconds)}: "
             f"{BUFF_ADVICE[buff.buff, buff.holder]}",
             game_time_seconds,
         )
@@ -254,7 +254,7 @@ def _objective_text(objective_name: str, spawns_at_seconds: float, game_time_sec
     name = OBJECTIVE_NAMES[objective_name]
     if spawns_at_seconds <= game_time_seconds:
         return f"{name} up"
-    return f"{name} in {_clock_text(spawns_at_seconds - game_time_seconds)}"
+    return f"{name} in {countdown_text(spawns_at_seconds - game_time_seconds)}"
 
 
 def _is_enemy_jungler(card: PlayerCard) -> bool:
@@ -302,16 +302,3 @@ def _suggestion(callout_id: str, text: str, game_time_seconds: float) -> Callout
         text=text,
         shown_until_game_time_seconds=game_time_seconds + SUGGESTION_RULES.shown_seconds,
     )
-
-
-def _clock_text(seconds: float) -> str:
-    """Return a duration as minutes and seconds, rounded up.
-
-    Args:
-        seconds: The duration.
-
-    Returns:
-        Such as "1:00" or "0:24".
-    """
-    whole_seconds = max(0, math.ceil(seconds))
-    return f"{whole_seconds // SECONDS_PER_MINUTE}:{whole_seconds % SECONDS_PER_MINUTE:02d}"

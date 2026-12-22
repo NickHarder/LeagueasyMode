@@ -445,17 +445,6 @@ class GoldTracker:
         # The catalog the inventories' worth was last worked out with.
         self._last_item_catalog: ItemCatalog | None = None
 
-    def creep_tuning(self, creep_kind: CreepKind) -> float:
-        """Return the factor your own gold has set on one kind of creep gold.
-
-        Args:
-            creep_kind: "lane" or "jungle".
-
-        Returns:
-            The factor; 1 until your own creeps say otherwise.
-        """
-        return self._creep_tuning[creep_kind]
-
     def update(
         self, snapshot: GameSnapshot, item_catalog: ItemCatalog | None
     ) -> dict[PlayerKey, GoldEstimate]:
