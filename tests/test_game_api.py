@@ -6,7 +6,7 @@ import trustme
 from aiohttp import web
 
 from game_payloads import all_game_data
-from leagueasymode.game_api import GameApiClient
+from leagueasymode.game_api import GameApiClient, no_answer_of
 from leagueasymode.riot_tls import create_riot_tls_context
 from local_servers import serve, unused_local_url
 
@@ -49,6 +49,21 @@ async def test_the_loading_screen_error_is_no_answer() -> None:
     ):
         answer = await GameApiClient(session, base_url, tls_context=None).fetch_all_game_data()
     assert answer is None
+
+
+async def test_nothing_is_there_only_when_nothing_listens_on_the_games_port() -> None:
+    # A game that loads answers an error, and one that is busy no answer in time: it is there.
+    async with aiohttp.ClientSession() as session:
+        no_game = GameApiClient(session, unused_local_url(), tls_context=None)
+        await no_game.fetch_all_game_data()
+        loading_error = web.json_response({"errorCode": "RESOURCE_NOT_FOUND"}, status=404)
+        async with serve(game_application(loading_error)) as base_url:
+            loading_game = GameApiClient(session, base_url, tls_context=None)
+            await loading_game.fetch_all_game_data()
+    assert no_game.last_no_answer is not None and no_game.last_no_answer.is_nothing_there
+    assert loading_game.last_no_answer is not None
+    assert not loading_game.last_no_answer.is_nothing_there
+    assert not no_answer_of(TimeoutError()).is_nothing_there
 
 
 async def test_an_answer_that_is_not_json_is_no_answer() -> None:

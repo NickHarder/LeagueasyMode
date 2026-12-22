@@ -276,6 +276,9 @@ class LeagueClient:
         self.tls_context: Final = tls_context
         self.request_timeout: Final = aiohttp.ClientTimeout(total=request_timeout_seconds)
         self.shared_answers: Final = shared_answers
+        # Whether the last question asked here found nobody, as once the client has quit. One that
+        # refuses, or takes too long, is there.
+        self.is_gone = False
 
     async def get_json(self, path: str) -> JsonValue | None:
         """Return one resource of the client, or None when it cannot be had.
@@ -307,12 +310,14 @@ class LeagueClient:
                 ssl=self.tls_context if self.tls_context is not None else True,
                 timeout=self.request_timeout,
             ) as response:
+                self.is_gone = False
                 if response.status != 200:
                     logger.debug("League client answered %d for %s", response.status, path)
                     return None
                 response_bytes = await response.read()
         except (aiohttp.ClientError, TimeoutError, ssl.SSLError) as error:
             logger.debug("League client did not answer %s: %s", path, type(error).__name__)
+            self.is_gone = not isinstance(error, TimeoutError)
             return None
         try:
             return JSON_VALUE_ADAPTER.validate_json(response_bytes)
