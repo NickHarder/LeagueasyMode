@@ -1334,3 +1334,28 @@ final class FailedInstallsTests: XCTestCase {
         XCTAssertTrue(failedInstalls.mayInstallByItself(buildNumber: 230, at: failedAt.addingTimeInterval(-60)))
     }
 }
+
+final class OverlayNavigationTests: XCTestCase {
+    private let announcedURL = URL(string: "http://127.0.0.1:52011/")
+
+    func testTheEnginesOwnPagesAreAllowed() {
+        for address in ["http://127.0.0.1:52011/", "http://127.0.0.1:52011/settings.html", "HTTP://127.0.0.1:52011/state?x=1"] {
+            XCTAssertTrue(OverlayNavigation.isAllowed(to: URL(string: address), announcedURL: announcedURL), address)
+        }
+    }
+
+    func testAnyOtherAddressIsRefused() {
+        for address in [
+            "https://example.com/", "http://example.com:52011/", "http://127.0.0.1:52012/", "http://127.0.0.1/",
+            "https://127.0.0.1:52011/", "http://localhost:52011/", "file:///etc/hosts", "about:blank",
+            "http://127.0.0.1.example.com:52011/", "http://127.0.0.1:52011@example.com/",
+        ] {
+            XCTAssertFalse(OverlayNavigation.isAllowed(to: URL(string: address), announcedURL: announcedURL), address)
+        }
+    }
+
+    func testNothingIsAllowedWithoutAnAddressOrBeforeTheEngineAnnounced() {
+        XCTAssertFalse(OverlayNavigation.isAllowed(to: nil, announcedURL: announcedURL))
+        XCTAssertFalse(OverlayNavigation.isAllowed(to: URL(string: "http://127.0.0.1:52011/"), announcedURL: nil))
+    }
+}

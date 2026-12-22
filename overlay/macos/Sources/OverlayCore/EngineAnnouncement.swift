@@ -31,3 +31,29 @@ public enum EngineAnnouncement {
         return components.url
     }
 }
+
+/// Where the overlay's web view may go: only to the engine's announced address on this Mac. The
+/// view hands the page the app's voice, the clipboard and the spell buttons' clicks, so a page
+/// from anywhere else must never be shown in it. The engine's page has no link that leaves it;
+/// this holds even if one were put into it.
+public enum OverlayNavigation {
+    /// Returns whether the web view may load an address.
+    ///
+    /// - Parameters:
+    ///   - requestURL: The address the view is asked to load; nil when the request has none.
+    ///   - announcedURL: The overlay page's address, as the engine announced it; nil before that.
+    /// - Returns: Whether the address is plain HTTP on 127.0.0.1 at the announced port.
+    public static func isAllowed(to requestURL: URL?, announcedURL: URL?) -> Bool {
+        guard
+            let requestURL,
+            let announcedURL,
+            let announcedPort = announcedURL.port,
+            requestURL.scheme?.lowercased() == "http",
+            requestURL.host == EngineAnnouncement.localHost,
+            requestURL.port == announcedPort
+        else {
+            return false
+        }
+        return true
+    }
+}

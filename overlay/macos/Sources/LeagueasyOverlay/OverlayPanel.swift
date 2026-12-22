@@ -24,6 +24,8 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate {
     // Looks whether Tab or Option is held, and tells the page when that changes.
     private var detailsKeyTimer: Timer?
     private var detailsKeyWatcher = DetailsKeyWatcher()
+    // The address the engine announced, the only one the web view may go to (`OverlayNavigation`).
+    private var announcedOverlayURL: URL?
     // How often the panel gives the keyboard back: at most once a second, a second time within
     // it looked at again once it is over (`KeyboardHandBackThrottle`).
     private var keyboardHandBackThrottle = KeyboardHandBackThrottle()
@@ -136,6 +138,7 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate {
     ///
     /// - Parameter overlayURL: The address the engine announced.
     func loadOverlay(from overlayURL: URL) {
+        announcedOverlayURL = overlayURL
         webView.load(URLRequest(url: overlayURL))
     }
 
@@ -229,6 +232,19 @@ final class OverlayPanel: NSPanel, WKNavigationDelegate {
     ///   - lowestLevel: The level that clears League's window, when League raised it.
     func place(at levelChoice: WindowLevelChoice, atLeast lowestLevel: Int? = nil) {
         level = NSWindow.Level(rawValue: max(levelChoice.windowLevel.rawValue, lowestLevel ?? Int.min))
+    }
+
+    // MARK: - Where the page may go
+
+    /// Lets the web view load the engine's pages at its announced local address and nothing else
+    /// (`OverlayNavigation`): the view gives its page the app's voice and the clipboard.
+    func webView(
+        _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+        let isAllowed = OverlayNavigation.isAllowed(
+            to: navigationAction.request.url, announcedURL: announcedOverlayURL
+        )
+        return isAllowed ? .allow : .cancel
     }
 
     // MARK: - Whether the page loaded
