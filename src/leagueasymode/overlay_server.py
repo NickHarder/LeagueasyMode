@@ -19,7 +19,13 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 from leagueasymode.accuracy_history import read_accuracy_history
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.friends import FriendsList, save_friends
-from leagueasymode.overlay_state import OverlayLayout, OverlayPreferences, OverlayState
+from leagueasymode.overlay_state import (
+    MovableWidget,
+    OverlayLayout,
+    OverlayPreferences,
+    OverlayState,
+    WidgetOffset,
+)
 from leagueasymode.preferences import save_layout, save_preferences
 from leagueasymode.roast.case import CaseOptions
 from leagueasymode.roast.case_view import CaseView, case_options_of, case_view
@@ -75,6 +81,29 @@ SHUTTING_DOWN_KEY: Final = web.AppKey("shutting_down", asyncio.Event)
 KEEPALIVE_INTERVAL_SECONDS: Final = 2.0
 # An event of its own, not a comment: a page hears events only.
 SIGN_OF_LIFE_EVENT: Final = b"event: alive\ndata: 1\n\n"
+
+
+@dataclasses.dataclass(frozen=True)
+class OffsetLimits:
+    """How far a widget may be moved from its usual place and still show, as shares of the window."""
+
+    least_x_share: float
+    most_x_share: float
+    least_y_share: float
+    most_y_share: float
+
+
+# From each widget's usual place in `overlay.css`: the point it is held by (the strips by the top's
+# middle, the enemy strip by its top right, the You panel and the overview by their top left) stays
+# in the window, at least 2% of the window's height above its bottom edge. The limits are loose
+# enough for every place a drag can reach on a window from 600 points high.
+WIDGET_OFFSET_LIMITS: Final[dict[MovableWidget, OffsetLimits]] = {
+    "objective_strip": OffsetLimits(-0.5, 0.5, -0.02, 0.96),
+    "callouts": OffsetLimits(-0.5, 0.5, -0.12, 0.86),
+    "enemy_strip": OffsetLimits(-0.98, 0.02, -0.32, 0.67),
+    "you_panel": OffsetLimits(-0.02, 0.98, -0.12, 0.86),
+    "overview": OffsetLimits(-0.06, 0.93, -0.22, 0.76),
+}
 WEB_ASSET_PACKAGE: Final = "leagueasymode.overlay_web"
 WEB_ASSETS: Final = {
     "/": ("index.html", "text/html"),
@@ -396,9 +425,10 @@ def _add_the_players_choices(
         if request.headers.get(MARK_REQUEST_HEADER) != LAYOUT_REQUEST_VALUE:
             return web.json_response({"message": "a layout comes from the overlay"}, status=403)
         try:
-            moved = OverlayLayout.model_validate_json(await request.read())
+            asked_layout = OverlayLayout.model_validate_json(await request.read())
         except ValidationError:
             return web.json_response({"message": "not a layout"}, status=400)
+        moved = _kept_on_screen(asked_layout)
         engine.set_layout(moved)
         if layout_path is not None:
             await asyncio.to_thread(save_layout, layout_path, moved)
@@ -457,6 +487,43 @@ def _add_the_players_choices(
     application.router.add_put("/layout", change_layout)
     application.router.add_get("/preferences", preferences)
     application.router.add_put("/preferences", change_preferences)
+
+
+def _kept_on_screen(layout: OverlayLayout) -> OverlayLayout:
+    """Return a layout with every widget's place pulled back to where some of it shows.
+
+    A drag cannot leave the window, for the page drops a widget inside it, but the Settings
+    sliders run a whole screen each way. The page shows a widget wholly inside the window
+    whatever its place (`keepInWindow` in `layout.ts`), so this only keeps a place nobody could
+    want out of the file.
+
+    Args:
+        layout: The layout as it was asked for.
+
+    Returns:
+        The layout, each offset within `WIDGET_OFFSET_LIMITS`.
+    """
+    offsets_on_screen = {
+        widget: _offset_within(offset, WIDGET_OFFSET_LIMITS[widget])
+        for widget, offset in layout.offsets.items()
+    }
+    return layout.model_copy(update={"offsets": offsets_on_screen})
+
+
+def _offset_within(offset: WidgetOffset, limits: OffsetLimits) -> WidgetOffset:
+    """Return a widget's offset, each share pulled back to its limit where it is past it.
+
+    Args:
+        offset: How far the widget was moved.
+        limits: How far it may be.
+
+    Returns:
+        The offset within the limits.
+    """
+    return WidgetOffset(
+        x_share=min(max(offset.x_share, limits.least_x_share), limits.most_x_share),
+        y_share=min(max(offset.y_share, limits.least_y_share), limits.most_y_share),
+    )
 
 
 @web.middleware

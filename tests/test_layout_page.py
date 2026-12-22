@@ -331,6 +331,90 @@ async def test_a_widget_dragged_past_the_window_stays_inside_it(tmp_path: Path) 
         assert box["x"] >= 0
 
 
+async def box_in_window(page: Page, selector: str) -> dict[str, float]:
+    """A widget's box once it is wholly inside the window, or as it last was if it never is."""
+    box: dict[str, float] = {}
+    viewport = page.viewport_size
+    assert viewport is not None
+    for _ in range(40):
+        found = await page.locator(selector).bounding_box()
+        assert found is not None
+        box = dict(found)
+        if (
+            box["x"] >= 0
+            and box["y"] >= 0
+            and box["x"] + box["width"] <= viewport["width"]
+            and box["y"] + box["height"] <= viewport["height"]
+        ):
+            break
+        await asyncio.sleep(0.05)
+    return box
+
+
+async def test_a_kept_place_past_the_windows_edge_is_shown_inside_it(tmp_path: Path) -> None:
+    # The review of 2026-12-22, W8: a place is kept as shares of the window, a widget's size in
+    # points, so a place kept on a large window can be past the edge of a small one.
+    layout_path = tmp_path / "layout.json"
+    past_the_edge = OverlayLayout(
+        offsets={
+            "you_panel": WidgetOffset(x_share=0.5, y_share=0.95),
+            "enemy_strip": WidgetOffset(x_share=-0.99, y_share=-0.4),
+        }
+    )
+    layout_path.write_text(past_the_edge.model_dump_json())
+    async with open_overlay(layout_path) as (page, engine):
+        await page.evaluate("window.leagueasymodeSetEditing(true)")
+        you_panel = await box_in_window(page, "#you-panel")
+        assert you_panel["y"] + you_panel["height"] <= VIEWPORT_HEIGHT
+        assert you_panel["y"] + you_panel["height"] >= VIEWPORT_HEIGHT - 1
+        enemy_strip = await box_in_window(page, "#enemy-strip")
+        assert enemy_strip["x"] >= 0 and enemy_strip["y"] >= 0
+        assert enemy_strip["x"] <= 1 and enemy_strip["y"] <= 1
+        # Shown inside; what is kept is what the player chose, for a larger window.
+        assert engine.layout == past_the_edge
+
+
+async def test_a_widget_stays_in_the_window_when_the_window_shrinks(tmp_path: Path) -> None:
+    layout_path = tmp_path / "layout.json"
+    layout_path.write_text(
+        OverlayLayout(
+            offsets={"you_panel": WidgetOffset(x_share=0.0, y_share=0.85)}
+        ).model_dump_json()
+    )
+    async with open_overlay(layout_path) as (page, _engine):
+        await page.evaluate("window.leagueasymodeSetEditing(true)")
+        await expect(page.locator("#you-panel")).to_have_css("translate", "0px 680px")
+        await page.set_viewport_size({"width": VIEWPORT_WIDTH, "height": 500})
+        shrunk = await box_in_window(page, "#you-panel")
+        assert shrunk["y"] + shrunk["height"] <= 500
+        # Back at its kept place when the window is large again.
+        await page.set_viewport_size({"width": VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT})
+        await expect(page.locator("#you-panel")).to_have_css("translate", "0px 680px")
+
+
+async def test_a_widget_shown_inside_the_window_is_dragged_from_where_it_shows(
+    tmp_path: Path,
+) -> None:
+    layout_path = tmp_path / "layout.json"
+    layout_path.write_text(
+        OverlayLayout(
+            offsets={"you_panel": WidgetOffset(x_share=0.0, y_share=0.95)}
+        ).model_dump_json()
+    )
+    async with open_overlay(layout_path) as (page, engine):
+        await page.evaluate("window.leagueasymodeSetEditing(true)")
+        before = await box_in_window(page, "#you-panel")
+        await drag(page, "#you-panel", 300, -200)
+        for _ in range(100):
+            if engine.layout.offsets["you_panel"].x_share > 0:
+                break
+            await asyncio.sleep(0.02)
+        after = await page.locator("#you-panel").bounding_box()
+        assert after is not None
+        assert abs(after["x"] - (before["x"] + 300)) <= 1
+        assert abs(after["y"] - (before["y"] - 200)) <= 1
+
+
 async def test_the_usual_places_cover_none_of_leagues_hud(tmp_path: Path) -> None:
     # The plan: "The usual places stay clear of League's HUD". The enemy strip sat on the kill
     # feed until it was moved below it.

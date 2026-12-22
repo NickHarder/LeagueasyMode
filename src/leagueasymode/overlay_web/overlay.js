@@ -10,7 +10,7 @@
  * must not pass for running ones.
  */
 import { isOverlayState, } from "./state.js";
-import { applyLayout, isEditingLayout, startLayoutEditing } from "./layout.js";
+import { applyLayout, isEditingLayout, keepWidgetsInWindow, startLayoutEditing } from "./layout.js";
 import { listenForMarks, markButtonsElement, reportClickRegions } from "./marking.js";
 import { updateRoastCard } from "./roast_card.js";
 import { speak } from "./speech.js";
@@ -1176,6 +1176,7 @@ function render() {
     renderMinimap(nowMilliseconds);
     renderYouPanel();
     renderOverview();
+    keepWidgetsInWindow();
     updateRoastCard(latestReceivedState?.state.is_game_running ?? false);
     reportClickRegions();
 }

@@ -163,6 +163,44 @@ async def test_a_move_reaches_the_overlay_and_is_kept(tmp_path: Path) -> None:
     assert load_layout(layout_path) == moved_enemy_strip()
 
 
+async def test_a_move_that_would_put_a_widget_off_the_screen_is_pulled_back(
+    tmp_path: Path,
+) -> None:
+    # The review of 2026-12-22, W8: the Settings sliders run a whole screen each way, and the
+    # enemy strip sent 95% left and 69% down was kept, wholly below a 720-point window. A place
+    # a drag can reach is kept as it is.
+    layout_path = tmp_path / "layout.json"
+    off_the_screen = OverlayLayout(
+        offsets={
+            "enemy_strip": WidgetOffset(x_share=-0.95, y_share=0.69),
+            "you_panel": WidgetOffset(x_share=-0.5, y_share=1.0),
+            "objective_strip": WidgetOffset(x_share=0.9, y_share=-0.5),
+            "overview": WidgetOffset(x_share=0.4, y_share=0.3),
+        }
+    )
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None),
+            poll_interval_seconds=1,
+            layout=load_layout(layout_path),
+        )
+        application = create_overlay_application(engine, layout_path=layout_path)
+        async with serve(application) as overlay_url:
+            accepted = await put_layout(
+                session, overlay_url, off_the_screen.model_dump(), with_header=True
+            )
+            async with session.get(overlay_url + "/layout") as response:
+                served = OverlayLayout.model_validate(await response.json())
+    assert accepted == 200
+    assert served.offsets == {
+        "enemy_strip": WidgetOffset(x_share=-0.95, y_share=0.67),
+        "you_panel": WidgetOffset(x_share=-0.02, y_share=0.86),
+        "objective_strip": WidgetOffset(x_share=0.5, y_share=-0.02),
+        "overview": WidgetOffset(x_share=0.4, y_share=0.3),
+    }
+    assert load_layout(layout_path) == served
+
+
 def test_the_layout_file_is_a_setting(tmp_path: Path) -> None:
     layout_path = tmp_path / "elsewhere" / "layout.json"
     assert Settings(layout=layout_path).layout == layout_path
