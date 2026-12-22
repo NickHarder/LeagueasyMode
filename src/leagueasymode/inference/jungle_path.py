@@ -11,9 +11,15 @@ rule depends on the whole path, not only its last camp, so the decoding keeps th
 their history (a beam search: Viterbi decoding with memory) rather than the last camp alone.
 
 From the likeliest path: the camps lately, the next camp (the soonest they could start, their own
-side first), and when each camp it cleared is back. The camps' timings are from past seasons and
-unconfirmed for this one (a 2026 change may have moved the first spawns earlier); the first
-recording's jungle creep score settles them.
+side first), and when each camp it cleared is back. The first spawn is measured; the respawns are
+from past seasons and unconfirmed for this one.
+
+What five recorded games say of it: the game gives everyone's creep score in tens, and a camp counts
+four, so that a rise is two or three camps and not one; and the enemy jungler's camps out of your
+team's sight are mostly not counted (50 to 80 at the end of games in which they took 110 to 206).
+The camp decoded last is as far from where the timeline puts the jungler as a camp of their own
+jungle picked at random (4,832 units against 4,856; the middle of their jungle 4,174), and counting
+two or three camps a rise does no better. So it stays an experiment, not shown unless asked for.
 """
 
 import math
@@ -55,8 +61,10 @@ class CampRules(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    # Unconfirmed: past seasons' timings.
-    first_spawn_seconds: float = 90.0
+    # The owner's gold shows a first camp done at 1:14 and 1:16 in two recorded games, and at 1:00
+    # 1,268 of 1,372 junglers of past games stand at one.
+    first_spawn_seconds: float = 55.0
+    # Unconfirmed, as the respawns are: past seasons' timings.
     scuttle_first_spawn_seconds: float = 210.0
     buff_respawn_seconds: float = 300.0
     camp_respawn_seconds: float = 135.0

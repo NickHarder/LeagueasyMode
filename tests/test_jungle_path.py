@@ -13,6 +13,7 @@ from leagueasymode.player_intel import GamePlayerRecord, PlayerRecord
 
 MOVE_SPEED: Final = CAMP_RULES.default_move_speed
 CLEAR_SECONDS: Final = CAMP_RULES.clear_seconds
+BEFORE_THE_CAMPS: Final = 45.0
 # Vi, on the red team, as the engine and the records know her.
 VI_KEY: Final = ("CHAOS", "vi")
 
@@ -39,7 +40,7 @@ def vi_path(paths: list[JunglePath]) -> JunglePath:
 
 
 def red_krugs_raptors() -> list[tuple[float, int]]:
-    """Vi starts at red buff when it spawns at 1:30, then takes the krugs and the raptors."""
+    """Vi starts at red buff when it spawns at 0:55, then takes the krugs and the raptors."""
     red_done = CAMP_RULES.first_spawn_seconds + CLEAR_SECONDS["red_buff"]
     krugs_done = (
         red_done
@@ -52,7 +53,7 @@ def red_krugs_raptors() -> list[tuple[float, int]]:
         + CLEAR_SECONDS["raptors"]
     )
     return [
-        (80.0, 0),
+        (BEFORE_THE_CAMPS, 0),
         (red_done, 4),
         (krugs_done, 8),
         (raptors_done, 12),
@@ -100,11 +101,21 @@ def test_each_camp_cleared_comes_back_after_its_respawn() -> None:
     )
 
 
+def test_the_first_camps_are_up_by_one_minute() -> None:
+    # The minions come at 0:30 this season and the camps some 25 seconds later: at 1:00 nearly
+    # every jungler of the recordings' past games stands at one, and by 1:16 the first is done.
+    assert 45.0 < CAMP_RULES.first_spawn_seconds <= 60.0
+    paths, _ = follow(
+        JunglePathTracker(), [(BEFORE_THE_CAMPS, 0), *((done, 4) for done in (75.0, 85.0))]
+    )
+    assert vi_path(paths).recent_camps[0].startswith("their ")
+
+
 def test_rises_close_together_are_one_camp() -> None:
     red_done = CAMP_RULES.first_spawn_seconds + CLEAR_SECONDS["red_buff"]
     paths, _ = follow(
         JunglePathTracker(),
-        [(80.0, 0), (red_done - 3.0, 2), (red_done, 4), (red_done + 10.0, 4)],
+        [(BEFORE_THE_CAMPS, 0), (red_done - 3.0, 2), (red_done, 4), (red_done + 10.0, 4)],
     )
     # One camp, not two; which buff it was, one burst alone cannot tell.
     assert len(vi_path(paths).recent_camps) == 1
@@ -113,7 +124,7 @@ def test_rises_close_together_are_one_camp() -> None:
 def one_buff_burst() -> list[tuple[float, int]]:
     """Vi takes one camp of a buff's time as the camps spawn: either buff, or the krugs."""
     buff_done = CAMP_RULES.first_spawn_seconds + CLEAR_SECONDS["red_buff"]
-    return [(80.0, 0), (buff_done, 4), (buff_done + 10.0, 4)]
+    return [(BEFORE_THE_CAMPS, 0), (buff_done, 4), (buff_done + 10.0, 4)]
 
 
 def first_camp_with_start(jungle_starts: JungleStarts) -> str:
@@ -202,7 +213,7 @@ def test_a_camp_cleared_is_not_cleared_again_before_it_is_back() -> None:
     # A second burst right where red buff stands, while it is still down.
     paths, _ = follow(
         JunglePathTracker(),
-        [(80.0, 0), (red_done, 4), (red_done + 20.0, 8), (red_done + 30.0, 8)],
+        [(BEFORE_THE_CAMPS, 0), (red_done, 4), (red_done + 20.0, 8), (red_done + 30.0, 8)],
     )
     second_camp = vi_path(paths).recent_camps[-1]
     assert second_camp != "their red"
@@ -210,7 +221,9 @@ def test_a_camp_cleared_is_not_cleared_again_before_it_is_back() -> None:
 
 def test_a_burst_under_way_is_not_decoded_yet() -> None:
     red_done = CAMP_RULES.first_spawn_seconds + CLEAR_SECONDS["red_buff"]
-    paths, _ = follow(JunglePathTracker(), [(80.0, 0), (red_done, 4), (red_done + 2.0, 4)])
+    paths, _ = follow(
+        JunglePathTracker(), [(BEFORE_THE_CAMPS, 0), (red_done, 4), (red_done + 2.0, 4)]
+    )
     assert vi_path(paths).recent_camps == []
 
 
