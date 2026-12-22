@@ -313,6 +313,7 @@ async def run_overlay(
                 on_recorded=score_recorded_game,
                 on_end_of_game=_quick_case_keeper(summary_path, engine),
                 status=status,
+                on_error=reporter.report,
             )
 
         background_tasks = [

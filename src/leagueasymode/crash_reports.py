@@ -30,6 +30,8 @@ CRASH_REPORTS_FOLDER: Final = "crash-reports"
 MOST_REPORTS: Final = 20
 # How long a job waits before it is started again, so that one failing at once does not spin.
 RESTART_PAUSE_SECONDS: Final = 5.0
+# The longest such wait, reached when the same error has come back six times in a row.
+MOST_RESTART_PAUSE_SECONDS: Final = 300.0
 # The places a file's path is cut after, from the most telling: this package, an installed one,
 # the standard library.
 PATH_MARKERS: Final = ("/site-packages/", "/lib/python3.12/", "/lib/python3.13/")
@@ -215,23 +217,51 @@ async def keep_running(
     stop_requested: asyncio.Event,
     *,
     restart_pause_seconds: float = RESTART_PAUSE_SECONDS,
+    most_restart_pause_seconds: float = MOST_RESTART_PAUSE_SECONDS,
 ) -> None:
     """Run a job until it ends or a stop is requested, starting it again after each error.
+
+    While the same error comes back, the wait before the next start doubles, up to
+    `most_restart_pause_seconds`: a job that fails the same way every time (a full disk, a bug
+    met on every answer of the game) is not started every few seconds for hours, which for the
+    recorder is a new recording each time. Another error, or the same one after the job ran
+    for longer than that longest wait, is waited for as the first.
 
     Args:
         where: The job, in words, for the reports.
         job: Starts the job.
         reporter: Reports each error.
         stop_requested: Set to stop.
-        restart_pause_seconds: The wait before the job is started again.
+        restart_pause_seconds: The wait before the job is started again after a new error.
+        most_restart_pause_seconds: The longest wait, however often the same error comes back.
     """
+    event_loop = asyncio.get_running_loop()
+    last_error_kind: tuple[str, list[str]] | None = None
+    pause_seconds = restart_pause_seconds
     while not stop_requested.is_set():
+        started_at_seconds = event_loop.time()
         try:
             await job()
         except Exception as error:
             reporter.report(where, error)
+            # The same error is one of the same type raised at the same place, whichever way
+            # the job came to it.
+            error_kind = (
+                type(error).__name__,
+                code_frames(traceback.extract_tb(error.__traceback__))[-1:],
+            )
+            is_the_same_again = (
+                error_kind == last_error_kind
+                and event_loop.time() - started_at_seconds < most_restart_pause_seconds
+            )
+            pause_seconds = (
+                min(pause_seconds * 2, most_restart_pause_seconds)
+                if is_the_same_again
+                else restart_pause_seconds
+            )
+            last_error_kind = error_kind
             try:
-                await asyncio.wait_for(stop_requested.wait(), timeout=restart_pause_seconds)
+                await asyncio.wait_for(stop_requested.wait(), timeout=pause_seconds)
             except TimeoutError:
                 continue
         else:

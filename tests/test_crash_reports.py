@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime
+import itertools
 import json
 import lzma
 import traceback
@@ -309,3 +310,65 @@ def test_a_crash_at_start_keeps_its_own_error_when_no_report_can_be_written(
     )
     with pytest.raises(OSError, match="the port is taken"):
         cli.main(["run"])
+
+
+async def test_the_wait_before_a_restart_doubles_while_the_same_error_comes_back(
+    tmp_path: Path,
+) -> None:
+    reporter = ErrorReporter(tmp_path / CRASH_REPORTS_FOLDER, None, clock=lambda: NOW)
+    stop_requested = asyncio.Event()
+    run_times_seconds: list[float] = []
+    event_loop = asyncio.get_running_loop()
+
+    async def failing_job() -> None:
+        run_times_seconds.append(event_loop.time())
+        raise RuntimeError("the same again")
+
+    keeping = asyncio.create_task(
+        keep_running(
+            "the recorder",
+            failing_job,
+            reporter,
+            stop_requested,
+            restart_pause_seconds=0.05,
+            most_restart_pause_seconds=0.2,
+        )
+    )
+    await asyncio.sleep(1.0)
+    stop_requested.set()
+    await keeping
+    waits_seconds = [later - earlier for earlier, later in itertools.pairwise(run_times_seconds)]
+    # 0.05, 0.1, then 0.2 for good: 6 or 7 runs in the second, where every 0.05 s gives 20.
+    assert 3 <= len(run_times_seconds) <= 8
+    assert waits_seconds[1] >= 0.09
+    assert all(wait_seconds < 0.35 for wait_seconds in waits_seconds)
+
+
+async def test_another_error_is_waited_for_no_longer_than_the_first(tmp_path: Path) -> None:
+    reporter = ErrorReporter(tmp_path / CRASH_REPORTS_FOLDER, None, clock=lambda: NOW)
+    errors: list[Exception] = [
+        RuntimeError("one"),
+        RuntimeError("one"),
+        RuntimeError("one"),
+        ValueError("another"),
+    ]
+    run_times_seconds: list[float] = []
+    event_loop = asyncio.get_running_loop()
+
+    async def job_failing_in_turn() -> None:
+        run_times_seconds.append(event_loop.time())
+        if errors:
+            raise errors.pop(0)
+
+    await keep_running(
+        "the recorder",
+        job_failing_in_turn,
+        reporter,
+        asyncio.Event(),
+        restart_pause_seconds=0.05,
+        most_restart_pause_seconds=5.0,
+    )
+    waits_seconds = [later - earlier for earlier, later in itertools.pairwise(run_times_seconds)]
+    assert len(waits_seconds) == 4
+    assert waits_seconds[2] > 0.18
+    assert waits_seconds[3] < 0.15
