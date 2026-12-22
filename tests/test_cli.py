@@ -131,7 +131,65 @@ def a_compressed_recording_cut_short(tmp_path: Path) -> Path:
     return cut_path
 
 
-@pytest.mark.parametrize("command", ["score", "anonymize", "replay"])
+def a_recording_with_a_change_that_does_not_fit(tmp_path: Path) -> Path:
+    # Every line reads, but a line between the two is missing: the change is to what it held.
+    recording_path = tmp_path / "gap.jsonl"
+    writer = RecordingWriter(recording_path)
+    writer.write_started(
+        started_at=datetime.datetime(2026, 10, 8, tzinfo=datetime.UTC),
+        recorder_version="test",
+        poll_interval_seconds=0.5,
+    )
+    writer.write_snapshot(received_at_seconds=0.0, payload=all_game_data(1.0))
+    writer.write_ended(received_at_seconds=1.0, reason="game ended")
+    writer.abandon()
+    *first_lines, last_line = recording_path.read_text().splitlines()
+    change_line = (
+        '{"kind": "snapshot_delta", "received_at_seconds": 0.5, '
+        '"operations": [{"op": "replace", "path": "/never/there", "value": 1}]}'
+    )
+    recording_path.write_text("\n".join([*first_lines, change_line, last_line]) + "\n")
+    return recording_path
+
+
+@pytest.mark.parametrize("command", ["score", "thresholds", "fit", "anonymize"])
+def test_a_recording_with_a_line_missing_gets_one_line_too(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    gap_path = a_recording_with_a_change_that_does_not_fit(tmp_path)
+    assert main([command, str(gap_path)]) == 1
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert printed.err.splitlines() == [
+        f"leagueasymode: {gap_path} has a change that does not fit the answer before it"
+    ]
+
+
+@pytest.mark.parametrize("command", ["score", "thresholds", "fit", "anonymize", "replay", "doctor"])
+def test_a_file_that_is_not_there_gets_one_line_and_a_failing_exit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    missing_path = tmp_path / "missing.jsonl.xz"
+    assert main([command, str(missing_path)]) == 1
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert printed.err.splitlines() == [f"leagueasymode: {missing_path}: No such file or directory"]
+
+
+@pytest.mark.parametrize("command", ["thresholds", "fit"])
+def test_one_bad_recording_among_good_ones_is_named_and_nothing_is_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    good_path = write_recording(tmp_path, player_name="nobody in particular")
+    missing_path = tmp_path / "missing.jsonl.xz"
+    assert main([command, str(good_path), str(missing_path), "--write"]) == 1
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert str(missing_path) in printed.err
+    assert len(printed.err.splitlines()) == 1
+
+
+@pytest.mark.parametrize("command", ["score", "thresholds", "fit", "anonymize", "replay"])
 def test_a_file_that_is_no_recording_gets_one_line_and_a_failing_exit_not_a_traceback(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
 ) -> None:

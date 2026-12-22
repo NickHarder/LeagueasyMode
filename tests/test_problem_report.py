@@ -164,3 +164,25 @@ async def test_a_report_request_with_a_line_of_the_apps_too_long_is_refused(
                 fitting_status = fitting.status
     assert (too_long_status, fitting_status) == (400, 201)
     assert asked == ["fits"]
+
+
+def test_a_report_made_while_the_engine_stops_goes_without_the_game(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    recordings = tmp_path / "recordings"
+    recordings.mkdir()
+    write_source_recording(recordings)
+    with caplog.at_level("INFO"):
+        report_directory = make_problem_report(
+            recordings_directory=recordings,
+            note="",
+            app_facts={},
+            status_report=StatusBoard(home_directory=tmp_path).report(),
+            engine_log=None,
+            identities=set(),
+            home_directory=tmp_path,
+            now=NOW,
+            should_stop=lambda: True,
+        )
+    assert [path.name for path in report_directory.iterdir()] == ["report.json"]
+    assert "left the game out of the report: the engine is stopping" in caplog.text

@@ -24,6 +24,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -43,6 +44,7 @@ from leagueasymode.recording.file_format import (
     RecordingFormatError,
 )
 from leagueasymode.recording.writer import (
+    STALE_RECORDING_SECONDS,
     claimed_leftover,
     close_unfinished_recording,
     compress_recording,
@@ -68,8 +70,6 @@ HTTP_TOO_MANY_REQUESTS: Final = 429
 # What GitHub's 422 says when the file is already there: a file is replaced only with its "sha".
 # A 422 for anything else (content it cannot take) has put no file there.
 ALREADY_THERE_WORDS: Final = ("sha", "wasn't supplied")
-# A recording left open this long is written by no engine: the timeline is waited for ten minutes.
-STALE_RECORDING_SECONDS: Final = 20 * 60.0
 REASON_CLOSED_LATER: Final = "closed later: the engine stopped before it closed the recording"
 
 logger = logging.getLogger(__name__)
@@ -139,12 +139,16 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
     A recording is written plain and compressed when it is closed; one a crash left plain is
     never closed. Its lines are kept as they are, the reader skipping a last one cut off part
     way. A recording a live engine holds, this one or another, is left alone
-    (`writer.claimed_leftover`): a second engine on the same folder cuts no game in two.
+    (`writer.claimed_leftover`): a second engine on the same folder cuts no game in two. One that
+    cannot be opened, locked or compressed is named in the log and passed over.
 
     The compressed file gets its name only when it is complete (`writer.compress_recording`), so
     a stop in the middle leaves the plain file and nothing under the recording's name. A
     compressed file found beside its plain file is made again from it: the plain file holds
-    all there is, and the other may be one cut short before this was so.
+    all there is, and the other may be one cut short before this was so. An empty plain file,
+    as a full disk leaves one, holds no game: it is removed, not made a recording nothing reads.
+    A plain anonymized copy is no recording but what an interrupted `leagueasymode anonymize`
+    left, perhaps beside a whole copy: it is left alone.
 
     Args:
         directory: The recordings' folder.
@@ -156,21 +160,25 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
         return []
     finished = []
     for plain_path in sorted(directory.glob(f"*{PLAIN_SUFFIX}")):
-        with claimed_leftover(plain_path) as is_claimed:
-            if not is_claimed:
-                logger.info("left %s alone: a running engine is writing it", plain_path.name)
-                continue
-            try:
+        if recording_stem(plain_path).endswith(ANONYMIZED_SUFFIX):
+            continue
+        try:
+            with claimed_leftover(plain_path) as is_claimed:
+                if not is_claimed:
+                    logger.info("left %s alone: a running engine may write it", plain_path.name)
+                    continue
+                if plain_path.stat().st_size == 0:
+                    plain_path.unlink()
+                    logger.info("removed %s, which holds nothing", plain_path.name)
+                    continue
                 finished.append(compress_recording(plain_path))
-            except OSError as error:
-                # A leftover that cannot be finished now (a full disk) must not keep the engine
-                # from starting: it stays plain, whole, for the next start.
-                logger.warning(
-                    "could not finish %s (%s): left as it is",
-                    plain_path.name,
-                    type(error).__name__,
-                )
-                continue
+        except OSError as error:
+            # A leftover that cannot be finished now (a full disk, a file that does not open)
+            # must not keep the engine from starting: it stays plain, whole, for the next start.
+            logger.warning(
+                "could not finish %s (%s): left as it is", plain_path.name, type(error).__name__
+            )
+            continue
         logger.info("finished %s, which a stop of the engine had left open", plain_path.name)
     return finished
 
@@ -255,6 +263,7 @@ class GameSender:
         tls_context: ssl.SSLContext | None = None,
         status: StatusBoard | None = None,
         build: str = "",
+        setting_problem: str | None = None,
     ) -> None:
         """Keep where the games are and where they go.
 
@@ -269,6 +278,8 @@ class GameSender:
             status: Told how sending stands; None to tell nothing.
             build: The running build (`build_info.build_label`); the games another build withheld
                 are tried again.
+            setting_problem: What is wrong with a setting that says where games go, for the
+                status page; nothing is sent then. None when they are all right.
         """
         self.session: Final = session
         self.recordings_directory: Final = recordings_directory
@@ -278,6 +289,7 @@ class GameSender:
         self.tls_context: Final = tls_context
         self.status: Final = status
         self.build: Final = build
+        self.setting_problem: Final = setting_problem
         self._round_lock: Final = asyncio.Lock()
 
     async def send_unsent(self) -> None:
@@ -297,6 +309,9 @@ class GameSender:
 
     async def _send_round(self) -> None:
         """Send every finished recording not yet sent or withheld, and say how it went."""
+        if self.setting_problem is not None:
+            self._note("problem", f"Nothing is sent: {self.setting_problem}")
+            return
         if not self.repository:
             self._note("off", "Off: LEAGUEASYMODE_SEND_GAMES_TO is empty")
             return
@@ -400,16 +415,17 @@ class GameSender:
             SendRefusedError: GitHub, or the way to it, would not take it.
         """
         copy_name = recording_stem(recording_path) + ANONYMIZED_SUFFIX + COMPRESSED_SUFFIX
-        with tempfile.TemporaryDirectory(prefix="leagueasymode-send-") as temporary_directory:
-            plain_copy_path = Path(temporary_directory) / (copy_name.removesuffix(".xz"))
-            try:
-                copy_path = await asyncio.to_thread(
-                    anonymize_recording, recording_path, plain_copy_path, is_strict=False
-                )
-            except Exception:
-                logger.exception("withheld %s: it could not be read", recording_path.name)
-                return False
-            copy_bytes = await asyncio.to_thread(copy_path.read_bytes)
+        is_given_up = threading.Event()
+        try:
+            copy_bytes = await asyncio.to_thread(
+                _anonymized_copy_bytes, recording_path, is_given_up.is_set
+            )
+        except Exception:
+            logger.exception("withheld %s: it could not be read", recording_path.name)
+            return False
+        finally:
+            # A round given up ends this wait, not the thread: that one looks here at each line.
+            is_given_up.set()
         await self._put(f"{GAMES_FOLDER}/{copy_name}", copy_bytes, token)
         return True
 
@@ -526,6 +542,29 @@ class GameSender:
         logger.info("sending games: %s", detail)
         if self.status is not None:
             self.status.set_part("sending", state, detail)
+
+
+def _anonymized_copy_bytes(recording_path: Path, should_stop: Callable[[], bool]) -> bytes:
+    """Return a recording's anonymized copy, made in a temporary folder that goes with it.
+
+    The folder is this function's, not its caller's, so that nobody removes it under a copy
+    still being written when a round is given up.
+
+    Args:
+        recording_path: The recording.
+        should_stop: Returns whether to give the copy up.
+
+    Returns:
+        The compressed copy.
+    """
+    with tempfile.TemporaryDirectory(prefix="leagueasymode-send-") as temporary_directory:
+        copy_path = anonymize_recording(
+            recording_path,
+            Path(temporary_directory) / f"copy{PLAIN_SUFFIX}",
+            is_strict=False,
+            should_stop=should_stop,
+        )
+        return copy_path.read_bytes()
 
 
 async def _message_of(response: aiohttp.ClientResponse) -> str:

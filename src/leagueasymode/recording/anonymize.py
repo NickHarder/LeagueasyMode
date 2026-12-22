@@ -26,23 +26,23 @@ then has to be added here, rather than slipping through.
 
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
 from pydantic import JsonValue
 
-from leagueasymode.recording.delta import apply_patch
 from leagueasymode.recording.file_format import (
     PLAIN_SUFFIX,
     ClientResource,
     RecordingEnded,
+    RecordingLine,
     RecordingStarted,
     SnapshotDelta,
     SnapshotKeyframe,
 )
-from leagueasymode.recording.reader import iter_recording_lines
+from leagueasymode.recording.reader import changed_payload, iter_recording_lines
 from leagueasymode.recording.writer import RecordingWriter
 
 logger = logging.getLogger(__name__)
@@ -126,6 +126,19 @@ class IdentityLeakError(Exception):
 
 class AlreadyAnonymizedError(Exception):
     """The file is an anonymized copy already; a copy is made from a recording, not from a copy."""
+
+
+class AnonymizingStoppedError(Exception):
+    """The copy was given up part way because it was asked to stop; nothing of it is left."""
+
+
+def never_stop() -> bool:
+    """Return that a copy is to go on, for one that nobody stops.
+
+    Returns:
+        False.
+    """
+    return False
 
 
 @dataclass
@@ -291,9 +304,17 @@ class IdentityMap:
 
 
 def anonymize_recording(
-    source_path: Path, destination_plain_path: Path, *, is_strict: bool = True
+    source_path: Path,
+    destination_plain_path: Path,
+    *,
+    is_strict: bool = True,
+    should_stop: Callable[[], bool] = never_stop,
 ) -> Path:
     """Write an anonymized copy of a recording, compressed, and return its path.
+
+    A whole game takes minutes, in a thread that nothing outside can end: `should_stop` is asked
+    before each line of the recording, each time it is read, so that an engine asked to stop does
+    not live on until the copy is made.
 
     Args:
         source_path: The recording to copy.
@@ -302,6 +323,7 @@ def anonymize_recording(
             was interrupted leaves one, is replaced whole.
         is_strict: Whether an identity left in the copy stops it. When not, the copy keeps it and
             the log says where it is, never what it is.
+        should_stop: Returns whether to give the copy up; asked from the thread that copies.
 
     Returns:
         The compressed copy's path.
@@ -309,32 +331,56 @@ def anonymize_recording(
     Raises:
         AlreadyAnonymizedError: The source is an anonymized copy, strict or not; nothing is
             written.
+        AnonymizingStoppedError: `should_stop` said so; nothing is left behind.
         IdentityLeakError: When strict, an identity would still be in the copy; nothing is left
             behind.
         ValueError: The destination does not end in `.jsonl`.
     """
     if not destination_plain_path.name.endswith(PLAIN_SUFFIX):
         raise ValueError(f"the copy is written to a {PLAIN_SUFFIX} file: {destination_plain_path}")
-    if is_anonymized_copy(source_path):
+    if is_anonymized_copy(source_path, should_stop):
         raise AlreadyAnonymizedError(
             f"{source_path.name} is already an anonymized copy;"
             " anonymize the recording it was made from"
         )
-    identity_map = collect_identities(source_path)
+    identity_map = collect_identities(source_path, should_stop)
     # The writer appends. What an interrupted run left at the destination is not part of this
     # copy, so it is removed, not continued.
     destination_plain_path.unlink(missing_ok=True)
     writer = RecordingWriter(destination_plain_path)
     try:
-        _write_anonymized_lines(source_path, writer, identity_map, is_strict=is_strict)
-    except IdentityLeakError:
+        _write_anonymized_lines(
+            source_path, writer, identity_map, is_strict=is_strict, should_stop=should_stop
+        )
+    except (IdentityLeakError, AnonymizingStoppedError):
         writer.abandon()
         destination_plain_path.unlink()
         raise
     return writer.close()
 
 
-def is_anonymized_copy(recording_path: Path) -> bool:
+def _lines_until_stopped(
+    source_path: Path, should_stop: Callable[[], bool]
+) -> Iterator[RecordingLine]:
+    """Yield each record of a recording, asking before each whether to stop.
+
+    Args:
+        source_path: The recording.
+        should_stop: Returns whether to stop.
+
+    Yields:
+        The records.
+
+    Raises:
+        AnonymizingStoppedError: `should_stop` said so.
+    """
+    for record in iter_recording_lines(source_path):
+        if should_stop():
+            raise AnonymizingStoppedError(f"asked to stop while copying {source_path.name}")
+        yield record
+
+
+def is_anonymized_copy(recording_path: Path, should_stop: Callable[[], bool] = never_stop) -> bool:
     """Return whether a recording is an anonymized copy, told by what only a copy holds.
 
     A copy's pseudonyms are small numbers and `Player N` names, so taking one for a recording
@@ -350,11 +396,12 @@ def is_anonymized_copy(recording_path: Path) -> bool:
 
     Args:
         recording_path: The recording.
+        should_stop: Returns whether to give up looking, with an `AnonymizingStoppedError`.
 
     Returns:
         Whether it holds a PUUID's pseudonym or a Riot ID's.
     """
-    for record in iter_recording_lines(recording_path):
+    for record in _lines_until_stopped(recording_path, should_stop):
         if isinstance(record, SnapshotKeyframe) and _holds_pseudonym(record.payload, None):
             return True
         if isinstance(record, ClientResource) and (
@@ -365,7 +412,9 @@ def is_anonymized_copy(recording_path: Path) -> bool:
     return False
 
 
-def collect_identities(source_path: Path) -> IdentityMap:
+def collect_identities(
+    source_path: Path, should_stop: Callable[[], bool] = never_stop
+) -> IdentityMap:
     """Find every identity in a recording and give each its pseudonym.
 
     The players of the scoreboard are numbered first, in its order, so that `Player 1` is the first
@@ -373,22 +422,25 @@ def collect_identities(source_path: Path) -> IdentityMap:
 
     Args:
         source_path: The recording.
+        should_stop: Returns whether to give up, with an `AnonymizingStoppedError`.
 
     Returns:
         The identities and their pseudonyms.
     """
-    identity_map = IdentityMap(champion_names=collect_champion_names(source_path))
-    for payload in _iter_payloads(source_path):
+    identity_map = IdentityMap(champion_names=collect_champion_names(source_path, should_stop))
+    for payload in _iter_payloads(source_path, should_stop):
         all_players = payload.get(ALL_PLAYERS_KEY) if isinstance(payload, dict) else None
         if isinstance(all_players, list):
             _collect_from_value(all_players, None, identity_map)
             break
-    for payload in _iter_payloads(source_path):
+    for payload in _iter_payloads(source_path, should_stop):
         _collect_from_value(payload, None, identity_map)
     return identity_map
 
 
-def collect_champion_names(source_path: Path) -> frozenset[str]:
+def collect_champion_names(
+    source_path: Path, should_stop: Callable[[], bool] = never_stop
+) -> frozenset[str]:
     """Find every champion's name and alias a recording holds.
 
     They come from the players of the game's whole answers (`championName`), and from the client's
@@ -397,12 +449,13 @@ def collect_champion_names(source_path: Path) -> frozenset[str]:
 
     Args:
         source_path: The recording.
+        should_stop: Returns whether to give up, with an `AnonymizingStoppedError`.
 
     Returns:
         The names and aliases.
     """
     champion_names: set[str] = set()
-    for record in iter_recording_lines(source_path):
+    for record in _lines_until_stopped(source_path, should_stop):
         if isinstance(record, SnapshotKeyframe):
             _collect_champion_names(record.payload, None, champion_names, is_champion_data=False)
         elif isinstance(record, ClientResource):
@@ -591,29 +644,35 @@ def _collect_champion_names(
         champion_names.add(value)
 
 
-def _iter_payloads(source_path: Path) -> Iterator[JsonValue]:
+def _iter_payloads(source_path: Path, should_stop: Callable[[], bool]) -> Iterator[JsonValue]:
     """Yield every payload of a recording, game snapshots whole, in file order.
 
     Args:
         source_path: The recording.
+        should_stop: Returns whether to give up, with an `AnonymizingStoppedError`.
 
     Yields:
         Each game snapshot and each client answer, and each client answer's path as text.
     """
     current_payload: JsonValue = None
-    for record in iter_recording_lines(source_path):
+    for record in _lines_until_stopped(source_path, should_stop):
         if isinstance(record, SnapshotKeyframe):
             current_payload = record.payload
             yield current_payload
         elif isinstance(record, SnapshotDelta):
-            current_payload = apply_patch(current_payload, record.operations)
+            current_payload = changed_payload(current_payload, record, source_path)
             yield current_payload
         elif isinstance(record, ClientResource):
             yield record.payload
 
 
 def _write_anonymized_lines(
-    source_path: Path, writer: RecordingWriter, identity_map: IdentityMap, *, is_strict: bool
+    source_path: Path,
+    writer: RecordingWriter,
+    identity_map: IdentityMap,
+    *,
+    is_strict: bool,
+    should_stop: Callable[[], bool],
 ) -> None:
     """Write each line of the source to the writer, anonymized, checking each for leaks first.
 
@@ -622,12 +681,13 @@ def _write_anonymized_lines(
         writer: The copy's writer.
         identity_map: The identities and their pseudonyms.
         is_strict: Whether a leak stops the copy rather than being logged.
+        should_stop: Returns whether to give up, with an `AnonymizingStoppedError`.
 
     Raises:
         IdentityLeakError: When strict, a line would still hold an identity.
     """
     current_payload: JsonValue = None
-    for record in iter_recording_lines(source_path):
+    for record in _lines_until_stopped(source_path, should_stop):
         if isinstance(record, RecordingStarted):
             writer.write_started(
                 started_at=record.started_at,
@@ -638,7 +698,7 @@ def _write_anonymized_lines(
             current_payload = (
                 record.payload
                 if isinstance(record, SnapshotKeyframe)
-                else apply_patch(current_payload, record.operations)
+                else changed_payload(current_payload, record, source_path)
             )
             writer.write_snapshot(
                 received_at_seconds=record.received_at_seconds,

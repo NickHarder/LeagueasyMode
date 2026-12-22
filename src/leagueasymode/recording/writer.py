@@ -5,14 +5,22 @@ system's (`flock`) on the open plain file until the recording is compressed, and
 finishes a leftover (`claimed_leftover`) must get that lock first. The system drops the lock
 when its holder dies, however it dies, so a crashed engine's recording is free at once and a
 live engine's never is, with no lock file to go stale and no age to guess from.
+
+Some file systems have no such locks (a network share, usually). A game is recorded there all the
+same, and a leftover there is finished once it is old enough that no engine can be writing it
+(`STALE_RECORDING_SECONDS`).
 """
 
 import contextlib
 import datetime
+import enum
+import errno
 import fcntl
+import logging
 import lzma
 import os
-from collections.abc import Iterator
+import time
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import IO, Final, TextIO
 
@@ -37,26 +45,51 @@ DEFAULT_KEYFRAME_INTERVAL_SECONDS: Final = 60.0
 # xz's preset 6 keeps an 8 MiB dictionary, so a snapshot is compressed against the keyframes and
 # snapshots before it, not only against the last 32 KiB as gzip would.
 XZ_PRESET: Final = 6
+# A recording untouched for this long is written by no engine: one writes each answer of the game,
+# twice a second, and after the game waits ten minutes for the timeline.
+STALE_RECORDING_SECONDS: Final = 20 * 60.0
+# What asking for a lock answers on a file system that has none.
+NO_LOCKS_ERROR_NUMBERS: Final = frozenset(
+    {errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.ENOSYS}
+)
+
+logger = logging.getLogger(__name__)
 
 
 class RecordingInUseError(Exception):
     """Another live writer, in this process or another, holds the recording."""
 
 
-def _lock_if_free(recording_file: IO[str] | IO[bytes]) -> bool:
-    """Take the system's exclusive lock on an open recording, unless another open file holds it.
+class _LockAnswer(enum.Enum):
+    """What the system says when a recording's lock is asked for."""
+
+    # Held from now until the file is closed or its process dies.
+    TAKEN = enum.auto()
+    HELD_BY_ANOTHER = enum.auto()
+    NO_LOCKS_HERE = enum.auto()
+
+
+def _ask_for_lock(recording_file: IO[str] | IO[bytes]) -> _LockAnswer:
+    """Take the system's exclusive lock on an open recording, if it is free and there are locks.
 
     Args:
         recording_file: The open plain recording.
 
     Returns:
-        Whether the lock was taken; it is held until the file is closed or its process dies.
+        Whether the lock was taken, and if not, why.
+
+    Raises:
+        OSError: The lock could not be asked for.
     """
     try:
         fcntl.flock(recording_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        return False
-    return True
+        return _LockAnswer.HELD_BY_ANOTHER
+    except OSError as error:
+        if error.errno in NO_LOCKS_ERROR_NUMBERS:
+            return _LockAnswer.NO_LOCKS_HERE
+        raise
+    return _LockAnswer.TAKEN
 
 
 @contextlib.contextmanager
@@ -69,7 +102,10 @@ def claimed_leftover(plain_path: Path) -> Iterator[bool]:
     Yields:
         Whether the recording is the caller's to finish, and stays so inside the block: False
         while a live process writes or compresses it, and when it is gone (its writer finished
-        it meanwhile).
+        it meanwhile). On a file system with no locks, whether it is too old to be written still.
+
+    Raises:
+        OSError: The recording cannot be opened, or its lock not asked for.
     """
     try:
         leftover_file = plain_path.open("rb")
@@ -77,8 +113,15 @@ def claimed_leftover(plain_path: Path) -> Iterator[bool]:
         yield False
         return
     with leftover_file:
+        lock_answer = _ask_for_lock(leftover_file)
+        leftover_status = os.fstat(leftover_file.fileno())
+        untouched_seconds = time.time() - leftover_status.st_mtime
+        is_free = lock_answer is _LockAnswer.TAKEN or (
+            lock_answer is _LockAnswer.NO_LOCKS_HERE
+            and untouched_seconds >= STALE_RECORDING_SECONDS
+        )
         # A file its writer removed between the listing and the lock has no name any more.
-        yield _lock_if_free(leftover_file) and os.fstat(leftover_file.fileno()).st_nlink > 0
+        yield is_free and leftover_status.st_nlink > 0
 
 
 class RecordingWriter:
@@ -100,15 +143,26 @@ class RecordingWriter:
         Raises:
             ValueError: The path does not end in `.jsonl`.
             RecordingInUseError: Another live writer holds the recording.
+            OSError: The file cannot be opened, or its lock not asked for.
         """
         if not plain_path.name.endswith(PLAIN_SUFFIX):
             raise ValueError(f"a recording is written to a {PLAIN_SUFFIX} file: {plain_path}")
         self.plain_path: Final = plain_path
         self.keyframe_interval_seconds: Final = keyframe_interval_seconds
         self._file: Final[TextIO] = plain_path.open("a", encoding="utf-8")
-        if not _lock_if_free(self._file):
+        try:
+            lock_answer = _ask_for_lock(self._file)
+        except OSError:
+            self._file.close()
+            raise
+        if lock_answer is _LockAnswer.HELD_BY_ANOTHER:
             self._file.close()
             raise RecordingInUseError(f"another writer holds the recording {plain_path.name}")
+        if lock_answer is _LockAnswer.NO_LOCKS_HERE:
+            logger.warning(
+                "no file locks where %s is written: only its age keeps another engine from it",
+                plain_path.name,
+            )
         self._has_started = False
         self._previous_payload: JsonValue = None
         self._last_keyframe_at_seconds: float | None = None
@@ -202,8 +256,14 @@ class RecordingWriter:
             self._file.close()
 
     def abandon(self) -> None:
-        """Close the file and leave it uncompressed, as a crash would."""
-        self._file.close()
+        """Close the file and leave it uncompressed, as a crash would; never raises for the disk.
+
+        What a full disk did not take is still in the file's buffer, so closing the file writes
+        it again and fails again. The file is closed all the same, and the lock let go of; the
+        write that failed first has raised its own error.
+        """
+        with contextlib.suppress(OSError):
+            self._file.close()
 
     def _require_started(self) -> None:
         """Refuse to write a record before the first line.
@@ -236,16 +296,35 @@ def compress_recording(plain_path: Path) -> Path:
     Returns:
         The compressed recording's path.
     """
+    with plain_path.open("rb") as plain_file:
+        return _replace_with_compressed(plain_path, iter(lambda: plain_file.read(1 << 20), b""))
+
+
+def _replace_with_compressed(plain_path: Path, chunks: Iterable[bytes]) -> Path:
+    """Write a recording's compressed file, then remove its plain one.
+
+    The compressed file is written beside the plain one and gets its name only when it is whole;
+    until then the plain file is not touched. When the write fails, what there is of it is
+    removed: a full disk is not made fuller.
+
+    Args:
+        plain_path: The `.jsonl` recording.
+        chunks: What the compressed file holds.
+
+    Returns:
+        The compressed recording's path.
+    """
     stem = plain_path.name.removesuffix(PLAIN_SUFFIX)
     compressed_path = plain_path.with_name(stem + COMPRESSED_SUFFIX)
     partial_path = compressed_path.with_name(compressed_path.name + ".partial")
-    with (
-        plain_path.open("rb") as plain_file,
-        lzma.open(partial_path, "wb", preset=XZ_PRESET) as compressed_file,
-    ):
-        for chunk in iter(lambda: plain_file.read(1 << 20), b""):
-            compressed_file.write(chunk)
-    partial_path.replace(compressed_path)
+    try:
+        with lzma.open(partial_path, "wb", preset=XZ_PRESET) as compressed_file:
+            for chunk in chunks:
+                compressed_file.write(chunk)
+        partial_path.replace(compressed_path)
+    except BaseException:
+        partial_path.unlink(missing_ok=True)
+        raise
     plain_path.unlink()
     return compressed_path
 
@@ -255,6 +334,7 @@ def close_unfinished_recording(plain_path: Path, reason: str) -> Path:
 
     The recording keeps every whole line; a last line cut part way is dropped. One with no last
     line gets one, at the time of its last record, saying why; then it is compressed like any.
+    The plain file is never written to: a kill part way leaves it as it was, to close again.
 
     Args:
         plain_path: The open `.jsonl` recording, which nothing writes any more.
@@ -269,8 +349,7 @@ def close_unfinished_recording(plain_path: Path, reason: str) -> Path:
     records = list(iter_recording_lines(plain_path))
     written_bytes = plain_path.read_bytes()
     whole_lines = written_bytes[: written_bytes.rfind(b"\n") + 1]
-    plain_path.write_bytes(whole_lines + _ending_line(records, reason))
-    return compress_recording(plain_path)
+    return _replace_with_compressed(plain_path, [whole_lines, _ending_line(records, reason)])
 
 
 def _ending_line(records: list[RecordingLine], reason: str) -> bytes:
