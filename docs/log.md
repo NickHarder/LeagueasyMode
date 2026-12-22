@@ -6,6 +6,15 @@ skill has the format.
 
 ## 2026-12-22
 
+- The owner merged the pull request of the night's work (`eeb66cb`) and sent the recorded games
+  again: all 47 copies in the recordings repository were replaced, `doctor` finds no damage in any,
+  and every field that can hold a name holds a pseudonym, a champion or nothing. The damaged copies
+  had hidden most of what the estimators miss: a ranked game of 26 minutes had no player-minute of
+  gold to score, and has 234 now.
+- The two public test games were made again from the sound copies, as the owner agreed, with the
+  same answers at the same times. The region of the server, which the new copies in the private
+  repository keep, is blanked in the public ones. Their pinned scores are taken anew for that reason
+  alone: no estimator changed.
 - Games played while the app was not running are fetched and sent, as the owner asked ("It still
   should upload games even if it wasn't active as soon as I come back / start it back up"). The
   game's own API is silent once a game is over, so these come from the League client's match

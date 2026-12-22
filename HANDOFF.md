@@ -3,9 +3,10 @@
 If you are picking this work up, human or model: read this file top to bottom first. The `handoff` skill
 refreshes it; it describes the current state.
 
-Last updated: 2026-12-22, at `653c69c` on `claude/exciting-wozniak-a1u8l8`, the branch of one draft
-pull request into `main`: a whole-project review and the night's work on it. Nothing of it is merged,
-so nothing of it is on the owner's Mac. `main` is at `0af4462` (2026-11-04).
+Last updated: 2026-12-22, on `claude/exciting-wozniak-a1u8l8`. The whole-project review and the work
+on it were merged into `main` that day (`eeb66cb`), which publishes build 270 once CI has had a Mac;
+the owner's Mac runs build 262 until then. On the branch since: the public test games made again
+from sound copies.
 
 ## Where things stand
 
@@ -19,9 +20,9 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 |---|---|---|
 | Gate | Green: lint, 2085 tests (168 more in Chromium), secrets; about 2 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-22) |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
-| Real game data | 47 games in the recordings repository, the newest of 2026-11-15: 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 2 Practice Tool. **46 of the copies are damaged** (every 0 replaced by another number, champion aliases by "Player N") by an anonymizer fixed on this branch; so are the two public fixtures | `uv run leagueasymode doctor <folder>` |
-| Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Not run yet | `tests/test_resend.py`; `docs/references/recordings.md` |
-| Tests on real games | Two trimmed, anonymized games, every other answer replayed, scores pinned (on the damaged copies until they are remade); every standard Rift game in the recordings repository, where it is beside the clone or named by `LEAGUEASYMODE_RECORDED_GAMES_DIRECTORY` | `tests/test_real_recordings.py`, `tests/test_fixture_scores.py` |
+| Real game data | 47 games in the recordings repository, the newest of 2026-11-15: 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 2 Practice Tool. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
+| Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |
+| Tests on real games | Two trimmed, anonymized games, every other answer replayed, scores pinned (both made again from sound copies on 2026-12-22, without the server's region); every standard Rift game in the recordings repository, where it is beside the clone or named by `LEAGUEASYMODE_RECORDED_GAMES_DIRECTORY` | `tests/test_real_recordings.py`, `tests/test_fixture_scores.py` |
 | Accuracy | On the Rift no estimator has yet beaten chance; CI's thresholds are empty until 20 Rift games (3 standard ones and 2 Swiftplay so far). The next item, trips to base and control wards cannot be scored: the client's timeline holds no purchase and no ward | `uv run leagueasymode score <recording>`; `tests/accuracy_thresholds.json` |
 | Experimental estimates | Win chance (in game and post-game), likely places, jungle path, estimated control wards: hidden unless "Show experimental estimates" is on | `tests/test_unproven_estimates.py` |
 | Structures | Turrets and inhibitors read by the names real games send; ARAM's inhibitors respawn 4:10 (all 9 seen) | `src/leagueasymode/inference/structure_names.py`; `tests/test_other_maps.py` |
@@ -50,35 +51,31 @@ In `AGENTS.md`, this project's own included: every session reads that file.
 
 ## Open, for the owner
 
-1. **Repair the recorded games** once this branch's build runs: on the Mac, `uv run leagueasymode
-   resend`, read the list, then `uv run leagueasymode resend --confirm`. The two public fixtures and
-   `expected-scores.json` can then be made again from raw recordings.
-2. **Merge the draft pull request**, or say that it may be: its look and wording were approved on
-   2026-12-22, and merging it installs itself on the Mac.
-3. **Say whether players may be looked up again each game.** A rank and a record stood still from
+1. **Open the app once build 270 or later is published**, with League's client: it updates itself,
+   and item 3 says what to look at.
+2. **Say whether players may be looked up again each game.** A rank and a record stood still from
    the first game after the app started. Asking again departs from two approved plans (phase 3,
    decision 3; phase 9, decision 2), left as they are; `3be4884` undoes it. About 70 requests a game,
    as settled below; 40 from a client that refuses, about 90 from one that answers the second time.
-4. **Look at the status page the first time the new build runs with League open.** "Missed games"
+3. **Look at the status page the first time the new build runs with League open.** "Missed games"
    should end on "Fetched N games played without the app", and `missed-games/` appear in the
    recordings repository. 23 games up to 2026-11-15 alone never got there, so N is well above that
    unless the Mac holds their recordings or the client lists them no more. Anything else is worth a
-   problem report. "Sending games" says whether the GitHub token still holds: it was made
-   about 2026-10-28, and the instructions named no expiry.
-5. **Say whose games are fetched.** Whoever is signed in to the League client counts as the player,
+   problem report. The GitHub token in the Keychain worked on 2026-12-22 (`resend` sent with it).
+4. **Say whose games are fetched.** Whoever is signed in to the League client counts as the player,
    so a second account's games since the first recording go too, and a guest's.
-6. **Who may build an update** (M1, S7, M2 in the review): sign it with a key held off GitHub, or
+5. **Who may build an update** (M1, S7, M2 in the review): sign it with a key held off GitHub, or
    leave it; and whether a build that does not start should be rolled back.
-7. **Say which mode is the main one.** ARAM: Mayhem is taken as such (38 of 47 games). The Rift's
+6. **Say which mode is the main one.** ARAM: Mayhem is taken as such (38 of 47 games). The Rift's
    thresholds, the win chance's fit and the turret weights wait for about 20 recorded Rift games.
-8. **Say whether Tab shows the details** or only Option does (reading Tab may need Input
+7. **Say whether Tab shows the details** or only Option does (reading Tab may need Input
    Monitoring), and whether the shaded HUD regions in Edit layout sit on League's HUD.
-9. **Roasts**: go on with them, or freeze them until the core use case is settled?
-10. **Documents waiting for approval** (`make docs-status`): the references on the engine,
+8. **Roasts**: go on with them, or freeze them until the core use case is settled?
+9. **Documents waiting for approval** (`make docs-status`): the references on the engine,
    recordings and the macOS app, the executors, the review, all drafts.
-11. **Branch rules**: "Allow auto-merge" and a rule on `main` requiring CI's checks. A rule that
+10. **Branch rules**: "Allow auto-merge" and a rule on `main` requiring CI's checks. A rule that
    names `pip-audit` must now name `dependency-audit / pip-audit`.
-12. **Compare Riot's root certificate** once with Riot's own `riotgames.pem` (fingerprint in
+11. **Compare Riot's root certificate** once with Riot's own `riotgames.pem` (fingerprint in
    `src/leagueasymode/riot_tls.py`).
 
 ## Where everything is
