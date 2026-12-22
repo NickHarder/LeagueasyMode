@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T13:46:44Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T14:15:28Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -16,6 +16,8 @@ sources:
     resource: ../../src/leagueasymode/recording/anonymize.py
   - id: sender
     resource: ../../src/leagueasymode/recording/sender.py
+  - id: sending-retries
+    resource: ../../src/leagueasymode/recording/sending_retries.py
   - id: resend
     resource: ../../src/leagueasymode/recording/resend.py
   - id: writer
@@ -246,7 +248,25 @@ withholds nothing: the round stops, the status page says "Could not write a copy
 is full)", and the next round tries again. An engine asked to stop gives up the copy it is making at
 the next line, and sends that game when it starts again. Only GitHub's 422 for a file already there
 counts as sent; every other refusal is said as it is, and tried again. `sent-games.json` beside the
-recordings lists what was sent, what was withheld and by which build. A recording stays open after its game
+recordings lists what was sent, what was withheld and by which build.
+
+A round that failed is followed by another by itself while the engine runs, so an app opened before
+the network is up sends its games once it is:[^sending-retries]
+
+| How the last round ended | The next one starts |
+|---|---|
+| The network, GitHub or the disk refused | After 1 minute, then 5, then 15, then every 30, until one goes through |
+| No GitHub token, and games wait | After 30 minutes, and every 30 after that |
+| Nothing is left to send, or only withheld games | Not by itself |
+| Sending is turned off, or its setting is refused | Not by itself |
+
+A round for any other reason (a new game, the button, a problem report) counts, and the pauses
+start anew after it. None is started this way while a game is running, since making a copy takes
+seconds of one core: one that is due then starts once the game is over. Where the status page's line
+says that the games are sent again later, it says when: "trying again in 5 minutes", "trying again
+once the game is over". The time a Mac sleeps counts as time passed.
+
+A recording stays open after its game
 until the client gives the match timeline, up to ten minutes; an app quit or updated in that
 time left it open, so it never counted as finished, and none of the owner's ARAM and Swiftplay
 games was sent (the problem report of 2026-10-29: "Nothing new to send", none withheld). Each
@@ -264,13 +284,14 @@ It needs a GitHub token that may write to that repository, once:
    without an end, and note the day.
 3. Keep it in the Keychain: in Terminal, `security add-generic-password -s LeagueasyMode-GitHub -a
    recordings -w`, which asks for the token twice and keeps it out of the shell's history.
-4. Restart the app: the games already recorded go first.
+4. Restart the app, or press "Send games now" on the status page: the games already recorded go
+   first. Without either they go within half an hour, once no game is running.
 
 When the token ends, GitHub refuses every game: they stay on the Mac, and only the status page
 ("Status" in the menu) says so, as "GitHub refused the token (401)". A problem report does not arrive
 either, for it goes the same way. Make a new token as in step 2 and put it in the old one's place with
-`security add-generic-password -U -s LeagueasyMode-GitHub -a recordings -w`; the next round sends
-every game that waited.
+`security add-generic-password -U -s LeagueasyMode-GitHub -a recordings -w`; the next round,
+within half an hour unless a game is running, sends every game that waited.
 
 A recording the engine stopped in the middle of, which stays plain without its end, is compressed
 when the engine starts again and sent like the others; the reader skips its last line if a crash
@@ -350,6 +371,7 @@ in the middle.
 [^riot-tls]: `src/leagueasymode/riot_tls.py`
 [^anonymize]: `src/leagueasymode/recording/anonymize.py`
 [^sender]: `src/leagueasymode/recording/sender.py`
+[^sending-retries]: `src/leagueasymode/recording/sending_retries.py`
 [^resend]: `src/leagueasymode/recording/resend.py`
 [^writer]: `src/leagueasymode/recording/writer.py`
 [^doctor]: `src/leagueasymode/doctor.py`

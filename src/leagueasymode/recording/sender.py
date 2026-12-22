@@ -4,7 +4,8 @@ The owner (2026-10-28) wanted the games played with the overlay to reach the est
 without a step of theirs. Once a GitHub token is in the Keychain (on a Mac: `security
 add-generic-password -s LeagueasyMode-GitHub -a recordings -w`, which asks for the token) or in
 `LEAGUEASYMODE_GITHUB_TOKEN`, `leagueasymode run` sends every finished recording not yet sent when
-it starts and after each game, and the status page can ask for a round at any time.
+it starts and after each game, and the status page can ask for a round at any time. A round that
+was refused, or found no token, is followed by another by itself (`sending_retries.py`).
 
 Only an anonymized copy is sent (`anonymize.py`), never the recording itself. Every name the
 anonymizer knows is replaced, but a name it could not remove no longer holds a game back (the owner,
@@ -33,6 +34,7 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
@@ -76,7 +78,8 @@ HTTP_TOO_MANY_REQUESTS: Final = 429
 # What GitHub's 422 says when the file is already there: a file is replaced only with its "sha".
 # A 422 for anything else (content it cannot take) has put no file there.
 ALREADY_THERE_WORDS: Final = ("sha", "wasn't supplied")
-# How the status page's line on a refusal ends: the next round tries again by itself.
+# How the status page's line on a refusal ends: another round starts by itself, and the engine puts
+# here when (`sending_retries.py`).
 SENDING_AGAIN_LATER: Final = "sending again later"
 # What writing a file answers when the disk, or the user's share of it, is full.
 DISK_FULL_ERROR_NUMBERS: Final = frozenset({errno.ENOSPC, errno.EDQUOT})
@@ -87,6 +90,25 @@ logger = logging.getLogger(__name__)
 type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 # What sending a game again did to its copy in the repository.
 type SentAgain = Literal["replaced", "added", "unchanged"]
+# What a finished round left the games waiting for: another try, after the network, GitHub or the
+# disk refused, or a GitHub token.
+type WaitsFor = Literal["another try", "a token"]
+
+
+@dataclass(frozen=True)
+class FinishedRound:
+    """How a round of sending ended: what the status page says of it, and what the games wait for.
+
+    Attributes:
+        state: How sending stands.
+        detail: Why.
+        waits_for: What the games it left wait for; None when another round would change nothing:
+            all went or are withheld, or sending is off.
+    """
+
+    state: PartState
+    detail: str
+    waits_for: WaitsFor | None
 
 
 class SentLog(BaseModel):
@@ -307,12 +329,23 @@ class GameSender:
         self.build: Final = build
         self.setting_problem: Final = setting_problem
         self._round_lock: Final = asyncio.Lock()
+        # How the last round ended, a new object each time; None before the first one's end.
+        self.last_round: FinishedRound | None = None
+
+    @property
+    def is_sending(self) -> bool:
+        """Return whether a round is on its way.
+
+        Returns:
+            Whether it is.
+        """
+        return self._round_lock.locked()
 
     async def send_unsent(self) -> None:
         """Send every finished recording not yet sent or withheld, and say how it went.
 
         Nothing that goes wrong here stops the overlay: it is logged and shown, and the next round
-        tries again.
+        tries again; `last_round` says whether one should start by itself (`sending_retries.py`).
         """
         async with self._round_lock:
             try:
@@ -322,6 +355,7 @@ class GameSender:
                 self._note(
                     "problem",
                     f"Could not send games ({type(error).__name__}): {SENDING_AGAIN_LATER}",
+                    waits_for="another try",
                 )
 
     async def _send_round(self) -> None:
@@ -349,7 +383,9 @@ class GameSender:
         if token is None:
             unsent_text = f" ({len(unsent)} not sent)" if unsent else ""
             self._note(
-                "waiting", f"No GitHub token in the Keychain: games stay on this Mac{unsent_text}"
+                "waiting",
+                f"No GitHub token in the Keychain: games stay on this Mac{unsent_text}",
+                waits_for="a token" if unsent else None,
             )
             return
         sent_count = 0
@@ -381,7 +417,7 @@ class GameSender:
                 reports_now.append(relative_name)
                 await asyncio.to_thread(_write_sent_log, log_path, sent_log)
         except SendRefusedError as refusal:
-            self._note("problem", str(refusal))
+            self._note("problem", str(refusal), waits_for="another try")
             return
         self._note_round(
             sent_count, withheld_reasons, len(sent_log.sent), report_count=len(reports_now)
@@ -647,14 +683,16 @@ class GameSender:
             + reports_text,
         )
 
-    def _note(self, state: PartState, detail: str) -> None:
-        """Say how sending stands on the status page, and in the log.
+    def _note(self, state: PartState, detail: str, *, waits_for: WaitsFor | None = None) -> None:
+        """Say how a round ended, on the status page and in the log, and keep it.
 
         Args:
             state: The part's state.
             detail: What to say.
+            waits_for: What the games it left wait for; None when no round should follow by itself.
         """
         logger.info("sending games: %s", detail)
+        self.last_round = FinishedRound(state, detail, waits_for)
         if self.status is not None:
             self.status.set_part("sending", state, detail)
 

@@ -111,6 +111,11 @@ from leagueasymode.recording.sender import (
     finish_interrupted_recordings,
     keychain_token,
 )
+from leagueasymode.recording.sending_retries import (
+    RETRY_TIMINGS,
+    RetryTimings,
+    retry_failed_rounds,
+)
 from leagueasymode.refit import (
     MIN_GAMES_TO_FIT,
     ModelWeights,
@@ -251,6 +256,8 @@ async def run_overlay(
     stop_requested: asyncio.Event,
     announce_url: Callable[[str], None],
     setting_problems: Sequence[SettingProblem] = (),
+    *,
+    retry_timings: RetryTimings = RETRY_TIMINGS,
 ) -> None:
     """Run the engine and the overlay's local server, and record games too, until stopped.
 
@@ -259,6 +266,7 @@ async def run_overlay(
         stop_requested: Set to stop.
         announce_url: Called once with the overlay page's address, when the server is up.
         setting_problems: The settings refused, for the status page to say why no game is sent.
+        retry_timings: How long after a failed round of sending the next one starts.
     """
     # The engine and the recorder both ask about each player; they share the answers, each kept
     # until both have had it.
@@ -393,6 +401,20 @@ async def run_overlay(
             ),
             # The games recorded before this start, or before a token was set up, go too.
             asyncio.create_task(_send_until_stopped(game_sender, stop_requested)),
+            asyncio.create_task(
+                keep_running(
+                    "sending the games again",
+                    lambda: retry_failed_rounds(
+                        game_sender,
+                        lambda: _send_until_stopped(game_sender, stop_requested),
+                        is_game_running=lambda: engine.current_state.is_game_running,
+                        stop_requested=stop_requested,
+                        timings=retry_timings,
+                    ),
+                    reporter,
+                    stop_requested,
+                )
+            ),
         ]
         if settings.record_while_running:
             background_tasks.append(
