@@ -5,11 +5,15 @@
   --surface-1: #fcfcfb;
   --text-primary: #0b0b0b;
   --text-secondary: #52514e;
-  --text-muted: #898781;
+  /* Small text: in the light the gray of the charts' lines is too faint for it. */
+  --text-muted: #52514e;
+  --line-muted: #898781;
   --gridline: #e1e0d9;
   --baseline: #c3c2b7;
   --border: rgb(11 11 11 / 0.1);
   --series-1: #2a78d6;
+  /* The first series' blue where it is a text's color, or behind one: a little darker. */
+  --text-blue: #2670ca;
   --series-2: #eb6834;
   --good: #006300;
   --bad: #d03b3b;
@@ -27,6 +31,7 @@
     --baseline: #383835;
     --border: rgb(255 255 255 / 0.1);
     --series-1: #3987e5;
+    --text-blue: #3987e5;
     --series-2: #d95926;
     --good: #0ca30c;
     --bad: #e66767;
@@ -44,6 +49,7 @@
   --baseline: #383835;
   --border: rgb(255 255 255 / 0.1);
   --series-1: #3987e5;
+  --text-blue: #3987e5;
   --series-2: #d95926;
   --good: #0ca30c;
   --bad: #e66767;
@@ -152,7 +158,7 @@ body {
 }
 
 .chart-crosshair {
-  stroke: var(--text-muted);
+  stroke: var(--line-muted);
   stroke-width: 1;
 }
 
@@ -309,7 +315,7 @@ body {
 
 .sparkline-line {
   fill: none;
-  stroke: var(--text-muted);
+  stroke: var(--line-muted);
   stroke-width: 1.5;
 }
 
@@ -321,7 +327,7 @@ body {
 .page-link {
   display: inline-block;
   margin-top: 4px;
-  color: var(--series-1);
+  color: var(--text-blue);
   font-size: 13px;
 }
 
@@ -612,8 +618,8 @@ body {
 }
 
 .case-chip[aria-pressed="true"] {
-  border-color: var(--series-1);
-  background: var(--series-1);
+  border-color: var(--text-blue);
+  background: var(--text-blue);
   color: #ffffff;
 }
 
@@ -724,7 +730,7 @@ body {
 
 .case-letter {
   margin-left: 1px;
-  color: var(--series-1);
+  color: var(--text-blue);
   font-size: 10px;
   text-decoration: none;
 }
@@ -806,7 +812,7 @@ body {
 }
 
 .case-exhibit-letter {
-  color: var(--series-1);
+  color: var(--text-blue);
   font-weight: 600;
 }
 

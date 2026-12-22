@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:46:48Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:50:19Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -468,7 +468,8 @@ the gold lead each minute, the timeline's when Riot sent it, else the overlay's 
 swings with what happened in each; and the key moments, a dot for whose good each was. The
 accuracy history is still kept (`/history`), shown nowhere. Each chart has a crosshair whose
 readout lists every line at the minute under the pointer, the same with the arrow keys once
-focused, and a table of its values beneath. Light or dark with the system. Before any game it says
+focused, and a table of its values beneath. Light or dark with the system; in the light every text
+on it and on the trends page has a contrast of at least 4.5:1, measured by a test. Before any game it says
 so.
 
 `/trends.html` (`overlay/web/src/trends.ts`), linked from that window, holds the numbers over every

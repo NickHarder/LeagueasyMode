@@ -16,7 +16,7 @@ import pytest
 from aiohttp import web
 from playwright.async_api import Page, expect
 
-from browser_pages import CLIPBOARD_PERMISSIONS, open_page
+from browser_pages import CLIPBOARD_PERMISSIONS, open_page, shown_texts, too_faint
 from client_game_payloads import (
     details_payload,
     end_of_game_payload,
@@ -207,6 +207,26 @@ async def test_the_case_file_shows_under_the_result(tmp_path: Path) -> None:
         await expect(page.get_by_role("switch", name="ban speedrun")).not_to_be_checked()
         await expect(case_file.locator(".case-risk")).to_contain_text("chat restricted")
         await keep_screenshot(page, "post-game-case-file")
+
+
+async def test_every_text_is_dark_enough_to_read_in_the_light(tmp_path: Path) -> None:
+    summary_path, history_path = write_summary_and_history(tmp_path)
+    write_last_game_roast(tmp_path, summary_path)
+    async with open_summary(summary_path, history_path) as page:
+        await expect(page.locator(".case-closing-line")).not_to_be_empty(timeout=5000)
+        # The chart's readout shows under the pointer alone.
+        await page.locator(".chart-plot").first.hover()
+        await expect(page.locator(".chart-tooltip-time").first).to_be_visible()
+        light_texts = await shown_texts(page)
+        places = {text.place for text in light_texts}
+        assert places >= {
+            "a.page-link",
+            "th",
+            "div.chart-tooltip-time",
+            "span.summary-moment-time",
+            "text.chart-tick.chart-tick-y",
+        }
+        assert too_faint(light_texts) == []
 
 
 async def test_any_of_the_ten_can_be_put_on_trial(tmp_path: Path) -> None:
