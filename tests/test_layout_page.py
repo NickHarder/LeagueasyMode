@@ -339,7 +339,12 @@ async def box_in_window(page: Page, selector: str) -> dict[str, float]:
     for _ in range(40):
         found = await page.locator(selector).bounding_box()
         assert found is not None
-        box = dict(found)
+        box = {
+            "x": found["x"],
+            "y": found["y"],
+            "width": found["width"],
+            "height": found["height"],
+        }
         if (
             box["x"] >= 0
             and box["y"] >= 0

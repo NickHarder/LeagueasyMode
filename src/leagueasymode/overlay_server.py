@@ -85,7 +85,7 @@ SIGN_OF_LIFE_EVENT: Final = b"event: alive\ndata: 1\n\n"
 
 @dataclasses.dataclass(frozen=True)
 class OffsetLimits:
-    """How far a widget may be moved from its usual place and still show, as shares of the window."""
+    """How far a widget may be moved from its usual place and still show, in window shares."""
 
     least_x_share: float
     most_x_share: float

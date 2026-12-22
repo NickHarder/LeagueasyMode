@@ -9,7 +9,7 @@ import contextlib
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 import aiohttp
 from playwright.async_api import Page, async_playwright
@@ -21,6 +21,7 @@ from leagueasymode.overlay_state import (
     BackEstimate,
     BuffTimer,
     Callout,
+    CalloutKind,
     CampTimer,
     CombatStats,
     CooldownTimer,
@@ -57,6 +58,8 @@ from leagueasymode.overlay_state import (
 from leagueasymode.preferences import load_layout
 from local_servers import serve, unused_local_url
 
+type MarkedSpell = Literal["flash", "summoner", "ultimate"]
+
 # Stands in for the browser's EventSource: the page's listeners are kept, and `pushEvent` calls
 # them as the stream would, with a state ("message"), a sign of life ("alive") or a drop ("error").
 PUSHED_EVENTS: Final = """
@@ -80,8 +83,20 @@ EVERY_OPTION: Final = OverlayPreferences(
 ROLES: Final = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
 ALLY_CHAMPIONS: Final = ("Garen", "Lee Sin", "Ahri", "Jinx", "Thresh")
 # Long names on purpose: the longest a row has to hold.
-ENEMY_CHAMPIONS: Final = ("Aurelion Sol", "Nunu & Willump", "Twisted Fate", "Miss Fortune", "Renata Glasc")
+ENEMY_CHAMPIONS: Final = (
+    "Aurelion Sol",
+    "Nunu & Willump",
+    "Twisted Fate",
+    "Miss Fortune",
+    "Renata Glasc",
+)
 OTHER_SUMMONER_SPELLS: Final = ("Teleport", "Smite", "Ignite", "Heal", "Exhaust")
+SHOWN_CALLOUTS: Final[tuple[tuple[CalloutKind, str], ...]] = (
+    ("numbers_window", "2 enemies down for 0:24: you outnumber them"),
+    ("suggestion", "Baron up, 2 enemies down for 0:24: take it"),
+    ("missing", "Nunu & Willump missing 0:25, last seen at Dragon"),
+    ("went_back", "Miss Fortune went back: bot is open for 0:24"),
+)
 CAMP_PLACES: Final = (
     ("their blue", 11000.0, 7000.0),
     ("their gromp", 12700.0, 6400.0),
@@ -91,10 +106,12 @@ CAMP_PLACES: Final = (
     ("their krugs", 6400.0, 12100.0),
 )
 # What each widget covers, as [left, top, right, bottom], by its id; the two strips that span the
-# window's width by what they hold, which is all of them that shows. A widget not showing is left out.
+# window's width by what they hold, which is all of them that shows. A widget not showing is left
+# out.
 WIDGET_BOXES: Final = """() => {
     const boxes = {};
-    for (const id of ['objective-strip', 'callouts', 'enemy-strip', 'you-panel', 'overview', 'minimap']) {
+    const ids = ['objective-strip', 'callouts', 'enemy-strip', 'you-panel', 'overview', 'minimap'];
+    for (const id of ids) {
         const element = document.getElementById(id);
         const spansTheWidth = id === 'objective-strip' || id === 'callouts';
         const parts = spansTheWidth
@@ -235,6 +252,11 @@ def grandmaster_intel(league_points: int) -> PlayerIntel:
     )
 
 
+def marked_spells(slot: int) -> tuple[tuple[MarkedSpell, str], ...]:
+    """Each spell of an enemy that can be marked, and its label on their row."""
+    return (("flash", "F"), ("summoner", OTHER_SUMMONER_SPELLS[slot]), ("ultimate", "R"))
+
+
 def ally_card(slot: int) -> PlayerCard:
     return PlayerCard(
         champion_name=ALLY_CHAMPIONS[slot],
@@ -356,7 +378,9 @@ def worst_case_state(game_time_seconds: float = 1800.0) -> OverlayState:
             )
         ],
         buffs=[
-            BuffTimer(buff="elder", holder="ally", ends_at_game_time_seconds=game_time_seconds + 100)
+            BuffTimer(
+                buff="elder", holder="ally", ends_at_game_time_seconds=game_time_seconds + 100
+            )
         ],
         inhibitors=[
             InhibitorTimer(
@@ -394,11 +418,7 @@ def worst_case_state(game_time_seconds: float = 1800.0) -> OverlayState:
                 ready_at_game_time_seconds=game_time_seconds + 200,
             )
             for slot in range(5)
-            for spell, label in (
-                ("flash", "F"),
-                ("summoner", OTHER_SUMMONER_SPELLS[slot]),
-                ("ultimate", "R"),
-            )
+            for spell, label in marked_spells(slot)
         ],
         jungle_paths=[
             JunglePath(
@@ -482,13 +502,6 @@ def worst_case_state(game_time_seconds: float = 1800.0) -> OverlayState:
                 text=text,
                 shown_until_game_time_seconds=game_time_seconds + 60,
             )
-            for index, (kind, text) in enumerate(
-                (
-                    ("numbers_window", "2 enemies down for 0:24: you outnumber them"),
-                    ("suggestion", "Baron up, 2 enemies down for 0:24: take it"),
-                    ("missing", "Nunu & Willump missing 0:25, last seen at Dragon"),
-                    ("went_back", "Miss Fortune went back: bot is open for 0:24"),
-                )
-            )
+            for index, (kind, text) in enumerate(SHOWN_CALLOUTS)
         ],
     )

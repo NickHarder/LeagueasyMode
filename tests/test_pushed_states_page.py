@@ -13,7 +13,6 @@ import pytest
 from playwright.async_api import Page, Route, expect
 
 from leagueasymode.overlay_state import OverlayPreferences, TeamGold, TeamItemGold
-
 from pushed_states import (
     hold_details,
     open_pushed_page,
@@ -125,7 +124,7 @@ async def test_with_room_for_it_the_enemy_strip_leaves_no_line_out(tmp_path: Pat
 
 # How a camp's timer on the minimap layer is drawn: its letters' height in the page's points (the
 # drawing's units scaled to the layer's size), and the outline around them.
-CAMP_TIMER_LOOK = """() => {
+CAMP_TIMER_LOOK: Final = """() => {
     const timer = document.querySelector('#minimap .minimap-camp');
     const drawing = document.querySelector('#minimap svg');
     const style = getComputedStyle(timer);
@@ -244,9 +243,7 @@ async def test_a_state_the_page_cannot_read_is_logged_with_the_reason(tmp_path: 
             }
         ]
         for _ in range(3):
-            await page.evaluate(
-                "text => window.pushEvent('message', text)", json.dumps(unreadable)
-            )
+            await page.evaluate("text => window.pushEvent('message', text)", json.dumps(unreadable))
         await page.evaluate("window.pushEvent('message', '{not json')")
         await page.wait_for_timeout(100)
         # Said once for each reason, however many states come with it; twice a second otherwise.
@@ -261,9 +258,15 @@ async def test_a_state_the_page_cannot_read_is_logged_with_the_reason(tmp_path: 
 
 async def test_a_lead_that_reads_even_is_colored_even(tmp_path: Path) -> None:
     # The review of 2026-12-22, W10: a lead is shown to the nearest 100 gold, but was colored by
-    # its sign, so +40 read "even" in your team's color and −40 "even" in the enemy's.
+    # its sign, so +40 read "even" in your team's color and -40 "even" in the enemy's.
     quiet = quiet_state(600.0)
-    item_gold_by_role = {"TOP": 6230, "JUNGLE": 6160, "MIDDLE": 6300, "BOTTOM": 6100, "UTILITY": 6200}
+    item_gold_by_role = {
+        "TOP": 6230,
+        "JUNGLE": 6160,
+        "MIDDLE": 6300,
+        "BOTTOM": 6100,
+        "UTILITY": 6200,
+    }
     state = quiet.model_copy(
         update={
             "players": [
@@ -285,8 +288,8 @@ async def test_a_lead_that_reads_even_is_colored_even(tmp_path: Path) -> None:
         gold_lead = page.locator("#enemy-strip .gold-lead")
         await expect(gold_lead.locator(".item-lead-value")).to_have_text("even")
         await expect(gold_lead).to_have_attribute("data-lead", "even")
-        # Each lane in the overview: against 6.2k of item gold, +30 and −40 are even, +100 and
-        # −100 are leads.
+        # Each lane in the overview: against 6.2k of item gold, +30 and -40 are even, +100 and
+        # -100 are leads.
         lanes = page.locator("#overview .overview-lane")
         await expect(lanes).to_have_text(["even", "even", "+0.1k", "\u22120.1k", "even"])
         assert await lanes.evaluate_all("lanes => lanes.map((lane) => lane.dataset.lead)") == [
@@ -344,9 +347,7 @@ async def test_after_a_game_with_no_case_the_card_asks_ever_less_often(tmp_path:
     async def answer(route: Route) -> None:
         asked.append(route.request.url)
         if suggestions:
-            await route.fulfill(
-                status=200, content_type="application/json", body=suggestions[0]
-            )
+            await route.fulfill(status=200, content_type="application/json", body=suggestions[0])
         else:
             await route.fulfill(status=404, content_type="application/json", body="{}")
 
@@ -380,12 +381,15 @@ async def test_after_a_game_with_no_case_the_card_asks_ever_less_often(tmp_path:
 
 # For each row of the overview: how far its rank's letters run past the start of the record
 # beside it, in points; negative when they end before it.
-RANK_OVERRUNS: Final = """() => [...document.querySelectorAll('#overview .overview-row')].map((row) => {
-    const letters = document.createRange();
-    letters.selectNodeContents(row.querySelector('.overview-rank'));
-    const record = row.querySelector('.overview-record').getBoundingClientRect();
-    return letters.getBoundingClientRect().right - record.left;
-})"""
+RANK_OVERRUNS: Final = """() => {
+    const rows = [...document.querySelectorAll('#overview .overview-row')];
+    return rows.map((row) => {
+        const letters = document.createRange();
+        letters.selectNodeContents(row.querySelector('.overview-rank'));
+        const record = row.querySelector('.overview-record').getBoundingClientRect();
+        return letters.getBoundingClientRect().right - record.left;
+    });
+}"""
 
 
 @pytest.mark.parametrize(("width", "height"), [(1280, 720), (1920, 1080)])
@@ -400,3 +404,39 @@ async def test_a_grandmasters_four_digit_rank_fits_its_column_in_the_overview(
         overruns = await page.evaluate(RANK_OVERRUNS)
         assert len(overruns) == 10
         assert max(overruns) <= 0
+
+
+@pytest.mark.parametrize(("width", "height"), [(1280, 720), (1920, 1080)])
+@pytest.mark.parametrize("is_held", [False, True])
+async def test_in_the_busiest_state_no_widget_leaves_the_window_and_no_two_overlap(
+    tmp_path: Path, width: int, height: int, is_held: bool
+) -> None:
+    # The review of 2026-12-22: the layout was only ever tested with quiet states. On main this
+    # state ran the objective strip from -500 to 1780 in a 1280-point window, and the enemy strip
+    # under the minimap layer and to 1318 in a 720-point one.
+    async with open_pushed_page(tmp_path, width, height) as (page, _engine):
+        await hold_details(page, is_held=is_held)
+        await push_state(page, worst_case_state())
+        await expect(page.locator("#enemy-strip .enemy-row")).to_have_count(5)
+        # Drawn twice more, so that every widget has settled where it stays.
+        await page.wait_for_timeout(600)
+        boxes = await widget_boxes(page)
+        shown = {"objective-strip", "callouts", "enemy-strip", "minimap"}
+        assert set(boxes) == (shown | {"you-panel", "overview"} if is_held else shown)
+        outside = [
+            name
+            for name, (left, top, right, bottom) in boxes.items()
+            if left < 0 or top < 0 or right > width or bottom > height
+        ]
+        assert outside == []
+        names = sorted(boxes)
+        overlapping = [
+            f"{first} and {second}"
+            for index, first in enumerate(names)
+            for second in names[index + 1 :]
+            if boxes[first][0] < boxes[second][2]
+            and boxes[second][0] < boxes[first][2]
+            and boxes[first][1] < boxes[second][3]
+            and boxes[second][1] < boxes[first][3]
+        ]
+        assert overlapping == []
