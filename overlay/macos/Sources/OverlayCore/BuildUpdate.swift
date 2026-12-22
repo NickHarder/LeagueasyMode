@@ -15,6 +15,9 @@ public struct AvailableBuild: Equatable, Sendable {
     /// The prerelease's page on GitHub.
     public let pageURL: URL
 
+    /// The channel every such build is published on: the builds of `main`.
+    public static let channel = UpdateChannel.mainBuilds
+
     /// The menu item that installs it.
     public var menuTitle: String {
         "Install update: build \(buildNumber) (\(version))\u{2026}"

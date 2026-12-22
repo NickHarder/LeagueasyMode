@@ -1256,3 +1256,34 @@ final class ReportKeyPressesTests: XCTestCase {
         XCTAssertEqual(ReportKeyPresses.confirmText, "Press ⌃⌥⌘R again to send a problem report")
     }
 }
+
+final class UpdateChannelTests: XCTestCase {
+    func testABuildOfMainInstallsBuildsOfMainByItself() {
+        let app = BuildInfo(infoDictionary: ["CFBundleShortVersionString": "0.1.0", "LeagueasyModeUpdateChannel": "build"])
+        XCTAssertEqual(app.updateChannel, .mainBuilds)
+        XCTAssertTrue(app.updateChannel.installsAutomatically(buildOf: AvailableBuild.channel))
+    }
+
+    func testATaggedReleaseDoesNotMoveItselfOntoABuildOfMain() {
+        // The release workflow's run number starts at 1, far below CI's, so every build of main of
+        // the release's version counts as newer than the release.
+        let app = BuildInfo(
+            infoDictionary: [
+                "CFBundleShortVersionString": "0.2.0", "CFBundleVersion": "1", "LeagueasyModeUpdateChannel": "release",
+            ]
+        )
+        XCTAssertEqual(app.updateChannel, .taggedRelease)
+        XCTAssertFalse(app.updateChannel.installsAutomatically(buildOf: AvailableBuild.channel))
+        XCTAssertTrue(app.updateChannel.installsAutomatically(buildOf: .taggedRelease))
+    }
+
+    func testAnAppBuiltBeforeTheChannelWasWrittenIsABuildOfMain() {
+        XCTAssertEqual(BuildInfo(infoDictionary: ["CFBundleShortVersionString": "0.1.0"]).updateChannel, .mainBuilds)
+        XCTAssertEqual(BuildInfo(infoDictionary: nil).updateChannel, .mainBuilds)
+        XCTAssertEqual(UpdateChannel(infoValue: "nightly"), .mainBuilds)
+    }
+
+    func testBuildsOfMainArePublishedOnTheirOwnChannel() {
+        XCTAssertEqual(AvailableBuild.channel, .mainBuilds)
+    }
+}

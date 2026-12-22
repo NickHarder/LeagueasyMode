@@ -422,10 +422,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Installs the newer build without asking, when the player allows it and no game is on screen
-    /// (`AutomaticUpdate`); otherwise it waits, and the game window's timer asks again.
+    /// (`AutomaticUpdate`); otherwise it waits, and the game window's timer asks again. A tagged
+    /// release never moves itself onto a build of main (`UpdateChannel`); its menu still offers it.
     private func installAutomaticallyIfPossible() {
         guard
             let build = availableBuild,
+            buildInfo.updateChannel.installsAutomatically(buildOf: AvailableBuild.channel),
             build.buildNumber != failedBuildNumber,
             AutomaticUpdate.canInstallNow(
                 isOn: installsUpdatesAutomatically,

@@ -20,6 +20,10 @@
 # The app is signed ad hoc only, which is not a Developer ID: macOS asks before opening it the first
 # time (docs/references/macos-app.md says how). It is built for this Mac's architecture.
 #
+# UPDATE_CHANNEL says which published builds the app installs by itself (OverlayCore's
+# UpdateChannel): "build", the builds of main, unless it is "release", as the release workflow sets
+# it, so that a tagged release does not move itself onto main's builds.
+#
 # Exit 0: built. Exit 1: a step failed. Exit 64: bad arguments. Exit 69: not on a Mac, or no uv.
 #
 # POSIX sh.
@@ -34,6 +38,12 @@ repository_root=$(cd "$macos_directory/../.." && pwd)
 output_directory=${1:-$repository_root/dist}
 mkdir -p "$output_directory"
 output_directory=$(cd "$output_directory" && pwd)
+
+update_channel=${UPDATE_CHANNEL:-build}
+case $update_channel in
+  build|release) ;;
+  *) echo "build_app: UPDATE_CHANNEL is build or release, not $update_channel" >&2; exit 64 ;;
+esac
 
 uv_binary=${UV_BINARY:-$(command -v uv || true)}
 [ -n "$uv_binary" ] && [ -x "$uv_binary" ] || { echo "build_app: no uv: install it, or set UV_BINARY" >&2; exit 69; }
@@ -74,6 +84,7 @@ chmod 755 "$contents/Helpers/uv"
 build_number="${BUILD_NUMBER:-$version}"
 commit=$(git -C "$repository_root" rev-parse --short HEAD 2>/dev/null || echo unknown)
 sed -e "s/@VERSION@/$version/g" -e "s/@BUILD_NUMBER@/$build_number/g" -e "s/@COMMIT@/$commit/g" \
+  -e "s/@UPDATE_CHANNEL@/$update_channel/g" \
   "$macos_directory/Info.plist.in" > "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
 
