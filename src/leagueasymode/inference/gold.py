@@ -779,7 +779,12 @@ class GoldTracker:
                 + state.catch_up_gold
             )
             estimates[key] = (
-                _exact(state, your_gold_in_hand, are_prices_comparable=are_prices_comparable)
+                _exact(
+                    state,
+                    your_gold_in_hand,
+                    rules.starting_gold,
+                    are_prices_comparable=are_prices_comparable,
+                )
                 if your_gold_in_hand is not None
                 else _estimate(
                     state,
@@ -1045,8 +1050,13 @@ def _cost_of_losing(
     return (rules.starter_sale_loss_share if is_starter_item else rules.sale_loss_share) * price
 
 
-def _exact(state: _PlayerGold, current_gold: float, *, are_prices_comparable: bool) -> GoldEstimate:
+def _exact(
+    state: _PlayerGold, current_gold: float, starting_gold: float, *, are_prices_comparable: bool
+) -> GoldEstimate:
     """Return the exact gold of the player on this machine.
+
+    On the loading screen the game gives 0, and the starting gold once its clock runs. They have
+    that gold already there, as everyone else is taken to, or their team would seem behind by it.
 
     Nobody loses gold they earned, so when their gold in hand and what they own come to less
     than the answer before, the rest went on what the inventory never showed: an elixir drunk
@@ -1055,21 +1065,38 @@ def _exact(state: _PlayerGold, current_gold: float, *, are_prices_comparable: bo
     Args:
         state: Their state.
         current_gold: Their gold in hand, as the game gives it.
+        starting_gold: What everyone starts the game with.
         are_prices_comparable: Whether this answer and the last were priced by the same
             catalog, so that a fall is gold spent.
 
     Returns:
         Their gold.
     """
+    is_loading = current_gold <= 0 and state.exact_total_gold is None and not state.inventory
+    if is_loading:
+        return _exact_estimate(starting_gold, starting_gold)
     shown_gold = current_gold + state.inventory_worth + state.spent_beyond_inventory_gold
     if are_prices_comparable and state.exact_total_gold is not None:
         state.spent_beyond_inventory_gold += max(0.0, state.exact_total_gold - shown_gold)
     total_gold = current_gold + state.inventory_worth + state.spent_beyond_inventory_gold
     state.exact_total_gold = total_gold
+    return _exact_estimate(total_gold, current_gold)
+
+
+def _exact_estimate(total_gold: float, unspent_gold: float) -> GoldEstimate:
+    """Return gold known exactly, without a band.
+
+    Args:
+        total_gold: What the player has earned.
+        unspent_gold: What of it they hold.
+
+    Returns:
+        The gold.
+    """
     return GoldEstimate(
         source="exact",
         total_gold=round(total_gold),
-        unspent_gold=round(current_gold),
+        unspent_gold=round(unspent_gold),
         band_gold=0,
         unspent_band_gold=0,
     )

@@ -36,6 +36,7 @@ from leagueasymode.inference.gold import (
     gold_per_creep,
     passive_gold,
     team_gold,
+    team_gold_of,
     unseen_role_gold,
 )
 from leagueasymode.overlay_state import GoldEstimate, PlayerCard
@@ -672,6 +673,29 @@ def test_your_own_gold_is_exact() -> None:
     assert estimates[AHRI] == GoldEstimate(
         source="exact", total_gold=1584, unspent_gold=1234, band_gold=0, unspent_band_gold=0
     )
+
+
+@pytest.mark.parametrize(("game_mode", "starting_gold"), [("CLASSIC", 500), ("SWIFTPLAY", 1400)])
+def test_no_team_is_behind_on_the_loading_screen(game_mode: str, starting_gold: int) -> None:
+    # The game gives your gold as 0 until its clock runs, for up to 221 seconds of real time in the
+    # recordings, and the starting gold from then on.
+    def answer(game_time_seconds: float, current_gold: float) -> GameSnapshot:
+        return GameSnapshot.model_validate(
+            all_game_data(game_time_seconds, current_gold=current_gold, game_mode=game_mode)
+        )
+
+    tracker = GoldTracker()
+    loading = answer(0.03, 0.0)
+    while_loading = tracker.update(loading, CATALOG)
+    lead = team_gold_of(loading, while_loading)
+    assert lead is not None
+    assert lead.ally_total_gold == lead.enemy_total_gold == 5 * starting_gold
+    assert while_loading[AHRI].unspent_gold == starting_gold
+    started = tracker.update(answer(0.47, float(starting_gold)), CATALOG)
+    assert started[AHRI].total_gold == starting_gold
+    # All of it spent on what never shows is another matter.
+    spent = tracker.update(answer(10.0, 0.0), CATALOG)
+    assert (spent[AHRI].total_gold, spent[AHRI].unspent_gold) == (starting_gold, 0)
 
 
 def test_a_drunk_potion_stays_spent() -> None:
