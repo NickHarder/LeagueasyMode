@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check, how it opens at login or with League's client, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T20:54:57Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T20:55:33Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -368,8 +368,11 @@ looks at the list of processes, writes no log, asks nothing of the network and l
 running. It opens the app with `open -g`, in the background, so League keeps the keyboard, when all
 of this holds:[^open-with-league-look]
 
-- **League's client runs:** one of the player's own processes is named exactly `LeagueClient` or
-  `LeagueClientUx`, the two names the engine knows it by (`league_client.py`). The Riot launcher
+- **League's client runs:** one of the player's own processes is named exactly `LeagueClientUx`, the
+  client's window, which the engine looks for by that name too (`league_client.py`), or
+  `LeagueClient`, the name in the client's lockfile. That the second is the name of a process, which
+  goes on while the window is closed during a game, is assumed: without it, an app that was quit
+  would be opened again after a game, when the window opens anew. The Riot launcher
   alone (`RiotClientServices`) is not the client.
 - **No LeagueasyMode runs**, from wherever it was opened.
 - **The player did not quit it since the client was started.** An app that ends in the ordinary way
@@ -435,9 +438,8 @@ say which step failed. As it hangs on launchd's timing, on a push it only report
 it never keeps a build from being published; for a pull request or a manual run it fails the job.
 
 **Not yet seen on a Mac:** any of this, until that job has run once and the owner has turned the
-switch on. The owner's Mac alone can say what the client's processes are named there (the names are
-from the lockfile and the client's own arguments, and `LeagueClient` going on while the client closes
-its window during a game is assumed); what the notice and System Settings call the item, and what the
+switch on. The owner's Mac alone can say whether the client's processes are named as above, and
+`LeagueClient` goes on during a game; what the notice and System Settings call the item, and what the
 menu says once it is turned off there, for which launchd has to let the agent go; that League keeps
 the keyboard when the app opens in a game; and whether the script finds an app kept in Downloads,
 Documents or on the Desktop, which macOS guards.

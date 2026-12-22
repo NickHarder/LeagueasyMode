@@ -88,9 +88,10 @@ if [ -n "$missing_since" ]; then
   [ -z "$last_word" ] || echo "$last_word" > "$note"
 fi
 
-# The client's engine, LeagueClient, is older than its window, LeagueClientUx, which it can close
-# during a game and open again after it: the oldest of the two says since when the client runs. The
-# Riot launcher (RiotClientServices) and the game (LeagueofLegends) are neither.
+# The client's window is LeagueClientUx. LeagueClient, the name in its lockfile, is taken to be the
+# process behind it, which goes on when the window is closed during a game and opened again after it:
+# so the oldest of the two says since when the client runs. The Riot launcher (RiotClientServices) and
+# the game (LeagueofLegends) are neither.
 client=$(pgrep -o -x -U "$user" 'LeagueClient(Ux)?') || exit 0
 
 # The app's program is LeagueasyOverlay, 16 characters, as many as the process list keeps of a name.
