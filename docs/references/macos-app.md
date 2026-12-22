@@ -224,9 +224,13 @@ The engine's log appears in the same terminal. If the app cannot find the clone,
 
 `overlay/macos/scripts/build_app.sh` builds `LeagueasyMode.app` on a Mac with the Xcode command
 line tools and uv, and zips it as `LeagueasyMode-<version>.zip`, into `dist/` unless given another
-directory.[^build-app] CI builds it for every pull request (job `macos-app`), starts its engine as
-the app would from an empty home folder and fetches each of its pages,[^smoke-test] then keeps the
-zip with the run for 14 days: the run's summary page links to it.
+directory.[^build-app] CI builds it for every pull request (job `macos-app`) and tries it from an
+empty home folder:[^smoke-test] it starts the engine as the app would and fetches each of its pages,
+then starts the app itself, which must start its engine, load the overlay page in its own window, quit
+when asked and leave no engine running. The engine's log says whether the window loaded the page: who
+asked for the page's script is in it. The script can be run on a Mac beside the player's own running
+app, whose engine and log it leaves alone. CI then keeps the zip with the run for 14 days: the run's
+summary page links to it.
 
 Inside are the app, a copy of uv in `Contents/Helpers`, and in `Contents/Resources/engine` the
 engine as a wheel (its overlay pages with it), the versions `uv.lock` pins and the project's Python

@@ -11,10 +11,11 @@
 # Then it starts the app itself, Contents/MacOS/LeagueasyOverlay, which the steps above never run:
 # a build that crashed while starting passed them, was published and installed itself. The app runs
 # from the same empty home folder, with its update check off so that it cannot replace itself, waits
-# for its engine to announce its address in the engine's log, is asked to quit (SIGTERM, which the
-# app answers by quitting as from its menu), and must leave no engine behind. This part needs a
-# login session with a window server, as CI's macOS runners have, and puts a second LeagueasyMode
-# in the menu bar for a few seconds: SMOKE_TEST_ENGINE_ONLY=1 leaves it out.
+# for its engine to announce its address in the engine's log, must load the overlay page in its own
+# window, is asked to quit (SIGTERM, which the app answers by quitting as from its menu), and must
+# leave no engine behind. This part needs a login session with a window server, as CI's macOS
+# runners have, and puts a second LeagueasyMode in the menu bar for a few seconds:
+# SMOKE_TEST_ENGINE_ONLY=1 leaves it out.
 #
 # Exit 0: the engine started and served every page, and the app started, ran its engine and quit
 # cleanly. Exit 1: one of them did not; for the app, a line with FAILED says which step, and the
@@ -24,8 +25,10 @@
 set -eu
 
 STARTUP_SECONDS=180
-# How long the app stays up after its engine announced, to catch a crash on loading the page. The
-# script's own tests give it less (tests/test_app_smoke_script.py).
+# How long the app has to load the overlay page once its engine announced, and how long it then
+# stays up, to catch a crash on showing it. The script's own tests give it less of each
+# (tests/test_app_smoke_script.py).
+PAGE_SECONDS=${SMOKE_TEST_PAGE_SECONDS:-60}
 SETTLE_SECONDS=${SMOKE_TEST_SETTLE_SECONDS:-5}
 # How long the app has to quit once asked, and its engine to stop after it.
 QUIT_SECONDS=30
@@ -134,6 +137,12 @@ announced_by_app() {
   fi
 }
 
+# Whether the overlay page loaded in the app's window. The engine's log says who asked for what: the
+# page asks for its script, and of all that asks here only the app's web view is an AppleWebKit.
+page_was_loaded() {
+  grep -q '"GET /overlay\.js HTTP/[0-9.]*" [23][0-9][0-9] .*AppleWebKit' "$(app_engine_log)"
+}
+
 # What the app and its engine said, for a failure's report.
 show_app_output() {
   echo "smoke_test_app: the app's own output:" >&2
@@ -169,9 +178,26 @@ if ! curl --fail --silent --show-error --output /dev/null "$app_overlay_url"; th
   exit 1
 fi
 
+waited_seconds=0
+while ! page_was_loaded; do
+  if ! kill -0 "$app_pid" 2>/dev/null; then
+    echo "smoke_test_app: FAILED: the app stopped before its window loaded the overlay page" >&2
+    show_app_output
+    exit 1
+  fi
+  if [ "$waited_seconds" -ge "$PAGE_SECONDS" ]; then
+    echo "smoke_test_app: FAILED: the app's window did not load the overlay page in ${PAGE_SECONDS}s" >&2
+    show_app_output
+    exit 1
+  fi
+  sleep 1
+  waited_seconds=$((waited_seconds + 1))
+done
+echo "smoke_test_app: the app's window loaded the overlay page after ${waited_seconds}s"
+
 sleep "$SETTLE_SECONDS"
 if ! kill -0 "$app_pid" 2>/dev/null; then
-  echo "smoke_test_app: FAILED: the app stopped within ${SETTLE_SECONDS}s of its engine's announcement" >&2
+  echo "smoke_test_app: FAILED: the app stopped within ${SETTLE_SECONDS}s of loading the overlay page" >&2
   show_app_output
   exit 1
 fi
