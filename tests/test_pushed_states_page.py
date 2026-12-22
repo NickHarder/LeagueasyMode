@@ -32,6 +32,19 @@ from pushed_states import (
 
 pytestmark = pytest.mark.browser
 
+# Where each element of a selector is drawn, as [left, top, right, bottom], all read at once. The
+# page draws its rows, buttons and pills anew every quarter second, so an element looked up in one
+# step and measured in the next, as Playwright's `bounding_box` does, may be gone by then.
+DRAWN_BOXES: Final = """(selector) => [...document.querySelectorAll(selector)].map((element) => {
+    const box = element.getBoundingClientRect();
+    return [box.left, box.top, box.right, box.bottom];
+})"""
+
+
+async def drawn_boxes(page: Page, selector: str) -> list[list[float]]:
+    boxes: list[list[float]] = await page.evaluate(DRAWN_BOXES, selector)
+    return boxes
+
 
 async def test_with_no_word_from_the_engine_the_page_shows_it_and_recovers(tmp_path: Path) -> None:
     # The review of 2026-12-22, W3: with the engine gone the timers stood still for good, and
@@ -97,10 +110,9 @@ async def test_the_enemy_strip_with_every_option_on_stays_above_the_minimap_and_
         assert strip_bottom <= minimap_top
         # Every enemy is still there, with their marked spells and the buttons to mark them; the
         # lines left out are the ones that change no decision now.
-        for row_index in range(5):
-            row_box = await rows.nth(row_index).bounding_box()
-            assert row_box is not None
-            assert row_box["y"] + row_box["height"] <= strip_bottom
+        row_boxes = await drawn_boxes(page, "#enemy-strip .enemy-row")
+        assert len(row_boxes) == 5
+        assert max(row_bottom for *_, row_bottom in row_boxes) <= strip_bottom
         await expect(page.locator("#enemy-strip .enemy-cooldowns")).to_have_count(5)
         await expect(page.locator("#enemy-strip .mark-buttons")).to_have_count(3)
 
@@ -181,12 +193,11 @@ WATCH_FOR_A_PRESSED_BUTTON: Final = """() => {
 async def press_the_first_enemys_flash_button(page: Page) -> None:
     await hold_details(page, is_held=True)
     await push_state(page, quiet_state(600.0, CLICK_TO_MARK))
-    flash_button = page.locator("#enemy-strip .enemy-row").first.locator(".mark-button").first
-    await expect(flash_button).to_have_text("Flash")
+    mark_buttons = "#enemy-strip .enemy-row .mark-button"
+    await expect(page.locator(mark_buttons).first).to_have_text("Flash")
     await page.evaluate(WATCH_FOR_A_PRESSED_BUTTON)
-    box = await flash_button.bounding_box()
-    assert box is not None
-    await page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    left, top, right, bottom = (await drawn_boxes(page, mark_buttons))[0]
+    await page.mouse.click((left + right) / 2, (top + bottom) / 2)
 
 
 async def test_a_mark_the_engine_refuses_shows_as_refused_and_never_as_pressed(
@@ -449,13 +460,6 @@ async def test_in_the_busiest_state_no_widget_leaves_the_window_and_no_two_overl
         assert overlapping == []
 
 
-# Where the first element of a selector is drawn, as [left, top, right, bottom].
-DRAWN_BOX: Final = """(selector) => {
-    const box = document.querySelector(selector).getBoundingClientRect();
-    return [box.left, box.top, box.right, box.bottom];
-}"""
-
-
 @pytest.mark.parametrize(
     ("widget", "drawn_part"),
     [
@@ -486,7 +490,7 @@ async def test_a_widget_dropped_at_the_bottom_edge_of_a_large_window_stays_there
     async with open_pushed_page(tmp_path, 2560, 1440) as (page, engine):
         await page.evaluate("window.leagueasymodeSetEditing(true)")
         await push_state(page, state)
-        start_box = await page.evaluate(DRAWN_BOX, drawn_part)
+        start_box = (await drawn_boxes(page, drawn_part))[0]
         await page.mouse.move(start_box[0] + 12, start_box[1] + 8)
         await page.mouse.down()
         # Left of the champion bar and under the chat: the bottom edge there is clear of the HUD.
@@ -495,8 +499,8 @@ async def test_a_widget_dropped_at_the_bottom_edge_of_a_large_window_stays_there
             await page.mouse.up()
         dropped = OverlayLayout.model_validate_json((await answer.value).request.post_data or "")
         assert engine.layout == dropped
-        dropped_box = await page.evaluate(DRAWN_BOX, drawn_part)
+        dropped_box = (await drawn_boxes(page, drawn_part))[0]
         assert dropped_box[3] == pytest.approx(1440, abs=1)
         await push_state(page, state.model_copy(update={"layout": engine.layout}))
-        kept_box = await page.evaluate(DRAWN_BOX, drawn_part)
+        kept_box = (await drawn_boxes(page, drawn_part))[0]
         assert kept_box == pytest.approx(dropped_box, abs=1)
