@@ -332,3 +332,47 @@ async def test_a_countdown_ticks_between_two_states_of_a_running_game(tmp_path: 
         await expect(dragon_time).to_have_text("1:39", timeout=2000)
         await page.wait_for_timeout(1500)
         await expect(dragon_time).to_have_text("1:39")
+
+
+async def test_after_a_game_with_no_case_the_card_asks_ever_less_often(tmp_path: Path) -> None:
+    # The review of 2026-12-22, W12: with no case for the game, the page asked every 5 seconds
+    # for 10 minutes, 120 requests each answered 404. A case can still come minutes after the
+    # game, once the player leaves the victory screen, so the page keeps asking, but slowly.
+    asked: list[str] = []
+    suggestions: list[str] = []
+
+    async def answer(route: Route) -> None:
+        asked.append(route.request.url)
+        if suggestions:
+            await route.fulfill(
+                status=200, content_type="application/json", body=suggestions[0]
+            )
+        else:
+            await route.fulfill(status=404, content_type="application/json", body="{}")
+
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        await page.route("**/roast-suggestions*", answer)
+        await page.clock.install()
+        await push_state(page, quiet_state(600.0))
+        await push_state(page, quiet_state(600.5).model_copy(update={"is_game_running": False}))
+        # Nine minutes, five seconds at a time, each request answered before the next step.
+        for _ in range(108):
+            await page.clock.run_for(5000)
+            await asyncio.sleep(0.01)
+        assert 20 <= len(asked) <= 32
+        # The case comes at last: the card still shows it, within half a minute.
+        suggestions.append(
+            json.dumps(
+                {
+                    "kept_at_seconds": 4_000_000_000,
+                    "spice": 3,
+                    "is_quick": False,
+                    "lines": ["gg Jax", "gg Lee Sin", "gg Jinx"],
+                    "groups": [["gg Jax"], ["gg Lee Sin"], ["gg Jinx"]],
+                }
+            )
+        )
+        for _ in range(7):
+            await page.clock.run_for(5000)
+            await asyncio.sleep(0.01)
+        await expect(page.locator("#roast-card .roast-card-line")).to_have_count(3)
