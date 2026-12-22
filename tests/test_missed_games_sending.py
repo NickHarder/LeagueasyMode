@@ -30,6 +30,7 @@ from match_history_client import (
     timeline_path_of,
 )
 from test_sender import REPOSITORY, TOKEN, FakeGitHub, send_with, sending_part, write_games
+from test_sending_retries import GitHubThatRefuses, HandClock, retrying
 
 FIRST_GAME: Final = PlayedGame(
     5210000001, datetime.datetime(2026, 11, 20, 18, 0, tzinfo=datetime.UTC)
@@ -97,6 +98,37 @@ async def test_without_a_token_the_fetched_games_are_counted_among_those_not_sen
         "waiting",
         "No GitHub token in the Keychain: games stay on this Mac (3 not sent)",
     )
+
+
+async def test_fetched_games_wait_for_a_token_and_give_way_to_a_game_as_recordings_do(
+    tmp_path: Path,
+) -> None:
+    recordings = tmp_path / "recordings"
+    write_fetched(recordings, FIRST_GAME, SECOND_GAME)
+    tokens: list[str | None] = [None, TOKEN]
+    is_game_running = False
+    async with retrying(
+        github := GitHubThatRefuses(HandClock(), refusal_count=0),
+        recordings,
+        token_source=lambda: tokens.pop(0) if len(tokens) > 1 else tokens[0],
+        is_game_running=lambda: is_game_running,
+    ) as retries:
+
+        def start_a_game() -> None:
+            nonlocal is_game_running
+            is_game_running = True
+
+        github.on_asked = start_a_game
+        await retries.round_from_elsewhere()
+        assert github.taken == {}
+        # The token is there half an hour later; a game starts as the first of the two arrives.
+        await retries.clock.pass_minutes(31)
+        assert set(github.taken) == {FIRST_COPY}
+        assert "1 still to go" in sending_part(retries.board)[1]
+        github.on_asked = lambda: None
+        is_game_running = False
+        await retries.clock.pass_minutes(1)
+        assert set(github.taken) == {FIRST_COPY, SECOND_COPY}
 
 
 async def test_a_refusal_leaves_the_fetched_games_for_the_next_round(tmp_path: Path) -> None:

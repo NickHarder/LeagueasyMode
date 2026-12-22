@@ -545,7 +545,7 @@ async def is_a_game_there(game_api: GameApiClient) -> bool:
     if await game_api.fetch_all_game_data() is not None:
         return True
     no_answer = game_api.last_no_answer
-    return no_answer is None or not no_answer.is_nothing_there
+    return no_answer is None or not no_answer.is_nothing_listening
 
 
 @dataclass

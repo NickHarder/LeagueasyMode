@@ -4,7 +4,8 @@ The owner (2026-10-28) wanted the games played with the overlay to reach the est
 without a step of theirs. Once a GitHub token is in the Keychain (on a Mac: `security
 add-generic-password -s LeagueasyMode-GitHub -a recordings -w`, which asks for the token) or in
 `LEAGUEASYMODE_GITHUB_TOKEN`, `leagueasymode run` sends every finished recording not yet sent when
-it starts and after each game, and the status page can ask for a round at any time.
+it starts and after each game, and the status page can ask for a round at any time. A round that
+was refused, or found no token, is followed by another by itself (`sending_retries.py`).
 
 Only an anonymized copy is sent (`anonymize.py`), never the recording itself. Every name the
 anonymizer knows is replaced, but a name it could not remove no longer holds a game back (the owner,
@@ -39,6 +40,7 @@ import time
 import urllib.parse
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
@@ -46,6 +48,7 @@ import aiohttp
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from leagueasymode.atomic_write import write_whole
+from leagueasymode.clock_text import SECONDS_PER_MINUTE
 from leagueasymode.crash_reports import CRASH_REPORTS_FOLDER
 from leagueasymode.engine_status import PartState, StatusBoard
 from leagueasymode.problem_report import REPORTS_FOLDER
@@ -55,6 +58,7 @@ from leagueasymode.recording.file_format import (
     PLAIN_SUFFIX,
     RecordingFormatError,
 )
+from leagueasymode.recording.reader import iter_recording_lines
 from leagueasymode.recording.writer import (
     STALE_RECORDING_SECONDS,
     claimed_leftover,
@@ -90,17 +94,40 @@ FILE_COUNT_SECONDS: Final = 60.0
 # What GitHub's 422 says when the file is already there: a file is replaced only with its "sha".
 # A 422 for anything else (content it cannot take) has put no file there.
 ALREADY_THERE_WORDS: Final = ("sha", "wasn't supplied")
-# How the status page's line on a refusal ends: the next round tries again by itself.
+# How the status page's line on a refusal ends: another round starts by itself, and the engine puts
+# here when (`sending_retries.py`).
 SENDING_AGAIN_LATER: Final = "sending again later"
 # What writing a file answers when the disk, or the user's share of it, is full.
 DISK_FULL_ERROR_NUMBERS: Final = frozenset({errno.ENOSPC, errno.EDQUOT})
 REASON_CLOSED_LATER: Final = "closed later: the engine stopped before it closed the recording"
+REASON_LEFT_OPEN_LATELY: Final = (
+    f"left open less than {STALE_RECORDING_SECONDS / SECONDS_PER_MINUTE:g} minutes ago"
+)
 
 logger = logging.getLogger(__name__)
 
 type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 # What sending a game again did to its copy in the repository.
 type SentAgain = Literal["replaced", "added", "unchanged"]
+# What a finished round left the games waiting for: another try, after the network, GitHub or the
+# disk refused, a GitHub token, or the end of the game that the round gave way to.
+type WaitsFor = Literal["another try", "a token", "the game's end"]
+
+
+@dataclass(frozen=True)
+class FinishedRound:
+    """How a round of sending ended: what the status page says of it, and what the games wait for.
+
+    Attributes:
+        state: How sending stands.
+        detail: Why.
+        waits_for: What the games it left wait for; None when another round would change nothing:
+            all went or are withheld, or sending is off.
+    """
+
+    state: PartState
+    detail: str
+    waits_for: WaitsFor | None
 
 
 class SentLog(BaseModel):
@@ -229,7 +256,9 @@ def finished_recordings(directory: Path) -> list[Path]:
     )
 
 
-def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
+def close_stale_recordings(
+    directory: Path, now_seconds: float, *, on_left_open: Callable[[str], None] | None = None
+) -> list[Path]:
     """Close the recordings an engine left open, so that they are finished and can be sent.
 
     A recording stays open after its game until the League client gives the match timeline, up to
@@ -241,6 +270,10 @@ def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
     Args:
         directory: The recordings' folder.
         now_seconds: The time now, as `time.time()` gives it.
+        on_left_open: Told why, in a few words, for each recording that a later call may close: the
+            disk would not take it, or it was touched too lately though no engine holds it. Not
+            for one that is no recording, or that the system gives nobody to read; None to tell
+            nothing.
 
     Returns:
         The recordings closed.
@@ -253,10 +286,15 @@ def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
         if stem.endswith(ANONYMIZED_SUFFIX):
             continue
         try:
-            if now_seconds - plain_path.stat().st_mtime < STALE_RECORDING_SECONDS:
-                continue
+            untouched_seconds = now_seconds - plain_path.stat().st_mtime
             with claimed_leftover(plain_path) as is_claimed:
                 if not is_claimed:
+                    continue
+                if untouched_seconds < STALE_RECORDING_SECONDS:
+                    # Its first line tells whether it is a recording, and so ever closed.
+                    next(iter_recording_lines(plain_path))
+                    if on_left_open is not None:
+                        on_left_open(REASON_LEFT_OPEN_LATELY)
                     continue
                 closed.append(close_unfinished_recording(plain_path, REASON_CLOSED_LATER))
         except (OSError, RecordingFormatError) as error:
@@ -266,6 +304,8 @@ def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
                 plain_path.name,
                 type(error).__name__,
             )
+            if on_left_open is not None and isinstance(error, OSError) and _can_be_read(plain_path):
+                on_left_open(_disk_refusal_text(error))
             continue
         logger.info("closed %s, which an engine had left open", plain_path.name)
     return closed
@@ -294,6 +334,7 @@ class GameSender:
         status: StatusBoard | None = None,
         build: str = "",
         setting_problem: str | None = None,
+        is_game_running: Callable[[], bool] = lambda: False,
     ) -> None:
         """Keep where the games are and where they go.
 
@@ -310,6 +351,7 @@ class GameSender:
                 are tried again.
             setting_problem: What is wrong with a setting that says where games go, for the
                 status page; nothing is sent then. None when they are all right.
+            is_game_running: Whether a game is on now, to which a round may give way.
         """
         self.session: Final = session
         self.recordings_directory: Final = recordings_directory
@@ -320,35 +362,73 @@ class GameSender:
         self.status: Final = status
         self.build: Final = build
         self.setting_problem: Final = setting_problem
+        self.is_game_running: Final = is_game_running
         self._round_lock: Final = asyncio.Lock()
         # When each of the latest files was put, by the event loop's clock.
         self._put_at_seconds: Final[deque[float]] = deque(maxlen=MOST_FILES_A_MINUTE)
+        # How the last round ended, a new object each time; None before the first one's end.
+        self.last_round: FinishedRound | None = None
 
-    async def send_unsent(self) -> None:
+    @property
+    def is_sending(self) -> bool:
+        """Return whether a round is on its way.
+
+        Returns:
+            Whether it is.
+        """
+        return self._round_lock.locked()
+
+    async def send_unsent(self, *, gives_way_to_a_game: bool = False) -> None:
         """Send every game not yet sent or withheld, recorded or fetched, and say how it went.
 
         Nothing that goes wrong here stops the overlay: it is logged and shown, and the next round
-        tries again.
+        tries again; `last_round` says whether one should start by itself (`sending_retries.py`).
+
+        Args:
+            gives_way_to_a_game: Whether to make no further copy once a game is running, and leave
+                the games not sent yet to the round after it. Not for a round the player asks for.
         """
         async with self._round_lock:
             try:
-                await self._send_round()
+                await self._send_round(gives_way_to_a_game=gives_way_to_a_game)
             except Exception as error:
                 logger.exception("could not send the games")
                 self._note(
                     "problem",
                     f"Could not send games ({type(error).__name__}): {SENDING_AGAIN_LATER}",
+                    waits_for="another try",
                 )
 
-    async def _send_round(self) -> None:
-        """Send every game not yet sent or withheld, recorded or fetched, and say how it went."""
+    def ask_for_another_round(self, reason: str) -> None:
+        """Ask for a round after a pause, as after a refused one, for a game no round has seen yet.
+
+        Nothing is asked for where no round sends anything: sending is off, or its setting refused.
+
+        Args:
+            reason: Why, for the status page, in words that "sending again later" may follow.
+        """
+        if self.setting_problem is None and self.repository:
+            self._note("problem", f"{reason}: {SENDING_AGAIN_LATER}", waits_for="another try")
+
+    async def _send_round(self, *, gives_way_to_a_game: bool) -> None:
+        """Send every game not yet sent or withheld, recorded or fetched, and say how it went.
+
+        Args:
+            gives_way_to_a_game: Whether to make no further copy once a game is running.
+        """
         if self.setting_problem is not None:
             self._note("problem", f"Nothing is sent: {self.setting_problem}")
             return
         if not self.repository:
             self._note("off", "Off: LEAGUEASYMODE_SEND_GAMES_TO is empty")
             return
-        await asyncio.to_thread(close_stale_recordings, self.recordings_directory, time.time())
+        left_open_reasons: list[str] = []
+        await asyncio.to_thread(
+            close_stale_recordings,
+            self.recordings_directory,
+            time.time(),
+            on_left_open=left_open_reasons.append,
+        )
         log_path = self.recordings_directory / SENT_LOG_NAME
         sent_log, unsent_recordings = await asyncio.to_thread(
             self._log_and_unsent_in, self.recordings_directory
@@ -363,17 +443,26 @@ class GameSender:
         ]
         token = await asyncio.to_thread(self.token_source)
         if token is None:
-            unsent_text = f" ({len(unsent)} not sent)" if unsent else ""
+            waiting_count = len(unsent) + len(left_open_reasons)
+            unsent_text = f" ({waiting_count} not sent)" if waiting_count else ""
             self._note(
-                "waiting", f"No GitHub token in the Keychain: games stay on this Mac{unsent_text}"
+                "waiting",
+                f"No GitHub token in the Keychain: games stay on this Mac{unsent_text}",
+                waits_for="a token" if waiting_count else None,
             )
             return
         sent_count = 0
         withheld_reasons: list[str] = []
         reports_now: list[str] = []
         try:
-            for recording_path, repository_folder, games_log in unsent:
+            for game_index, (recording_path, repository_folder, games_log) in enumerate(unsent):
+                if game_index > 0 and gives_way_to_a_game and self.is_game_running():
+                    break
                 stem = recording_stem(recording_path)
+                self._say_on_the_page(
+                    "waiting",
+                    f"Sending games to {self.repository}: {sent_count} of {len(unsent)} sent",
+                )
                 try:
                     await self._send_one(recording_path, repository_folder, token)
                 except WithheldError as reason:
@@ -398,12 +487,14 @@ class GameSender:
                 reports_now.append(relative_name)
                 await asyncio.to_thread(_write_sent_log, log_path, sent_log)
         except SendRefusedError as refusal:
-            self._note("problem", str(refusal))
+            self._note("problem", str(refusal), waits_for="another try")
             return
         self._note_round(
             sent_count,
             withheld_reasons,
             len(sent_log.sent) + len(missed_log.sent),
+            left_open_reasons,
+            held_back_count=len(unsent) - sent_count - len(withheld_reasons),
             report_count=len(reports_now),
         )
 
@@ -666,7 +757,9 @@ class GameSender:
         sent_count: int,
         withheld_reasons: list[str],
         total_sent: int,
+        left_open_reasons: list[str],
         *,
+        held_back_count: int = 0,
         report_count: int = 0,
     ) -> None:
         """Say how a round went.
@@ -675,10 +768,14 @@ class GameSender:
             sent_count: Games sent this round.
             withheld_reasons: Why each game withheld this round was.
             total_sent: Games sent in all.
+            left_open_reasons: Why each recording left open could not be closed: another round
+                follows for these.
+            held_back_count: Games not copied because the round gave way to a game, after whose end
+                another round follows.
             report_count: Crash and problem report files sent this round.
         """
         reports_text = f"; {report_count} report files sent" if report_count else ""
-        if sent_count == 0 and not withheld_reasons:
+        if sent_count == 0 and not withheld_reasons and not left_open_reasons:
             if report_count:
                 self._note("ok", f"No new games{reports_text}")
                 return
@@ -690,23 +787,65 @@ class GameSender:
             if withheld_reasons
             else ""
         )
-        self._note(
-            "problem" if withheld_reasons else "ok",
+        sent_text = (
             f"Sent {sent_count} {game_word} to {self.repository}; {total_sent} sent in all"
             + withheld_text
-            + reports_text,
+            + reports_text
+        )
+        waiting_texts = [
+            *([_left_open_text(left_open_reasons)] if left_open_reasons else []),
+            *([f"{held_back_count} still to go"] if held_back_count else []),
+        ]
+        if not waiting_texts:
+            self._note("problem" if withheld_reasons else "ok", sent_text)
+            return
+        has_done_anything = bool(sent_count or withheld_reasons or report_count)
+        said_texts = [*([sent_text] if has_done_anything else []), *waiting_texts]
+        self._note(
+            "problem" if withheld_reasons or left_open_reasons else "waiting",
+            f"{'; '.join(said_texts)}: {SENDING_AGAIN_LATER}",
+            waits_for="the game's end" if held_back_count else "another try",
         )
 
-    def _note(self, state: PartState, detail: str) -> None:
-        """Say how sending stands on the status page, and in the log.
+    def _note(self, state: PartState, detail: str, *, waits_for: WaitsFor | None = None) -> None:
+        """Say how a round ended, on the status page and in the log, and keep it.
+
+        Args:
+            state: The part's state.
+            detail: What to say.
+            waits_for: What the games it left wait for; None when no round should follow by itself.
+        """
+        logger.info("sending games: %s", detail)
+        self.last_round = FinishedRound(state, detail, waits_for)
+        self._say_on_the_page(state, detail)
+
+    def _say_on_the_page(self, state: PartState, detail: str) -> None:
+        """Say how sending stands, on the status page only.
 
         Args:
             state: The part's state.
             detail: What to say.
         """
-        logger.info("sending games: %s", detail)
         if self.status is not None:
             self.status.set_part("sending", state, detail)
+
+
+def _left_open_text(left_open_reasons: list[str]) -> str:
+    """Say how many recordings could not be closed, for the status page.
+
+    Args:
+        left_open_reasons: Why each could not, one or more.
+
+    Returns:
+        The words.
+    """
+    recordings_text = (
+        "1 recording is"
+        if len(left_open_reasons) == 1
+        else f"{len(left_open_reasons)} recordings are"
+    )
+    reasons_text = ", ".join(sorted(set(left_open_reasons)))
+    return f"{recordings_text} not closed yet ({reasons_text})"
 
 
 def _copy_path_in_repository(recording_path: Path, repository_folder: str) -> str:
@@ -750,17 +889,26 @@ async def _copy_to_send(recording_path: Path) -> bytes:
             logger.warning("withheld %s: %s", recording_path.name, error)
             raise WithheldError("could not be read") from error
         logger.warning("no copy of %s could be written: %s", recording_path.name, error)
-        reason = (
-            "the disk is full"
-            if error.errno in DISK_FULL_ERROR_NUMBERS
-            else f"{type(error).__name__}; the disk may be full"
-        )
         raise SendRefusedError(
-            f"Could not write a copy of a game ({reason}): {SENDING_AGAIN_LATER}"
+            f"Could not write a copy of a game ({_disk_refusal_text(error)}): {SENDING_AGAIN_LATER}"
         ) from error
     except Exception as error:
         logger.exception("withheld %s: it could not be read", recording_path.name)
         raise WithheldError("could not be read") from error
+
+
+def _disk_refusal_text(error: OSError) -> str:
+    """Say in a few words why the disk took no file, for the status page.
+
+    Args:
+        error: What writing the file raised.
+
+    Returns:
+        The words.
+    """
+    if error.errno in DISK_FULL_ERROR_NUMBERS:
+        return "the disk is full"
+    return f"{type(error).__name__}; the disk may be full"
 
 
 def _can_be_read(recording_path: Path) -> bool:

@@ -19,10 +19,12 @@ from leagueasymode.config import Settings
 from leagueasymode.engine_status import EngineStatus
 from leagueasymode.league_client import ClientCredentials
 from leagueasymode.missed_games import MissedGamesTimings
+from leagueasymode.recording.sending_retries import RETRY_TIMINGS, RetryTimings
 from local_servers import serve, unused_local_url
 from match_history_client import PlayedGame, StandInLeagueClient, history_identities, time_zone
 from test_engine_status import part_of
 from test_sender import REPOSITORY, TOKEN, FakeGitHub, write_games
+from test_sending_retries import GitHubThatRefuses, HandClock
 
 # The last game recorded before the app was closed, and three played since without it.
 RECORDED: Final = PlayedGame(
@@ -65,10 +67,14 @@ class RunningApp:
 
 
 @contextlib.asynccontextmanager
-async def running_app(settings: Settings) -> AsyncIterator[RunningApp]:
+async def running_app(
+    settings: Settings, retry_timings: RetryTimings = RETRY_TIMINGS
+) -> AsyncIterator[RunningApp]:
     announced: asyncio.Future[str] = asyncio.get_running_loop().create_future()
     stop_requested = asyncio.Event()
-    overlay_task = asyncio.create_task(run_overlay(settings, stop_requested, announced.set_result))
+    overlay_task = asyncio.create_task(
+        run_overlay(settings, stop_requested, announced.set_result, retry_timings=retry_timings)
+    )
     try:
         overlay_url = await asyncio.wait_for(announced, timeout=10)
         async with aiohttp.ClientSession() as session:
@@ -135,6 +141,28 @@ async def test_three_games_played_without_the_app_arrive_anonymized_and_only_onc
         assert part_of(second_status, "sending")[1].startswith("Nothing new to send; 4 sent")
         assert not [path for path in client.asked_paths if "/v1/games/" in path]
     assert json.loads((recordings / "sent-games.json").read_text())["sent"] == [RECORDED_NAME]
+
+
+async def test_the_games_missed_arrive_by_themselves_after_github_refused_some_rounds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The app opened at login, before the network is up: the rounds of the start and of the
+    # catch-up both fail, and neither a game nor a button brings another.
+    monkeypatch.setattr(cli, "MISSED_GAMES_TIMINGS", FAST_TIMINGS)
+    recordings = tmp_path / "recordings"
+    write_games(recordings, [RECORDED_NAME])
+    client = StandInLeagueClient([*reversed(MISSED), RECORDED])
+    github = GitHubThatRefuses(HandClock(), refusal_count=5)
+    fast_retries = RetryTimings(after_refusals_seconds=(0.02,), look_interval_seconds=0.01)
+    async with (
+        serve(client.application()) as client_url,
+        serve(github.application()) as github_url,
+    ):
+        settings = settings_for(tmp_path, client_url, github_url, records=True)
+        async with running_app(settings, fast_retries) as app:
+            await app.status_when(lambda status: "4 sent in all" in part_of(status, "sending")[1])
+    assert github.refusals_left == 0
+    assert set(github.taken) == {f"games/{RECORDED_NAME}-anonymized.jsonl.xz", *MISSED_COPIES}
 
 
 async def test_nothing_is_fetched_when_games_are_not_recorded(

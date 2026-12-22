@@ -88,7 +88,7 @@ class SwitchedGame(GameApiClient):
 
     async def fetch_all_game_data(self) -> JsonValue | None:
         self.last_no_answer = NoAnswer(
-            "no game", is_problem=False, is_nothing_there=not self.is_loading
+            "no game", is_problem=False, is_nothing_listening=not self.is_loading
         )
         return all_game_data(60.0) if self.is_running else None
 

@@ -60,10 +60,10 @@ async def test_nothing_is_there_only_when_nothing_listens_on_the_games_port() ->
         async with serve(game_application(loading_error)) as base_url:
             loading_game = GameApiClient(session, base_url, tls_context=None)
             await loading_game.fetch_all_game_data()
-    assert no_game.last_no_answer is not None and no_game.last_no_answer.is_nothing_there
+    assert no_game.last_no_answer is not None and no_game.last_no_answer.is_nothing_listening
     assert loading_game.last_no_answer is not None
-    assert not loading_game.last_no_answer.is_nothing_there
-    assert not no_answer_of(TimeoutError()).is_nothing_there
+    assert not loading_game.last_no_answer.is_nothing_listening
+    assert not no_answer_of(TimeoutError()).is_nothing_listening
 
 
 async def test_an_answer_that_is_not_json_is_no_answer() -> None:

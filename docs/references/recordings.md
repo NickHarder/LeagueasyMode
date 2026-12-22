@@ -16,6 +16,8 @@ sources:
     resource: ../../src/leagueasymode/recording/anonymize.py
   - id: sender
     resource: ../../src/leagueasymode/recording/sender.py
+  - id: sending-retries
+    resource: ../../src/leagueasymode/recording/sending_retries.py
   - id: resend
     resource: ../../src/leagueasymode/recording/resend.py
   - id: missed-games
@@ -334,13 +336,43 @@ withholds nothing: the round stops, the status page says "Could not write a copy
 is full)", and the next round tries again. An engine asked to stop gives up the copy it is making at
 the next line, and sends that game when it starts again. Only GitHub's 422 for a file already there
 counts as sent; every other refusal is said as it is, and tried again. `sent-games.json` beside the
-recordings lists what was sent, what was withheld and by which build. A recording stays open after its game
+recordings lists what was sent, what was withheld and by which build.
+
+A round that failed is followed by another by itself while the engine runs, so an app opened before
+the network is up sends its games once it is:[^sending-retries]
+
+| How the last round ended | The next one starts |
+|---|---|
+| The network, GitHub or the disk refused | After 1 minute, then 5, then 15, then every 30, until one goes through |
+| No GitHub token, and games wait | After 30 minutes, and every 30 after that |
+| A game began, and the round gave way to it | Once that game is over |
+| Nothing is left to send, or only withheld games | Not by itself |
+| Sending is turned off, or its setting is refused | Not by itself |
+
+A round for any other reason (a new game, the button, a problem report) counts, and the pauses
+start anew after it. None is started this way while a game is running, since making a copy takes
+seconds of one core: one that is due then starts once the game is over. For the same reason every
+round the engine starts by itself, also at its own start and after a game, stops between two copies
+once a game is running, and says how many are "still to go"; "Send games now" goes on through a
+game. A game runs for this while anything answers on its port: also one that loads, is slow, or
+answers what the engine cannot read. Where the status page's line
+says that the games are sent again later, it says when: "trying again in 5 minutes", "trying again
+once the game is over". A Mac that wakes up starts the pauses anew: the first round comes a minute
+later, once its network is likely back, and not at the moment of waking, when it is not. While a
+round sends, the line counts: "Sending games to …: 12 of 47 sent".
+
+A recording stays open after its game
 until the client gives the match timeline, up to ten minutes; an app quit or updated in that
 time left it open, so it never counted as finished, and none of the owner's ARAM and Swiftplay
 games was sent (the problem report of 2026-10-29: "Nothing new to send", none withheld). Each
 round now first closes a recording that no engine holds and that was left untouched for 20 minutes:
 its whole lines kept, a last line saying it was closed later, and compressed
-(`close_stale_recordings`). A problem report lists
+(`close_stale_recordings`). One the disk has no room to close is a refusal of the disk's, tried
+again like the others: "1 recording is not closed yet (the disk is full): trying again in 1 minute".
+So is one that no engine holds but was touched within those 20 minutes, which is what a recorder
+that stopped on an error leaves, on a full disk for one; no round follows such a recording as it
+follows a finished one, so the error asks for one itself. A file that is no recording is passed over.
+A problem report lists
 the recordings' folder, by file name, size and time. The status page's "Sending games" says what happened.
 
 It needs a GitHub token that may write to that repository, once:
@@ -352,13 +384,14 @@ It needs a GitHub token that may write to that repository, once:
    without an end, and note the day.
 3. Keep it in the Keychain: in Terminal, `security add-generic-password -s LeagueasyMode-GitHub -a
    recordings -w`, which asks for the token twice and keeps it out of the shell's history.
-4. Restart the app: the games already recorded go first.
+4. Restart the app, or press "Send games now" on the status page: the games already recorded go
+   first. Without either they go within half an hour, once no game is running.
 
 When the token ends, GitHub refuses every game: they stay on the Mac, and only the status page
 ("Status" in the menu) says so, as "GitHub refused the token (401)". A problem report does not arrive
 either, for it goes the same way. Make a new token as in step 2 and put it in the old one's place with
-`security add-generic-password -U -s LeagueasyMode-GitHub -a recordings -w`; the next round sends
-every game that waited.
+`security add-generic-password -U -s LeagueasyMode-GitHub -a recordings -w`; the next round,
+within half an hour unless a game is running, sends every game that waited.
 
 A recording the engine stopped in the middle of, which stays plain without its end, is compressed
 when the engine starts again and sent like the others; the reader skips its last line if a crash
@@ -439,6 +472,7 @@ in the middle.
 [^riot-tls]: `src/leagueasymode/riot_tls.py`
 [^anonymize]: `src/leagueasymode/recording/anonymize.py`
 [^sender]: `src/leagueasymode/recording/sender.py`
+[^sending-retries]: `src/leagueasymode/recording/sending_retries.py`
 [^resend]: `src/leagueasymode/recording/resend.py`
 [^missed-games]: `src/leagueasymode/missed_games.py`
 [^writer]: `src/leagueasymode/recording/writer.py`
