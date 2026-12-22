@@ -1,4 +1,8 @@
 import dataclasses
+import gc
+import weakref
+from collections.abc import Callable
+from functools import partial
 from typing import Final
 
 import pytest
@@ -6,14 +10,17 @@ from pydantic import JsonValue
 
 from data_dragon_fixtures import fixture_patch_stats
 from game_payloads import DEFAULT_PLAYERS, PlayerSeed, all_game_data, player_payload
+from leagueasymode.data_dragon import PatchStats
 from leagueasymode.engine import compute_overlay_state
 from leagueasymode.game_state import ScoreboardPlayer
-from leagueasymode.inference.build_path import next_item
+from leagueasymode.inference import build_path
+from leagueasymode.inference.build_path import BUILD_RULES, BuildRules, next_item
 from leagueasymode.inference.callouts import CalloutTracker
 from leagueasymode.overlay_state import GoldEstimate, NextItemEstimate, OverlayState, PlayerCard
 from leagueasymode.patch_data import CatalogItem, ItemCatalog
 from leagueasymode.player_intel import PlayerRecord, RecentGame
 
+PATCH_STATS: Final = fixture_patch_stats()
 LONG_SWORD: Final = (1036, "Long Sword", 350)
 BF_SWORD: Final = (1038, "B. F. Sword", 1300)
 SERRATED_DIRK: Final = (3134, "Serrated Dirk", 1100)
@@ -184,6 +191,132 @@ def test_without_gold_there_is_no_chance_or_time() -> None:
 
 def test_without_the_catalog_there_is_no_next_item() -> None:
     assert next_item(player("Zed"), None, fixture_patch_stats(), game_time_seconds=900.0) is None
+
+
+def fresh_catalog() -> ItemCatalog:
+    return ItemCatalog(list(CATALOG.items_by_id.values()))
+
+
+class CountingCatalog(ItemCatalog):
+    """A catalog that counts how often an item of it is looked at to see if it is a finished one."""
+
+    def __init__(self, items: list[CatalogItem]) -> None:
+        super().__init__(items)
+        self.finished_checks = 0
+
+    def is_finished(self, item_id: int) -> bool:
+        self.finished_checks += 1
+        return super().is_finished(item_id)
+
+
+def test_the_catalog_is_searched_only_when_what_a_player_holds_changes() -> None:
+    # The search was 86% of the engine's time on a recorded game (review of 2026-12-22, S12).
+    catalog = CountingCatalog(list(CATALOG.items_by_id.values()))
+    gold = GoldEstimate(source="estimate", total_gold=6100, unspent_gold=1100, band_gold=256)
+    first = next_item(
+        player("Caitlyn", BF_SWORD), catalog, fixture_patch_stats(), game_time_seconds=900.0
+    )
+    checks_of_one_search = catalog.finished_checks
+    assert 0 < checks_of_one_search <= len(catalog.items_by_id)
+    later = next_item(
+        player("Caitlyn", BF_SWORD),
+        catalog,
+        fixture_patch_stats(),
+        gold=gold,
+        game_time_seconds=901.0,
+    )
+    assert catalog.finished_checks == checks_of_one_search
+    assert first is not None
+    assert later is not None
+    # The gold and the clock are not part of the search: the chance to afford it is new each time.
+    assert (first.item_id, first.likelihood) == (later.item_id, later.likelihood)
+    assert (first.chance_to_afford, later.chance_to_afford is None) == (None, False)
+    next_item(
+        player("Caitlyn", BF_SWORD, LONG_SWORD),
+        catalog,
+        fixture_patch_stats(),
+        game_time_seconds=902.0,
+    )
+    assert catalog.finished_checks == 2 * checks_of_one_search
+
+
+def test_an_answer_is_remembered_for_its_own_question_only() -> None:
+    # Each question differs from the first in one of the things the answer follows from.
+    built_deathcaps = record_of(222, [(3089,), (3089,), (3089, 3068)])
+    built_aegis = record_of(222, [(3068,)])
+    questions: list[Callable[[ItemCatalog], NextItemEstimate | None]] = [
+        partial(ask_next_item, "Caitlyn", ()),
+        partial(ask_next_item, "Caitlyn", (BF_SWORD,)),
+        partial(ask_next_item, "Caitlyn", (BF_SWORD, BF_SWORD)),
+        partial(ask_next_item, "Zed", ()),
+        partial(ask_next_item, "Caitlyn", (), record=built_deathcaps),
+        partial(ask_next_item, "Caitlyn", (), record=built_aegis),
+        partial(ask_next_item, "Caitlyn", (), record=built_deathcaps, champion_id=222),
+        partial(ask_next_item, "Caitlyn", (), rules=BuildRules(sharpness=1.0)),
+        partial(ask_next_item, "Caitlyn", (), patch_stats=None),
+    ]
+    shared_catalog = fresh_catalog()
+    answers = [question(shared_catalog) for question in questions]
+    assert answers == [question(fresh_catalog()) for question in questions]
+    assert answers == [question(shared_catalog) for question in questions]
+    # And each is another answer, but for the second B. F. Sword, which no recipe has a use for.
+    assert len({repr(answer) for answer in answers}) == len(questions) - 1
+
+
+def ask_next_item(
+    champion_name: str,
+    items: tuple[tuple[int, str, int], ...],
+    catalog: ItemCatalog,
+    *,
+    patch_stats: PatchStats | None = PATCH_STATS,
+    record: PlayerRecord | None = None,
+    champion_id: int = 0,
+    rules: BuildRules = BUILD_RULES,
+) -> NextItemEstimate | None:
+    return next_item(
+        player(champion_name, *items),
+        catalog,
+        patch_stats,
+        record=record,
+        champion_id=champion_id,
+        game_time_seconds=900.0,
+        rules=rules,
+    )
+
+
+def test_the_remembered_answers_never_grow_past_their_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(build_path, "REMEMBERED_ANSWER_COUNT", 3)
+    catalog = CountingCatalog(list(CATALOG.items_by_id.values()))
+    inventories = [(BF_SWORD,) * count for count in range(4)]
+    first_answers = [ask_next_item("Caitlyn", items, catalog) for items in inventories]
+    checks_of_four_searches = catalog.finished_checks
+    # The fourth inventory was one too many, so the first is searched for again, and answered alike.
+    assert ask_next_item("Caitlyn", inventories[3], catalog) == first_answers[3]
+    assert catalog.finished_checks == checks_of_four_searches
+    assert ask_next_item("Caitlyn", inventories[0], catalog) == first_answers[0]
+    assert catalog.finished_checks == checks_of_four_searches * 5 / 4
+
+
+def test_what_is_kept_of_a_catalog_goes_with_it() -> None:
+    # The engine loads a catalog for each game: one kept after its game would never be let go.
+    catalog = fresh_catalog()
+    assert ask_next_item("Caitlyn", (BF_SWORD,), catalog) is not None
+    catalog_reference = weakref.ref(catalog)
+    del catalog
+    gc.collect()
+    assert catalog_reference() is None
+
+
+def test_an_item_the_game_counts_as_none_is_not_held() -> None:
+    caitlyn = player("Caitlyn", BF_SWORD)
+    without_it = caitlyn.model_copy(
+        update={"items": [item.model_copy(update={"count": 0}) for item in caitlyn.items]}
+    )
+    estimate = next_item(without_it, CATALOG, fixture_patch_stats(), game_time_seconds=900.0)
+    assert estimate is not None
+    assert estimate.remaining_gold == CATALOG.total_price(estimate.item_id)
 
 
 def test_the_overlay_shows_each_players_next_item() -> None:
