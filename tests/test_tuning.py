@@ -2,18 +2,25 @@
 
 import json
 from pathlib import Path
+from typing import Final
 
 import pytest
+from pydantic import JsonValue
 
 from game_payloads import CHAMPION_IDS, all_game_data, puuid_of
 from leagueasymode.cli import main
 from leagueasymode.engine import compute_overlay_state
 from leagueasymode.engine_status import StatusBoard
 from leagueasymode.inference.callouts import CalloutRules
+from leagueasymode.inference.experience import ExperienceRules, SwiftplayExperienceRules
+from leagueasymode.inference.gold import GoldRules, SwiftplayGoldRules
 from leagueasymode.inference.intel import IntelRules
 from leagueasymode.inference.objectives import DragonRules
 from leagueasymode.player_intel import GamePlayerRecord, PlayerRecord, recent_games_of
+from leagueasymode.scoring import read_recorded_game
 from leagueasymode.tuning import Tuning, changed_values, load_tuning, note_tuning, write_tuning
+from recorded_games import players_at, write_scored_recording
+from test_engine_gaps import ScriptedGame, engine_on
 from test_player_intel import ZED, zed_history
 
 
@@ -152,3 +159,66 @@ def test_a_file_that_changes_one_swiftplay_value_keeps_swiftplays_others(tmp_pat
     assert tuning.swiftplay_experience.band_width_scale == pytest.approx(1.5)
     assert tuning.swiftplay_experience.starting_level == 3
     assert changed_values(tuning) == ["swiftplay_experience.band_width_scale"]
+
+
+PLAYERS_AT_LEVEL_3: Final = players_at(are_positions_given=True, level=3)
+# Each part's numbers so far from the set ones that an estimate that reads them cannot miss it.
+RICH_START_GOLD: Final = 9000.0
+FAST_RATES: Final = ((1, 60.0),)
+CHANGED_TUNINGS: Final = {
+    "CLASSIC": Tuning(
+        gold=GoldRules(starting_gold=RICH_START_GOLD),
+        experience=ExperienceRules(top_rates=FAST_RATES),
+    ),
+    "SWIFTPLAY": Tuning(
+        swiftplay_gold=SwiftplayGoldRules(starting_gold=RICH_START_GOLD),
+        swiftplay_experience=SwiftplayExperienceRules(top_rates=FAST_RATES),
+    ),
+}
+
+
+@pytest.mark.parametrize("game_mode", ["CLASSIC", "SWIFTPLAY"])
+@pytest.mark.parametrize("changed_mode", ["CLASSIC", "SWIFTPLAY"])
+async def test_the_engine_estimates_each_mode_with_that_modes_numbers(
+    game_mode: str, changed_mode: str
+) -> None:
+    async def darius_with(tuning: Tuning) -> tuple[int, int]:
+        answers: list[JsonValue | None] = [
+            all_game_data(seconds, players=PLAYERS_AT_LEVEL_3, game_mode=game_mode)
+            for seconds in (60.0, 75.0)
+        ]
+        engine = await engine_on(ScriptedGame(answers), tuning)
+        await engine._take_one_answer()
+        darius = next(
+            card for card in engine.current_state.players if card.champion_name == "Darius"
+        )
+        assert darius.gold is not None and darius.level_estimate is not None
+        return darius.gold.total_gold, darius.level_estimate.experience
+
+    set_gold, set_experience = await darius_with(Tuning())
+    gold, experience = await darius_with(CHANGED_TUNINGS[changed_mode])
+    assert (gold > set_gold + 5000) == (game_mode == changed_mode)
+    assert (experience > set_experience) == (game_mode == changed_mode)
+
+
+@pytest.mark.parametrize("game_mode", ["CLASSIC", "SWIFTPLAY"])
+@pytest.mark.parametrize("changed_mode", ["CLASSIC", "SWIFTPLAY"])
+def test_the_harness_scores_each_mode_with_that_modes_numbers(
+    tmp_path: Path, game_mode: str, changed_mode: str
+) -> None:
+    recording = write_scored_recording(
+        tmp_path, PLAYERS_AT_LEVEL_3, game_mode=game_mode, last_minute=2
+    )
+
+    def darius_with(tuning: Tuning) -> tuple[int, int]:
+        game = read_recorded_game(recording, tuning)
+        darius = ("CHAOS", "darius")
+        return (
+            game.minute_gold_estimates[2][darius].total_gold,
+            game.minute_level_estimates[2][darius].experience,
+        )
+
+    set_gold, set_experience = darius_with(Tuning())
+    gold, experience = darius_with(CHANGED_TUNINGS[changed_mode])
+    assert (gold > set_gold + 5000) == (game_mode == changed_mode)
+    assert (experience > set_experience) == (game_mode == changed_mode)

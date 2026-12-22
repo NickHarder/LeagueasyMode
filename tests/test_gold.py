@@ -50,6 +50,8 @@ JUNGLE_PET: Final = (1101, "Scorchclaw Pup", 450)
 GIVEN_BOOTS: Final = (2422, "Slightly Magical Footwear", 300)
 PLAIN_BOOTS: Final = (1001, "Boots", 300)
 BERSERKERS_GREAVES: Final = (3006, "Berserker's Greaves", 1100)
+MANAMUNE: Final = (3004, "Manamune", 2900)
+MURAMANA: Final = (3042, "Muramana", 2900)
 GIVEN_BISCUIT: Final = (2010, "Total Biscuit of Everlasting Will", 50)
 CATALOG: Final = ItemCatalog(
     [
@@ -99,6 +101,14 @@ CATALOG: Final = ItemCatalog(
                     "name": "Health Potion",
                     "priceTotal": 50,
                     "categories": ["Consumable"],
+                },
+                {"id": 3004, "name": "Manamune", "priceTotal": 2900, "to": [3042]},
+                {
+                    "id": 3042,
+                    "name": "Muramana",
+                    "priceTotal": 2900,
+                    "from": [3004],
+                    "inStore": False,
                 },
                 {"id": 3865, "name": "World Atlas", "priceTotal": 400, "to": [3866]},
                 # The later stages are worth what World Atlas cost, whatever the catalog says.
@@ -664,6 +674,17 @@ def test_what_a_rune_gives_was_not_paid_for() -> None:
     assert with_greaves[AHRI].total_gold == 1004
 
 
+def test_an_item_that_grows_into_one_no_shop_sells_was_paid_for() -> None:
+    # Muramana is in no shop, as what a rune gives is not, but the Manamune it grew from was bought.
+    tracker = GoldTracker(UP_TO_DATE_ITEMS)
+    with_manamune = players_with(Darius={"items": (MANAMUNE,)})
+    with_muramana = players_with(Darius={"items": (MURAMANA,)})
+    before = tracker.update(snapshot_at(1500.0, players=with_manamune), CATALOG)[DARIUS]
+    after = tracker.update(snapshot_at(1501.0, players=with_muramana), CATALOG)[DARIUS]
+    assert after.total_gold == pytest.approx(before.total_gold, abs=5)
+    assert after.unspent_gold == pytest.approx(before.unspent_gold, abs=5)
+
+
 def test_a_given_biscuit_eaten_leaves_the_gold_as_it_was() -> None:
     tracker = GoldTracker()
     with_biscuit = players_with(Ahri={"items": (GIVEN_BISCUIT,)})
@@ -671,6 +692,15 @@ def test_a_given_biscuit_eaten_leaves_the_gold_as_it_was() -> None:
     tracker.update(snapshot_at(201.0, players=with_biscuit, current_gold=300.0), CATALOG)
     ahri = tracker.update(snapshot_at(202.0, current_gold=300.0), CATALOG)[AHRI]
     assert ahri.total_gold == 300
+
+
+def test_what_was_given_an_enemy_and_then_vanished_was_neither_bought_nor_sold() -> None:
+    tracker = GoldTracker(UP_TO_DATE_ITEMS)
+    with_boots = players_with(Zed={"items": (GIVEN_BOOTS,)})
+    before = tracker.update(snapshot_at(720.0), CATALOG)[ZED]
+    tracker.update(snapshot_at(721.0, players=with_boots), CATALOG)
+    after = tracker.update(snapshot_at(780.0), CATALOG)[ZED]
+    assert after.unspent_gold - before.unspent_gold == after.total_gold - before.total_gold
 
 
 def test_your_own_gold_spent_on_what_never_shows_stays_earned() -> None:
