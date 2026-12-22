@@ -310,8 +310,8 @@ def test_an_outer_turret_pays_its_takers_its_plates_too_until_they_fall() -> Non
         return feed_gold(snapshot_at(1500.0, events=[game_start_event(), turret]))
 
     early, late = top_outer_at(600.0), top_outer_at(1200.0)
-    assert early[DARIUS].objective_gold == 50.0 + 350.0
-    assert early[VI_JUNGLER].objective_gold == 50.0 + 350.0
+    assert early[DARIUS].objective_gold == 50.0 + 300.0
+    assert early[VI_JUNGLER].objective_gold == 50.0 + 300.0
     assert early[ZED].objective_gold == 50.0
     assert GAREN not in early
     assert late[DARIUS].objective_gold == 50.0 + 125.0
@@ -323,7 +323,7 @@ def test_a_turret_named_as_the_game_names_it_pays_too() -> None:
         1, 600.0, "Turret_TOrder_L2_P3_1509986696_0", "Top Dog", ["Gank Plz"]
     )
     gold = feed_gold(snapshot_at(610.0, events=[game_start_event(), outer_top]))
-    assert gold[DARIUS].objective_gold == 50.0 + 350.0
+    assert gold[DARIUS].objective_gold == 50.0 + 300.0
     assert gold[ZED].objective_gold == 50.0
 
 
@@ -336,9 +336,17 @@ def test_inner_turrets_inhibitors_and_baron_pay_their_own_amounts() -> None:
         dragon_kill_event(4, 2300.0, "Jungle Diff", "Elder"),
     ]
     gold = feed_gold(snapshot_at(2310.0, events=events))
-    assert gold[AHRI].objective_gold == 25.0 + 500.0 + 150.0 + 150.0 + 150.0
+    assert gold[AHRI].objective_gold == 25.0 + 500.0 + 35.0 + 150.0 + 150.0
     assert gold[GAREN].objective_gold == 25.0 + 150.0 + 150.0
     assert DARIUS not in gold
+
+
+@pytest.mark.parametrize("role", ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"])
+def test_no_role_earns_more_unseen_from_25_minutes_on_than_before(role: str) -> None:
+    # Over the past games the scoreboard and the feed miss less from then on, not more.
+    before = unseen_role_gold(role, 1500.0) - unseen_role_gold(role, 1200.0)
+    after = unseen_role_gold(role, 1800.0) - unseen_role_gold(role, 1500.0)
+    assert after <= before
 
 
 def test_a_dragon_but_the_elder_pays_nobody() -> None:

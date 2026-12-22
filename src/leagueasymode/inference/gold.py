@@ -129,20 +129,25 @@ class GoldRules(BaseModel):
     # The assisters share half of what the kill is worth without the bounty: over 41,000 assists of
     # the past games, a victim who keeps dying takes half of their loss off it.
     assist_share: float = 0.5
-    # (tier, gold to each of the destroying team, gold shared by the champions that took it).
+    # (tier, gold to each of the destroying team, gold shared by the champions that took it). The
+    # shares of the inner and the inhibitor turret, and of an outer one without plates, are not
+    # confirmed: in the minute one falls, the past games show about 330, 315 and 160 shared. Paid
+    # so, though, each player's gold was no better and the teams' lead was worse.
     turret_gold: tuple[tuple[str, float, float], ...] = (
-        ("outer", 50.0, 700.0),
+        ("outer", 50.0, 600.0),
         ("inner", 25.0, 500.0),
         ("inhibitor", 25.0, 400.0),
         ("nexus", 50.0, 0.0),
     )
     # An outer turret's plates, 120 gold each, fall at 14:00. The feed never shows one taken, and
-    # who takes the turret has mostly taken them, so until then they are in its shared gold.
+    # who takes the turret has mostly taken them, so until then they are in its shared gold: what
+    # its takers have more than others by then, 602 give or take 23 over the past games.
     plates_fall_at_seconds: float = 840.0
     outer_turret_shared_gold_without_plates: float = 250.0
-    # Gold shared by the champions that take an inhibitor, and Baron's and the Elder Dragon's to
-    # each of the team that kills it. No other epic monster pays gold.
-    inhibitor_gold: float = 150.0
+    # Gold shared by the champions that take an inhibitor, 35 give or take 7 over 1,659 of the past
+    # games', and Baron's and the Elder Dragon's to each of the team that kills it. No other epic
+    # monster pays gold.
+    inhibitor_gold: float = 35.0
     baron_gold: float = 150.0
     elder_dragon_gold: float = 150.0
     # What World Atlas cost, and so each item it grows into, when the catalog does not say.
@@ -173,11 +178,11 @@ class GoldRules(BaseModel):
     # What each role earns that neither the scoreboard nor the feed shows, in gold a second, by
     # the match timelines: the support's item, the plates of turrets that did not fall, and the
     # roles' quests. The bottom laner's is seen the most: about 450 between 11:00 and 15:00.
-    top_unseen_rates: GoldRates = ((300.0, 0.3), (900.0, 0.2), (1200.0, 0.05))
-    jungle_unseen_rates: GoldRates = ((75.0, 0.07), (300.0, 0.43))
-    middle_unseen_rates: GoldRates = ((300.0, 0.25), (480.0, 0.3), (900.0, 0.0))
-    bottom_unseen_rates: GoldRates = ((300.0, 0.12), (660.0, 1.9), (900.0, 0.75), (1500.0, 1.15))
-    support_unseen_rates: GoldRates = ((75.0, 0.7), (480.0, 1.1), (900.0, 0.95), (1500.0, 1.2))
+    top_unseen_rates: GoldRates = ((300.0, 0.3), (900.0, 0.2), (1200.0, 0.0))
+    jungle_unseen_rates: GoldRates = ((75.0, 0.07), (300.0, 0.35), (1500.0, 0.05))
+    middle_unseen_rates: GoldRates = ((300.0, 0.1), (480.0, 0.25), (900.0, 0.0))
+    bottom_unseen_rates: GoldRates = ((300.0, 0.05), (660.0, 1.9), (900.0, 0.7))
+    support_unseen_rates: GoldRates = ((75.0, 0.7), (480.0, 1.2), (900.0, 0.9), (1500.0, 0.75))
     # How far the model is off by a moment, as a standard deviation in gold for each second since
     # the first: 140 at 10:00, 230 at 15:00, 330 at 20:00 and 420 at 25:00 over the past games. An
     # enemy jungler's farm is unsure besides.
