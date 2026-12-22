@@ -99,6 +99,63 @@ def test_unseen_for_long_only_the_roles_habits_remain() -> None:
     assert caitlyn.regions[0].region == "bot_lane"
 
 
+def test_once_the_lanes_open_a_player_leaves_the_lane_they_began_in() -> None:
+    # In 693 past games' timelines, a bottom laner is in the bottom lane for 72% of the first
+    # 14 minutes, and after 21:00 more often in the middle one than there.
+    clue = [at_point("chaos_fountain", 100.0)]
+    laning = estimate("Caitlyn", "BOTTOM", clue, 780.0)
+    late = estimate("Caitlyn", "BOTTOM", clue, 1800.0)
+    assert (laning.regions[0].region, late.regions[0].region) == ("bot_lane", "mid_lane")
+    assert laning.away_chance < 0.35
+    assert late.away_chance > 0.8
+
+
+def test_a_region_weighs_the_same_however_many_points_the_map_gives_it() -> None:
+    # With the whole map in reach, the chance of a region is the share of time spent there.
+    chances = point_chances(
+        "ORDER",
+        "TOP",
+        [at_point("order_fountain", 100.0)],
+        move_speed=MOVE_SPEED,
+        game_time_seconds=700.0,
+    )
+    in_top_lane = sum(
+        chance for name, chance in chances.items() if RIFT_MAP.points[name].region == "top_lane"
+    )
+    assert in_top_lane == pytest.approx(0.755, abs=0.005)
+
+
+def at_fountain(game_time_seconds: float) -> PositionClue:
+    return PositionClue(
+        kind="fountain",
+        game_time_seconds=game_time_seconds,
+        place="in base",
+        point_name="chaos_fountain",
+        region="chaos_base",
+    )
+
+
+def test_out_of_base_they_run_ahead_of_their_walk() -> None:
+    walk_units = RIFT_MAP.distance("chaos_fountain", "chaos_mid_outer_turret")
+    seconds = (walk_units - 2500.0) / MOVE_SPEED
+    from_base, from_a_turret = (
+        point_chances(
+            "CHAOS",
+            "MIDDLE",
+            [clue],
+            move_speed=MOVE_SPEED,
+            game_time_seconds=600.0 + seconds,
+        )
+        for clue in (at_fountain(600.0), at_point("chaos_fountain", 600.0))
+    )
+    assert from_base.get("chaos_mid_outer_turret", 0.0) > 0.0
+    assert "chaos_mid_outer_turret" not in from_a_turret
+    # The soonest to a lane counts it too.
+    zed = estimate("Zed", "MIDDLE", [at_fountain(600.0)], 605.0)
+    walk_to_mid = RIFT_MAP.distance("chaos_fountain", "mid_center")
+    assert zed.reach_mid_seconds == pytest.approx((walk_to_mid - 3000.0) / MOVE_SPEED - 5.0)
+
+
 @pytest.mark.parametrize("role", ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY", ""])
 @pytest.mark.parametrize("champion_name", ["Zed", "Ahri"])
 def test_a_chance_is_never_below_0_or_above_1(champion_name: str, role: str) -> None:

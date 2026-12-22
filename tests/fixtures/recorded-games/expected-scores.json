@@ -21,13 +21,13 @@
   [
    "positions (likeliest region)",
    16,
-   0.375,
+   0.25,
    "share_correct"
   ],
   [
    "positions (chance on the truth)",
    16,
-   0.22191909097145612,
+   0.24694137218583923,
    "mean_chance"
   ],
   [
