@@ -105,9 +105,15 @@ def usual_gold(minute: int) -> tuple[GoldEstimate, ...]:
 
 
 def game_timeline(
-    gold_off_by: int = 0, events_by_minute: dict[int, list[JsonValue]] | None = None
+    gold_off_by: int = 0,
+    events_by_minute: dict[int, list[JsonValue]] | None = None,
+    enemy_gold_off_by: int = 0,
 ) -> JsonValue:
-    """A timeline in which every player has earned and holds what is usual."""
+    """A timeline in which every player has earned and holds what is usual, or as much more as said:
+    every player, and every enemy besides."""
+    more_gold = [
+        gold_off_by + (enemy_gold_off_by if seed.team == "CHAOS" else 0) for seed in DEFAULT_PLAYERS
+    ]
     return {
         "frameInterval": 60000,
         "frames": [
@@ -116,8 +122,8 @@ def game_timeline(
                 "participantFrames": {
                     str(index + 1): {
                         "participantId": index + 1,
-                        "currentGold": usual_gold(minute)[index].unspent_gold + gold_off_by,
-                        "totalGold": usual_gold(minute)[index].total_gold + gold_off_by,
+                        "currentGold": usual_gold(minute)[index].unspent_gold + more_gold[index],
+                        "totalGold": usual_gold(minute)[index].total_gold + more_gold[index],
                         "level": 1,
                         "xp": 0,
                         "minionsKilled": 0,

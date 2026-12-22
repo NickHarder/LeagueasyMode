@@ -60,6 +60,23 @@ def test_each_estimator_shows_its_last_game_its_average_and_where_it_is_heading(
     ]
 
 
+def test_a_lean_gets_better_as_it_nears_none() -> None:
+    history = [
+        GameAccuracy(
+            recording_name=f"game-{index}.jsonl.xz",
+            game_id=None,
+            game_version=None,
+            scored_at=SCORED_AT,
+            scores=(EstimatorScore("gold lead lean", 30, lean, "mean_signed_error_gold"),),
+        )
+        for index, lean in enumerate([-900.0, -900.0, -900.0, -100.0, -100.0, -100.0])
+    ]
+    assert history_lines(history) == [
+        "gold lead lean: last game -100 gold toward your team; 6 games -500 gold toward your team; "
+        "better"
+    ]
+
+
 def test_the_average_weighs_each_game_by_its_samples() -> None:
     small = GameAccuracy(
         recording_name="game-1.jsonl.xz",

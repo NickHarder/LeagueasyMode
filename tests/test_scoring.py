@@ -45,6 +45,7 @@ from leagueasymode.scoring import (
     score_experience,
     score_fights,
     score_gold,
+    score_gold_lead,
     score_jungle_habits,
     score_jungle_path,
     score_map,
@@ -197,6 +198,55 @@ def test_gold_off_by_more_than_the_band_is_scored_as_outside_it(tmp_path: Path) 
     # What the enemies hold is less sure, so its band holds 100 gold more often.
     assert unspent_band.value > band.value
     assert earned.describe() == "gold earned: 135 player-minutes, 100 gold off on average"
+
+
+def test_the_teams_gold_lead_is_scored_with_the_way_it_leans(tmp_path: Path) -> None:
+    # Each enemy has earned 100 more than the estimate says, so your team seems 500 better off.
+    recording = write_scored_recording(
+        tmp_path, DEFAULT_PLAYERS, timeline=game_timeline(enemy_gold_off_by=100)
+    )
+    lean, band, side = score_gold_lead(read_recorded_game(recording))
+    assert (lean.estimator, lean.sample_count) == ("gold lead lean", 15)
+    assert lean.value == pytest.approx(500.0)
+    assert lean.describe() == ("gold lead lean: 15 minutes, +500 gold toward your team on average")
+    # The lead's band grows with the clock, and passes 500 gold on the way.
+    assert (band.estimator, band.measure) == ("gold lead band", "share_within_band")
+    assert 0.0 < band.value < 1.0
+    # Your gold stands still in the built game, so your team is behind, as the estimate says.
+    assert (side.estimator, side.value) == ("gold lead side", 1.0)
+
+
+def test_a_gold_lead_estimated_for_the_wrong_side_is_scored_as_wrong(tmp_path: Path) -> None:
+    # Each enemy has earned 400 less than the estimate says: your team is ahead, unseen.
+    recording = write_scored_recording(
+        tmp_path, DEFAULT_PLAYERS, timeline=game_timeline(enemy_gold_off_by=-400)
+    )
+    lean, _, side = score_gold_lead(read_recorded_game(recording))
+    assert lean.value == pytest.approx(-2000.0)
+    assert side.value == 0.0
+
+
+def test_gold_off_alike_on_both_teams_is_no_error_of_the_lead(tmp_path: Path) -> None:
+    recording = write_scored_recording(
+        tmp_path, DEFAULT_PLAYERS, timeline=game_timeline(gold_off_by=5000)
+    )
+    lean, band, side = score_gold_lead(read_recorded_game(recording))
+    assert (lean.value, band.value, side.value) == (0.0, 1.0, 1.0)
+
+
+def test_a_game_whose_players_are_not_all_known_scores_no_gold_lead(tmp_path: Path) -> None:
+    # A lead missing a player is off by their whole gold.
+    details = game_details({seed.champion_name: seed.position for seed in DEFAULT_PLAYERS})
+    assert isinstance(details, dict) and isinstance(details["participants"], list)
+    recording = write_scored_recording(
+        tmp_path,
+        DEFAULT_PLAYERS,
+        timeline=game_timeline(),
+        details={**details, "participants": details["participants"][1:]},
+    )
+    game = read_recorded_game(recording)
+    assert score_gold(game) != []
+    assert score_gold_lead(game) == []
 
 
 def test_the_games_own_timeline_is_scored_not_a_past_game_recorded_before_it(

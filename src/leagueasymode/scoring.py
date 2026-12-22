@@ -54,6 +54,7 @@ games and never lowered to make a check pass.
 """
 
 import math
+from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -170,6 +171,9 @@ ESTIMATOR_NAMES: Final = frozenset(
         "gold unspent",
         "gold band",
         "gold unspent band",
+        "gold lead lean",
+        "gold lead band",
+        "gold lead side",
         "experience",
         "experience band",
         "next item",
@@ -188,7 +192,7 @@ ESTIMATOR_NAMES: Final = frozenset(
         "win chance",
     }
 )
-# Whether a higher or a lower value of each measure is better.
+# Whether a higher or a lower value of each measure is better; of a signed one, its size.
 MEASURE_DIRECTION: Final[Mapping[str, Literal["higher", "lower"]]] = {
     "share_correct": "higher",
     "share_within_band": "higher",
@@ -196,6 +200,7 @@ MEASURE_DIRECTION: Final[Mapping[str, Literal["higher", "lower"]]] = {
     "mean_chance": "higher",
     "mean_absolute_percent_error": "lower",
     "mean_absolute_error_gold": "lower",
+    "mean_signed_error_gold": "lower",
     "mean_absolute_error_experience": "lower",
     "mean_distance_units": "lower",
     "brier_score": "lower",
@@ -214,6 +219,9 @@ SCORE_DESCRIPTIONS: Final = {
     ),
     "mean_absolute_error_gold": (
         "{estimator}: {sample_count} player-minutes, {value:.0f} gold off on average"
+    ),
+    "mean_signed_error_gold": (
+        "{estimator}: {sample_count} minutes, {value:+.0f} gold toward your team on average"
     ),
     "mean_absolute_error_experience": (
         "{estimator}: {sample_count} player-minutes, {value:.0f} experience off on average"
@@ -243,12 +251,14 @@ class EstimatorScore:
     estimator: str
     sample_count: int
     # A share from 0 to 1 for "share_correct" and "share_within_band"; a percentage for
-    # "mean_absolute_percent_error"; gold or experience for the mean absolute errors.
+    # "mean_absolute_percent_error"; gold or experience for the mean absolute errors; for
+    # "mean_signed_error_gold" gold too, over 0 when your team seems better off than it is.
     value: float
     measure: Literal[
         "share_correct",
         "mean_absolute_percent_error",
         "mean_absolute_error_gold",
+        "mean_signed_error_gold",
         "mean_absolute_error_experience",
         "share_within_band",
         "share_matched",
@@ -636,6 +646,59 @@ def score_gold(game: RecordedGame) -> list[EstimatorScore]:
     ]
 
 
+def score_gold_lead(game: RecordedGame) -> list[EstimatorScore]:
+    """Score your team's gold lead against the match timeline, and which way it leans.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        How far the lead is off on average, with its sign: over 0 when your team seems better off
+        than it is; how often its band holds it; and how often it is right on whether your team is
+        ahead. Nothing without a minute that has every player's estimate and truth.
+    """
+    golds_by_minute: defaultdict[
+        int, list[tuple[PlayerKey, GoldEstimate, TimelineParticipantFrame]]
+    ] = defaultdict(list)
+    for game_minute, key, estimate, truth in _timeline_items(game, game.minute_gold_estimates):
+        golds_by_minute[game_minute].append((key, estimate, truth))
+    ally_team = game.minute_snapshots[0].ally_team() if game.minute_snapshots else None
+    leads = [
+        (
+            sum(_signed(estimate.total_gold, key, ally_team) for key, estimate, _ in golds),
+            sum(_signed(truth.total_gold, key, ally_team) for key, _, truth in golds),
+            math.hypot(*(estimate.band_gold for _, estimate, _ in golds)),
+        )
+        for game_minute, golds in golds_by_minute.items()
+        if len(golds) == len(game.minute_gold_estimates[game_minute])
+    ]
+    if not leads:
+        return []
+    minute_count = len(leads)
+    return [
+        EstimatorScore(
+            estimator="gold lead lean",
+            sample_count=minute_count,
+            value=sum(estimated - true for estimated, true, _ in leads) / minute_count,
+            measure="mean_signed_error_gold",
+        ),
+        EstimatorScore(
+            estimator="gold lead band",
+            sample_count=minute_count,
+            value=sum(1 for estimated, true, band in leads if abs(estimated - true) <= band)
+            / minute_count,
+            measure="share_within_band",
+        ),
+        EstimatorScore(
+            estimator="gold lead side",
+            sample_count=minute_count,
+            value=sum(1 for estimated, true, _ in leads if (estimated > 0) == (true > 0))
+            / minute_count,
+            measure="share_correct",
+        ),
+    ]
+
+
 def score_experience(game: RecordedGame) -> list[EstimatorScore]:
     """Score the experience estimates of every player against the match timeline.
 
@@ -793,7 +856,7 @@ def score_jungle_path(game: RecordedGame) -> EstimatorScore | None:
             truth.position.x - RIFT_MAP.points[camp].x_position,
             truth.position.y - RIFT_MAP.points[camp].y_position,
         )
-        for game_minute, camp_and_time, truth in _timeline_items(game, game.minute_jungle_camps)
+        for game_minute, _, camp_and_time, truth in _timeline_items(game, game.minute_jungle_camps)
         if truth.position is not None
         for camp, cleared_at_seconds in [camp_and_time]
         if game_minute * SECONDS_PER_MINUTE - cleared_at_seconds <= RECENT_CAMP_SECONDS
@@ -1316,6 +1379,7 @@ def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[Estim
             if score is not None
         ),
         *score_gold(game),
+        *score_gold_lead(game),
         *score_experience(game),
         *(
             score
@@ -1351,9 +1415,23 @@ def _is_on_the_rift(game: RecordedGame) -> bool:
     return not game.minute_snapshots or game.minute_snapshots[0].game_data.is_summoners_rift
 
 
+def _signed(gold: int, key: PlayerKey, ally_team: str | None) -> int:
+    """Return a player's gold as it counts in your team's lead.
+
+    Args:
+        gold: The gold.
+        key: The player.
+        ally_team: Your team.
+
+    Returns:
+        The gold; less than 0 for an enemy's.
+    """
+    return gold if key[0] == ally_team else -gold
+
+
 def _timeline_items[Estimate](
     game: RecordedGame, estimates_by_minute: Mapping[int, Mapping[PlayerKey, Estimate]]
-) -> Iterator[tuple[int, Estimate, TimelineParticipantFrame]]:
+) -> Iterator[tuple[int, PlayerKey, Estimate, TimelineParticipantFrame]]:
     """Yield each estimate of a player with the timeline's truth and the minute they share.
 
     Args:
@@ -1361,7 +1439,7 @@ def _timeline_items[Estimate](
         estimates_by_minute: A tracker's estimates at the start of each minute.
 
     Yields:
-        The minute, the estimate and the truth.
+        The minute, the player, the estimate and the truth.
     """
     key_by_participant_id = {
         participant.participant_id: key for key, participant in _details_participants(game)
@@ -1382,8 +1460,8 @@ def _timeline_items[Estimate](
         for truth in frame.participant_frames:
             key = key_by_participant_id.get(truth.participant_id)
             estimate = estimates.get(key) if key is not None else None
-            if estimate is not None:
-                yield game_minute, estimate, truth
+            if key is not None and estimate is not None:
+                yield game_minute, key, estimate, truth
 
 
 def _timeline_pairs[Estimate](
@@ -1398,7 +1476,7 @@ def _timeline_pairs[Estimate](
     Yields:
         The pairs.
     """
-    for _, estimate, truth in _timeline_items(game, estimates_by_minute):
+    for _, _, estimate, truth in _timeline_items(game, estimates_by_minute):
         yield estimate, truth
 
 
