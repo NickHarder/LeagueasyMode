@@ -211,6 +211,27 @@ final class OpenWithLeagueSwitchTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: files.noteURL, encoding: .utf8), "opened 1766433600\n")
     }
 
+    func testAStartingAppLeavesTheScriptsCountOfItsOpeningsAlone() throws {
+        let now = Date(timeIntervalSince1970: 1_766_433_600)
+        makeSwitch().noteStart(at: now)
+        XCTAssertEqual(filesThere, [false, false, false])
+
+        _ = makeSwitch().state(after: .turnOn)
+        makeSwitch().noteStart(at: now)
+        XCTAssertEqual(try String(contentsOf: files.noteURL, encoding: .utf8), "opened 1766433600\n")
+        let noteAfterStart = [
+            // Without the count, an app that crashes whenever it starts would be opened for ever.
+            "opened 1766433590 2\n": "opened 1766433590 2\n",
+            "quit 1766433000\n": "opened 1766433600\n",
+            "missing 1766433000\n": "opened 1766433600\n",
+        ]
+        for (earlierNote, note) in noteAfterStart {
+            try Data(earlierNote.utf8).write(to: files.noteURL)
+            makeSwitch().noteStart(at: now)
+            XCTAssertEqual(try String(contentsOf: files.noteURL, encoding: .utf8), note)
+        }
+    }
+
     func testItsFilesAreInThePlayersLibrary() {
         let files = OpenWithLeagueFiles(homeDirectory: URL(fileURLWithPath: "/Users/player", isDirectory: true))
         XCTAssertEqual(

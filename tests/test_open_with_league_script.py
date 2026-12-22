@@ -148,7 +148,8 @@ def players_mac(request: pytest.FixtureRequest, tmp_path: Path) -> PlayersMac:
 def test_the_app_is_opened_in_the_background_when_the_client_runs(players_mac: PlayersMac) -> None:
     players_mac.client_runs(for_text="00:20")
     assert players_mac.look() == players_mac.opens_the_app
-    assert players_mac.note.read_text() == f"opened {NOW_SECONDS}\n"
+    # With how often it has been opened since the client was started.
+    assert players_mac.note.read_text() == f"opened {NOW_SECONDS} 1\n"
 
 
 def test_nothing_is_opened_without_the_client(players_mac: PlayersMac) -> None:
@@ -215,6 +216,38 @@ def test_an_app_that_an_update_restarts_or_that_crashes_at_once_is_given_five_mi
     assert players_mac.look() == players_mac.opens_the_app
     players_mac.now_seconds += 60
     assert players_mac.look() == []
+
+
+def test_an_app_that_crashes_whenever_it_is_opened_is_opened_three_times_for_one_client(
+    players_mac: PlayersMac,
+) -> None:
+    def minutes_of_openings(client_started_at: int) -> list[int]:
+        """Look once a minute for half an hour, and return the minutes the app was opened in."""
+        minutes: list[int] = []
+        for minute in range(30):
+            players_mac.now_seconds = client_started_at + 20 + 60 * minute
+            players_mac.client_runs(for_text=f"{minute:02}:20")
+            if players_mac.look() == players_mac.opens_the_app:
+                minutes.append(minute)
+        return minutes
+
+    assert minutes_of_openings(NOW_SECONDS) == [0, 5, 10]
+    # The next start of the client may find another build of the app.
+    assert minutes_of_openings(NOW_SECONDS + 4 * 3600) == [0, 5, 10]
+
+
+@pytest.mark.parametrize("count_text", ["", " x", " 1 2"])
+def test_an_app_opened_by_hand_that_crashed_is_opened_three_times_more(
+    players_mac: PlayersMac, count_text: str
+) -> None:
+    # The app's own note, of a start by hand or by an update, counts nothing; nor a damaged one.
+    players_mac.client_runs(for_text="02:00:00")
+    players_mac.note.write_text(f"opened {NOW_SECONDS - 3600}{count_text}\n")
+    openings = [players_mac.look()]
+    for _ in range(4):
+        players_mac.now_seconds += 300
+        openings.append(players_mac.look())
+    assert openings == [players_mac.opens_the_app] * 3 + [[]] * 2
 
 
 @pytest.mark.parametrize("damaged_note", ["", "\n", "quit", "quit soon\n", "opened 12x\n"])

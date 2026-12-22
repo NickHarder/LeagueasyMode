@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check, how it opens at login or with League's client, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T20:49:28Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T20:51:18Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -358,7 +358,7 @@ first:[^open-with-league]
 |---|---|
 | `LaunchAgents/io.github.nickharder.leagueasymode.open-with-league.plist` | The agent: has launchd run the script once a minute, and at no other time |
 | `Application Support/LeagueasyMode/Open LeagueasyMode with League` | A copy of the script the app carries, `open_with_league.sh` |
-| `Application Support/LeagueasyMode/open-with-league.note` | When the app was last opened or quit, and in a second line since when it is missing |
+| `Application Support/LeagueasyMode/open-with-league.note` | When the app was last opened or quit, how often the script has opened it, and in a second line since when it is missing |
 
 Off, the agent is unloaded and all three are removed. The script is a few of macOS's own tools: it
 looks at the list of processes, writes no log, asks nothing of the network and leaves nothing
@@ -370,12 +370,15 @@ of this holds:[^open-with-league-look]
   alone (`RiotClientServices`) is not the client.
 - **No LeagueasyMode runs**, from wherever it was opened.
 - **The player did not quit it since the client was started.** An app that ends in the ordinary way
-  notes the time, and is opened again only with a client started after that, though it was out of
+  notes the time, and is opened again only with a client started after that, even if it was out of
   its place for a while. An app that crashed noted nothing, so it is opened again; so is one that was
   forced to quit.
 - **It was not opened in the last five minutes.** An app that an update is about to start again
   notes that it is being opened, so that the two never open it both; and an app that crashes while
   it starts does so at most every five minutes, not every minute over a game.
+- **It was not opened three times already since the client was started.** An app that crashes
+  whenever it starts is left closed after that, until the client is started anew: the script counts
+  its openings in the note, and the app leaves such a note as it is when it starts.
 
 The menu shows what is there, looked at each time the menu opens, not what was once chosen: a check
 mark while the agent's file is there and launchd has it, "allow in System Settings…" while the

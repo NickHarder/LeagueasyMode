@@ -11,7 +11,10 @@
 #     quit <time>      The app was quit. It stays closed until League's client is started after that.
 #     opened <time>    The app was opened, by this script or not, or an update restarts it. It is not
 #                      opened again for five minutes: the update opens it itself, and an app that
-#                      crashes while it starts does not do so over a game every minute.
+#                      crashes while it starts does not do so over a game every minute. This script
+#                      adds how often it has opened the app since the client was started: after the
+#                      third time it leaves an app that keeps crashing closed until the client is
+#                      started anew. An app that starts leaves such a note as it is.
 #
 # and in a line below that, which goes once the app is back:
 #
@@ -26,6 +29,7 @@
 set -u
 
 SECONDS_BEFORE_OPENING_AGAIN=300
+MOST_OPENINGS=3
 SECONDS_BEFORE_GIVING_UP=604800
 
 app=$1
@@ -43,13 +47,13 @@ take_away() {
   exec launchctl bootout "gui/$user/$label"
 }
 
-# Reads the note: its word and time, with no word for no note or for one that is not whole; and
-# since when the app is missing, empty for one that is not.
+# Reads the note: its word, time and count, with no word for no note or for one that is not whole;
+# and since when the app is missing, empty for one that is not.
 read_note() {
   word=""
   missing_since=""
   [ -f "$note" ] || return 0
-  while read -r line_word line_time; do
+  while read -r line_word line_time line_count; do
     case $line_time in
       '' | *[!0-9]*) continue ;;
     esac
@@ -58,8 +62,12 @@ read_note() {
     else
       word=$line_word
       noted_at=$line_time
+      noted_openings=$line_count
     fi
   done < "$note"
+  case ${noted_openings:-} in
+    '' | *[!0-9]*) noted_openings=0 ;;
+  esac
 }
 
 [ -f "$agent" ] || take_away
@@ -90,21 +98,27 @@ client=$(pgrep -o -x -U "$user" 'LeagueClient(Ux)?') || exit 0
 pgrep -x -U "$user" 'LeagueasyOverla.*' > /dev/null
 [ $? -eq 1 ] || exit 0
 
+# How long the client has run, as "[[days-]hours:]minutes:seconds", gives when it was started.
+client_started_at=$(ps -o etime= -p "$client" | awk -v now="$now" '{
+  count = split($1, part, /[-:]/)
+  print now - part[count] - 60 * part[count - 1] - 3600 * part[count - 2] - 86400 * part[count - 3]
+}')
+
 # Read again now that no app runs: one that quits writes its note before it ends.
 read_note
+openings=0
 case $word in
   quit)
-    # How long the client has run, as "[[days-]hours:]minutes:seconds", gives when it was started.
-    client_started_at=$(ps -o etime= -p "$client" | awk -v now="$now" '{
-      count = split($1, part, /[-:]/)
-      print now - part[count] - 60 * part[count - 1] - 3600 * part[count - 2] - 86400 * part[count - 3]
-    }')
     [ "${client_started_at:-0}" -gt "$noted_at" ] || exit 0
     ;;
   opened)
     [ $((now - noted_at)) -ge "$SECONDS_BEFORE_OPENING_AGAIN" ] || exit 0
+    if [ "${client_started_at:-0}" -le "$noted_at" ]; then
+      openings=$noted_openings
+    fi
+    [ "$openings" -lt "$MOST_OPENINGS" ] || exit 0
     ;;
 esac
 
-echo "opened $now" > "$note"
+echo "opened $now $((openings + 1))" > "$note"
 exec open -g "$app"

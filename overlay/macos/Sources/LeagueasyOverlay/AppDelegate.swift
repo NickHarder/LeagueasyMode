@@ -178,7 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
         quitOnTerminateSignal()
-        openWithLeague.write(.opened, at: Date())
+        openWithLeague.noteStart(at: Date())
         changeOpenWithLeague(.repair)
         startEngine()
         UserDefaults.standard.register(defaults: [Self.checksForUpdatesKey: true, Self.installsUpdatesKey: true])

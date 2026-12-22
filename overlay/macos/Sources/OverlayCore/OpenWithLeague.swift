@@ -125,7 +125,8 @@ public enum OpenWithLeagueNote: String, Equatable, Sendable {
     /// it is opened with the next client as ever.
     case quit
     /// The app was opened, or an update restarts it: the script leaves the opening alone for a
-    /// while, so that there are never two. A crash leaves this note, and the app is opened again.
+    /// while, so that there are never two. A crash leaves this note, and the app is opened again;
+    /// the script adds how often it has done that, and stops at the third time.
     case opened
 
     /// Returns the note of an app that ends in the ordinary way.
@@ -332,6 +333,18 @@ public struct OpenWithLeagueSwitch: Sendable {
             return
         }
         try? Data(note.line(at: now).utf8).write(to: files.noteURL, options: .atomic)
+    }
+
+    /// Notes that the app has started, so that the script opens it again should it crash. A note that
+    /// says it was opened stays as it is: the script counts its openings there, and leaves an app that
+    /// crashes whenever it starts closed after a few.
+    ///
+    /// - Parameter now: The time.
+    public func noteStart(at now: Date) {
+        let earlierNote = (try? String(contentsOf: files.noteURL, encoding: .utf8)) ?? ""
+        if !earlierNote.hasPrefix("\(OpenWithLeagueNote.opened.rawValue) ") {
+            write(.opened, at: now)
+        }
     }
 
     private var canBeOpened: Bool {
