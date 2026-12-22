@@ -138,13 +138,15 @@ export interface CooldownTimer {
 
 /**
  * A player's gold: earned this game and unspent. Exact for the player on this machine; for the
- * others an estimate, with a band that holds the truth about 4 times in 5.
+ * others an estimate, each amount with a band that holds the truth about 4 times in 5.
  */
 export interface GoldEstimate {
   readonly source: "exact" | "estimate";
   readonly total_gold: number;
   readonly unspent_gold: number;
+  /** Half the width of the band of the gold earned, and of the gold unspent. */
   readonly band_gold: number;
+  readonly unspent_band_gold: number;
 }
 
 /**
@@ -232,7 +234,7 @@ export interface PlayerCard {
   /** For an enemy: how long since the team last saw them, and whether they are taken to be in sight. */
   readonly seen_seconds_ago: number | null;
   readonly is_seen: boolean;
-  /** For an enemy: their place in role order, 1 for top to 5 for support, as a mark counts it. */
+  /** For an enemy: their place in the enemy strip, from 1, as a mark counts it. */
   readonly enemy_slot: number | null;
   /** For an enemy: the spells a "flash" and a "summoner" mark name, in that order. */
   readonly marked_spell_names: readonly string[];
@@ -262,6 +264,8 @@ export interface NumbersWindow {
   readonly ally_dead_count: number;
   readonly enemy_dead_count: number;
   readonly ends_at_game_time_seconds: number;
+  /** When each dead enemy is back, soonest first. */
+  readonly enemies_back_at_game_time_seconds: readonly number[];
 }
 
 export type CalloutKind =
@@ -696,7 +700,8 @@ export function isGoldEstimate(value: unknown): value is GoldEstimate {
     isOneOf(value["source"], COMBAT_STAT_SOURCES) &&
     typeof value["total_gold"] === "number" &&
     typeof value["unspent_gold"] === "number" &&
-    typeof value["band_gold"] === "number"
+    typeof value["band_gold"] === "number" &&
+    typeof value["unspent_band_gold"] === "number"
   );
 }
 
@@ -834,7 +839,8 @@ export function isNumbersWindow(value: unknown): value is NumbersWindow {
     isRecord(value) &&
     typeof value["ally_dead_count"] === "number" &&
     typeof value["enemy_dead_count"] === "number" &&
-    typeof value["ends_at_game_time_seconds"] === "number"
+    typeof value["ends_at_game_time_seconds"] === "number" &&
+    isArrayOf(value["enemies_back_at_game_time_seconds"], (item) => typeof item === "number")
   );
 }
 

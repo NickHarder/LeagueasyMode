@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // ⌃⌥C copies the last game's closing line for the player to paste; nothing is sent to chat.
     private static let copyShortcutDescription = "⌃⌥C"
     private static let copyHotKeyIdentifier: UInt32 = 3
-    // ⌃⌥1 to ⌃⌥5 pick an enemy in role order; ⌃⌥F, ⌃⌥D and ⌃⌥R name the spell they used.
+    // ⌃⌥1 to ⌃⌥5 pick an enemy by their row; ⌃⌥F, ⌃⌥D and ⌃⌥R name the spell they used.
     private static let firstPickHotKeyIdentifier: UInt32 = 10
     private static let firstSpellHotKeyIdentifier: UInt32 = 20
     private static let markModifiers = UInt32(controlKey | optionKey)
@@ -101,6 +101,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // When an engine that did not announce its address was asked to stop, until it has; nil otherwise.
     private var engineAskedToStopAt: Date?
     private var isTerminating = false
+    // Whether an update has put a new build in place and starts it once this one has quit.
+    private var isRestartedByUpdate = false
+    // "Open with League", what was last seen of it, and its item in the menu made last.
+    private let openWithLeague = OpenWithLeagueSwitch.ofRunningApp()
+    private var openWithLeagueState = OpenWithLeagueState.unavailable
+    private weak var openWithLeagueItem: NSMenuItem?
+    // The change or the look under way, which the next one waits for.
+    private var openWithLeagueTask: Task<Void, Never>?
     // Hears SIGTERM, to quit as from the menu; kept so that it goes on hearing.
     private var terminateSignalSource: (any DispatchSourceSignal)?
     // What became of the last problem report, for the menu; nil before the first.
@@ -163,7 +171,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSApplication.didChangeScreenParametersNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(menuDidOpen(_:)),
+            name: NSMenu.didBeginTrackingNotification,
+            object: nil
+        )
         quitOnTerminateSignal()
+        openWithLeague.noteStart(at: Date())
+        changeOpenWithLeague(.repair)
         startEngine()
         UserDefaults.standard.register(defaults: [Self.checksForUpdatesKey: true, Self.installsUpdatesKey: true])
         sayWhetherAnUpdateWasInstalled()
@@ -208,6 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         isTerminating = true
+        openWithLeague.write(.ofEnding(isRestartedByUpdate: isRestartedByUpdate), at: Date())
         engineProcess?.stop()
     }
 
@@ -592,6 +609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
                 UserDefaults.standard.set(build.buildNumber, forKey: Self.installingBuildKey)
                 try UpdateInstaller.startAgain(appURL)
+                self?.isRestartedByUpdate = true
                 NSApp.terminate(nil)
             } catch UpdateInstaller.InstallError.waitsForTheGame {
                 self?.updateDidWait(buildNumber: build.buildNumber)
@@ -680,6 +698,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SMAppService.openSystemSettingsLoginItems()
         }
         statusItem?.menu = makeMenu()
+    }
+
+    /// Turns "Open with League" on or off, whichever its item offers.
+    @objc private func toggleOpenWithLeague(_ sender: NSMenuItem) {
+        if let change = openWithLeagueState.changeWhenChosen {
+            changeOpenWithLeague(change)
+        }
+    }
+
+    /// Looks each time the menu opens whether the agent is there: the player may have deleted its
+    /// file, or turned it off in System Settings.
+    @objc private func menuDidOpen(_ notification: Notification) {
+        changeOpenWithLeague(.look)
+    }
+
+    /// Makes a change to "Open with League", or looks at it, off the main thread, for it waits for
+    /// launchd; one after the other, so that none undoes another.
+    private func changeOpenWithLeague(_ change: OpenWithLeagueChange) {
+        let earlierTask = openWithLeagueTask
+        let openWithLeagueSwitch = openWithLeague
+        openWithLeagueTask = Task { [weak self] in
+            await earlierTask?.value
+            let newState = await openWithLeagueSwitch.stateInBackground(after: change)
+            self?.openWithLeagueDidChange(to: newState, after: change)
+        }
+    }
+
+    private func openWithLeagueDidChange(to newState: OpenWithLeagueState, after change: OpenWithLeagueChange) {
+        openWithLeagueState = newState.shown(after: openWithLeagueState)
+        if change == .look {
+            // The menu is open: its item is brought up to date where it is.
+            if let openWithLeagueItem {
+                showOpenWithLeague(on: openWithLeagueItem)
+            }
+            return
+        }
+        NSLog("LeagueasyMode: Open with League: %@", newState.statusText)
+        if change == .turnOn && newState.isDecidedInSystemSettings {
+            SMAppService.openSystemSettingsLoginItems()
+        }
+        statusItem?.menu = makeMenu()
+    }
+
+    private func showOpenWithLeague(on item: NSMenuItem) {
+        item.title = openWithLeagueState.menuTitle
+        item.state = openWithLeagueState.isChecked ? .on : .off
+        // An item without an action is grey.
+        item.action = openWithLeagueState.changeWhenChosen == nil ? nil : #selector(toggleOpenWithLeague(_:))
     }
 
     // MARK: - Marking cooldowns
@@ -885,6 +951,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "overlay": isOverlayShown ? "shown" : "hidden",
             "editing layout": isEditingLayout ? "yes" : "no",
             "window level": levelChoice.menuTitle,
+            "open with League": openWithLeagueState.statusText,
             "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
         ]
         if let gamePlacement {
@@ -1003,7 +1070,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return menu
     }
 
-    /// The items of a bundled app: a newer release, the update check's switch and open at login.
+    /// The items of a bundled app: a newer release, the update check's switch, open at login and
+    /// open with League.
     private func addUpdateAndLoginItems(to menu: NSMenu) {
         guard Self.isBundledApp else {
             return
@@ -1052,6 +1120,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             loginItem.target = self
             loginItem.state = loginState.isChecked ? .on : .off
             menu.addItem(loginItem)
+        }
+        if openWithLeagueState != .unavailable {
+            let withLeagueItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            withLeagueItem.target = self
+            showOpenWithLeague(on: withLeagueItem)
+            menu.addItem(withLeagueItem)
+            openWithLeagueItem = withLeagueItem
         }
         menu.addItem(.separator())
     }

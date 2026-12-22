@@ -58,7 +58,7 @@ pytestmark = pytest.mark.browser
 
 ENEMY_JUNGLER: Final = DEFAULT_PLAYERS[6].riot_id_game_name
 VI_SEED: Final = DEFAULT_PLAYERS[6]
-# Vi's recent jungle games, newest first: her team's id and where she was at 2:00 and at 4:00.
+# Vi's recent jungle games, newest first: her team's id and where she was at 1:00 and at 4:00.
 VI_STARTS: Final = (
     (100, "order_red_buff", "top_river_scuttle"),
     (200, "chaos_red_buff", "bot_river_scuttle"),
@@ -253,7 +253,7 @@ def has_happened(event: dict[str, JsonValue], game_time_seconds: float) -> bool:
 
 
 def vis_jungle_starts() -> list[tuple[str, JsonValue]]:
-    """Each of Vi's past jungle games' timelines: at a buff at 2:00, and somewhere at 4:00."""
+    """Each of Vi's past jungle games' timelines: at a buff at 1:00, and somewhere at 4:00."""
     answers: list[tuple[str, JsonValue]] = []
     for index, (_, start_point_name, four_minute_point_name) in enumerate(VI_STARTS):
         start_point = RIFT_MAP.points[start_point_name]
@@ -456,14 +456,14 @@ async def test_a_monster_that_is_up_shows_how_long_it_takes_and_whether_they_con
 async def test_two_enemies_down_open_a_numbers_window_and_show_in_the_enemy_strip(
     tmp_path: Path,
 ) -> None:
-    # Zed is back at 23:40 and Caitlyn at 23:55; from 23:15, two enemies are down for 40s.
+    # Zed is back at 23:40 and Caitlyn at 23:55; from 23:15, two enemies are down for 25s.
     respawns = {"Zed": 1420.0, "Caitlyn": 1435.0}
     async with open_overlay(
         tmp_path, snapshot_count=60, speed=1.0, respawn_at_by_champion=respawns
     ) as page:
         numbers = page.locator('#objective-pills .pill[data-kind="numbers"]')
         await expect(numbers).to_have_text(
-            re.compile(r"^2 enemies down \(0 of yours\)\s*0:[34]\d$"), timeout=5000
+            re.compile(r"^2 enemies down \(0 of yours\)\s*0:[12]\d$"), timeout=5000
         )
         rows = page.locator("#enemy-strip .enemy-row")
         await expect(rows).to_have_count(5)
@@ -550,8 +550,14 @@ async def test_an_enemy_close_to_six_shows_when_they_reach_it(tmp_path: Path) ->
 
 
 async def test_an_enemy_who_buys_alive_has_gone_back(tmp_path: Path) -> None:
+    # The detailed rows give the next item whether or not he can likely buy it now, where they have
+    # the room.
     async with open_overlay(
-        tmp_path, snapshot_count=60, speed=1.0, zed_buys_at_seconds=1405.0
+        tmp_path,
+        snapshot_count=60,
+        speed=1.0,
+        zed_buys_at_seconds=1405.0,
+        preferences=OverlayPreferences(detailed_enemy_rows=True),
     ) as page:
         zed_back = page.locator("#enemy-strip .enemy-row", has_text="Zed").locator(".enemy-back")
         # Zed buys a Long Sword at 23:25 alive: back in mid 5 seconds of shopping and 7,500 units
@@ -560,6 +566,7 @@ async def test_an_enemy_who_buys_alive_has_gone_back(tmp_path: Path) -> None:
             re.compile(r"^went back 23:25 \u00b7 returns ~0:[12]\d$"), timeout=15000
         )
         await keep_screenshot(page, "went-back")
+        await page.set_viewport_size({"width": 1280, "height": 1080})
         # With a Long Sword, Infinity Edge is the stand-in catalog's one finished item left.
         zed_next_item = page.locator("#enemy-strip .enemy-row", has_text="Zed").locator(
             ".enemy-next-item"
@@ -633,6 +640,8 @@ async def test_jungler_and_roamers_only_leaves_laners_in_lane_off_the_minimap(
         snapshot_count=60,
         speed=1.0,
         preferences=OverlayPreferences(show_experimental_estimates=True, minimap_roamers_only=True),
+        # In the laning phase: after 21:00 a laner is likelier away from their lane than in it.
+        first_game_time_seconds=600.0,
     ) as page:
         minimap = page.locator("#minimap")
         # The jungler always shows.
@@ -772,21 +781,21 @@ async def test_the_enemy_strip_shows_what_each_enemy_holds_and_the_gold_lead(
         caitlyn_unspent = page.locator("#enemy-strip .enemy-row", has_text="Caitlyn").locator(
             ".enemy-unspent"
         )
-        # At 23:15 Caitlyn has earned about 3.6k (starting and passive gold, and Baron's 300) and
-        # holds an Infinity Edge (3.4k): about 0.2k in hand, give or take 0.5k. No League client
-        # answers here, so there is no item catalog, and without one a rise in an inventory's
-        # worth is not taken for a shopping trip (audit E3): the band stays as wide as the
-        # model's own, where a trip weighed against it had narrowed it to 0.3k.
+        # At 23:15 Caitlyn has earned about 4.3k (the start's 0.5k, passive gold 2.7k, what a bottom
+        # laner earns unseen 0.9k, and Baron's 150) and holds an Infinity Edge (3.4k): 0.9k in
+        # hand, a quarter of it beyond 0.5k taken as spent unseen, give or take 0.6k. No League
+        # client answers here, so there is no item catalog, and without one a rise in an
+        # inventory's worth is not taken for a shopping trip (audit E3), which would narrow it.
         await expect(caitlyn_unspent).to_have_text(
-            re.compile(r"^0\.[23]k \u00b10\.5k unspent$"), timeout=5000
+            re.compile(r"^0\.8k \u00b10\.6k unspent$"), timeout=5000
         )
         await expect(caitlyn_unspent).to_have_attribute("data-source", "estimate")
-        # The built game gives your Ahri 500 gold all game, so their team leads. The lead's band
-        # is \u00b11.3k since each player's band is 1.7 times as wide, as the owner's recorded Rift
-        # games measured it (it held the truth 63% of the time, not 80%); it was \u00b10.8k before.
+        # The built game gives your Ahri 500 gold all game, and their unseen jungler has farmed what
+        # one of level 9 usually has, so their team leads. The nine players' bands, 0.5k each and
+        # 0.7k for that jungler, make the lead's in quadrature.
         gold_lead = page.locator("#enemy-strip .gold-lead")
         await expect(gold_lead).to_have_text(
-            re.compile(rf"^Gold\s*{MINUS_SIGN}4\.\dk \u00b11\.[34]k$")
+            re.compile(rf"^Gold\s*{MINUS_SIGN}5\.[45]k \u00b11\.6k$")
         )
         await expect(gold_lead).to_have_attribute("data-lead", "enemy")
         await keep_screenshot(page, "hidden-gold")
@@ -799,7 +808,7 @@ async def test_the_enemy_strip_shows_the_win_chance_and_what_moves_it(tmp_path: 
         # At 23:15 their team leads on gold (your Ahri holds 500 all game) and holds Baron.
         win = page.locator("#enemy-strip .win-chance")
         await expect(win).to_have_text(
-            re.compile(rf"^Win\s*~\d+% \u00b7 gold {MINUS_SIGN}4\.\dk, their Baron$"),
+            re.compile(rf"^Win\s*~\d+% \u00b7 gold {MINUS_SIGN}5\.[45]k, their Baron$"),
             timeout=5000,
         )
         await expect(win).to_have_attribute("data-lead", "enemy")

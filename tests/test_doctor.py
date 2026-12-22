@@ -1,6 +1,7 @@
 """The doctor: what each recording holds, how it ended, and the signs of a damaged copy."""
 
 import lzma
+import re
 from pathlib import Path
 from typing import Final
 
@@ -134,6 +135,17 @@ def test_what_is_missing_is_said(tmp_path: Path) -> None:
         " | timeline no, end-of-game block no, game details no"
         " | events: GameStart 1 | ended: no last line (cut off) | no damage signs"
     )
+
+
+def test_the_public_games_are_sound_and_do_not_say_which_server_they_were_on() -> None:
+    # Until 2026-12-22 both were damaged copies, and so hid most of what the estimators miss.
+    report = examine_recordings(FIXTURES_DIRECTORY)
+    assert not report.is_any_damaged, report.lines
+    for recording_path in sorted(FIXTURES_DIRECTORY.glob("*.jsonl.xz")):
+        with lzma.open(recording_path, "rt") as recording_file:
+            recording_text = recording_file.read()
+        servers = set(re.findall(r'"(?:current)?[pP]latformId":\s*"([^"]*)"', recording_text))
+        assert servers == {""}
 
 
 def test_a_folder_gets_a_line_each_and_a_summary(tmp_path: Path) -> None:

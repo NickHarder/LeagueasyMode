@@ -201,7 +201,8 @@ export function isGoldEstimate(value) {
         isOneOf(value["source"], COMBAT_STAT_SOURCES) &&
         typeof value["total_gold"] === "number" &&
         typeof value["unspent_gold"] === "number" &&
-        typeof value["band_gold"] === "number");
+        typeof value["band_gold"] === "number" &&
+        typeof value["unspent_band_gold"] === "number");
 }
 /** Return whether a value is a player's experience as the engine sends it. */
 export function isLevelEstimate(value) {
@@ -308,7 +309,8 @@ export function isNumbersWindow(value) {
     return (isRecord(value) &&
         typeof value["ally_dead_count"] === "number" &&
         typeof value["enemy_dead_count"] === "number" &&
-        typeof value["ends_at_game_time_seconds"] === "number");
+        typeof value["ends_at_game_time_seconds"] === "number" &&
+        isArrayOf(value["enemies_back_at_game_time_seconds"], (item) => typeof item === "number"));
 }
 /** Return whether a value is a callout as the engine sends it. */
 export function isCallout(value) {

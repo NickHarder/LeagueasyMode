@@ -26,7 +26,7 @@ from leagueasymode.game_state import GameSnapshot, ScoreboardPlayer
 from leagueasymode.inference.combat_stats import move_speed_of
 from leagueasymode.inference.fights import Fighter, fighter_damage, fighter_of
 from leagueasymode.inference.gold import PlayerKey, creep_kind_of, player_key
-from leagueasymode.inference.positions import point_chances
+from leagueasymode.inference.positions import point_chances, total_chance
 from leagueasymode.inference.rift_map import RIFT_MAP, fountain_of
 from leagueasymode.inference.roles import assign_roles
 from leagueasymode.overlay_state import (
@@ -183,7 +183,7 @@ def reach_chance(
     chances = point_chances(
         player.team, role, clues, move_speed=move_speed, game_time_seconds=game_time_seconds
     )
-    return sum(
+    return total_chance(
         chance
         for name, chance in chances.items()
         if RIFT_MAP.distance(name, pit) / move_speed <= within_seconds

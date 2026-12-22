@@ -192,7 +192,7 @@ class GoldEstimate(BaseModel):
 
     Exact for the player on this machine, whose gold the game gives; their total adds what they
     own and what they drank, placed or lost on a sale. For the others an estimate
-    (`inference/gold.py`), with a band that holds the truth about 4 times in 5.
+    (`inference/gold.py`), each amount with a band that holds the truth about 4 times in 5.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -201,16 +201,18 @@ class GoldEstimate(BaseModel):
     # Earned this game, the starting gold included.
     total_gold: int
     unspent_gold: int
-    # Half the band's width, in gold; 0 when exact.
+    # Half the width of the band of the gold earned; 0 when exact.
     band_gold: int
+    # The same of the gold unspent: wider for an enemy, whose items are shown as last seen.
+    unspent_band_gold: int
 
 
 class LevelEstimate(BaseModel):
     """How far a player is to their next level, and when they reach the next of 6, 11 and 16.
 
     An estimate for every player, yours included: the scoreboard gives levels, not experience.
-    Each level-up seen pins a player's experience; between them it grows at their own rate
-    (`inference/experience.py`), with a band that holds the truth about 4 times in 5.
+    Each level-up seen pins a player's experience; between them it grows at their role's rate and
+    their own pace (`inference/experience.py`), with a band that holds the truth about 4 times in 5.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -223,7 +225,8 @@ class LevelEstimate(BaseModel):
     # 6, 11 or 16, the next level that ranks up an ultimate; None past 16.
     next_power_level: int | None
     power_level_at_game_time_seconds: float | None
-    # Half the band of that time, in seconds.
+    # How unsure the experience they have now makes that time, in seconds each side; what is still
+    # to come before it is as unsure again, and not in it.
     power_level_band_seconds: float | None
 
 
@@ -266,7 +269,8 @@ class PositionClue(BaseModel):
     """A moment a player's place was known, or nearly: what pinned it, when, and where.
 
     Inferred from the feed and the scoreboard (`inference/clues.py`): an objective's takers were
-    at it, a respawn or a trip to base is in base, creep score rising is in a lane or the jungle.
+    at it, a respawn or an ally's trip to base is in base, creep score rising is in a lane or the
+    jungle.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -310,7 +314,8 @@ class PositionEstimate(BaseModel):
     regions: list[RegionChance]
     # The chance they are away from where they play: their lane, or their jungle.
     away_chance: float
-    # Since their latest clue; None without one.
+    # Since their latest clue, or your team's last sighting of them when that is later; None with
+    # neither.
     unseen_seconds: float | None
     # The soonest they could be in the middle of each lane; 0 when they could be there now.
     reach_top_seconds: float
@@ -364,8 +369,9 @@ class PlayerCard(BaseModel):
     # that is recent enough that they are taken to be in sight; None and False before a sighting.
     seen_seconds_ago: float | None = None
     is_seen: bool = False
-    # For an enemy: their place in role order, 1 for top to 5 for support, as a mark counts it
-    # (⌃⌥1 to 5 in the app, or a click on their row); None for an ally.
+    # For an enemy: their place in the enemy strip, from 1, as a mark counts it (⌃⌥1 to 5 in the
+    # app, or a click on their row): on the Rift in role order, 1 for top to 5 for support;
+    # elsewhere as the game lists them. None for an ally.
     enemy_slot: int | None = None
     # For an enemy: the spells a "flash" and a "summoner" mark name, in that order; empty for an
     # ally. An enemy without Flash has their first spell marked as "flash".
@@ -409,6 +415,9 @@ class NumbersWindow(BaseModel):
     ally_dead_count: int
     enemy_dead_count: int
     ends_at_game_time_seconds: float
+    # When each dead enemy respawns, soonest first. The window outlasts the first of them, so
+    # "N enemies down for" needs these: that many are down only until the first is back.
+    enemies_back_at_game_time_seconds: list[float]
 
 
 class CooldownTimer(BaseModel):

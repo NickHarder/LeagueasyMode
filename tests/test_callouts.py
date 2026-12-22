@@ -79,7 +79,12 @@ def test_levels_already_reached_when_the_overlay_starts_are_not_called_out() -> 
 def test_a_numbers_window_opening_is_called_out() -> None:
     tracker = CalloutTracker()
     tracker.update(state_at(900.0))
-    window = NumbersWindow(ally_dead_count=0, enemy_dead_count=2, ends_at_game_time_seconds=925.0)
+    window = NumbersWindow(
+        ally_dead_count=0,
+        enemy_dead_count=2,
+        ends_at_game_time_seconds=925.0,
+        enemies_back_at_game_time_seconds=[925.0, 925.0],
+    )
     callouts = tracker.update(state_at(901.0, numbers_window=window))
     assert [(callout.kind, callout.text) for callout in callouts] == [
         ("numbers_window", "2 enemies down for 0:24")
@@ -395,7 +400,10 @@ def enemies_with_dead(dead_count: int, zed_level: int = 10) -> list[PlayerCard]:
 
 def window_of(enemy_dead_count: int) -> NumbersWindow:
     return NumbersWindow(
-        ally_dead_count=0, enemy_dead_count=enemy_dead_count, ends_at_game_time_seconds=940.0
+        ally_dead_count=0,
+        enemy_dead_count=enemy_dead_count,
+        ends_at_game_time_seconds=940.0,
+        enemies_back_at_game_time_seconds=[940.0] * enemy_dead_count,
     )
 
 
@@ -410,6 +418,57 @@ def test_a_team_fight_is_called_out_once_after_the_dying_stops() -> None:
         assert [callout.kind for callout in during] == [], game_time_seconds
     after = tracker.update(state_at(914.0, enemies_with_dead(3), window_of(3)))
     assert [callout.text for callout in after] == ["3 enemies down for 0:26"]
+
+
+def test_the_enemies_down_callout_says_how_long_that_many_stay_down() -> None:
+    # Over recorded games, half of these callouts gave a time 5 seconds or more too long: it was
+    # the whole advantage's, not the time until the first of them is back.
+    tracker = CalloutTracker()
+    tracker.update(state_at(900.0, enemies_with_dead(0)))
+    window = NumbersWindow(
+        ally_dead_count=0,
+        enemy_dead_count=4,
+        ends_at_game_time_seconds=940.0,
+        enemies_back_at_game_time_seconds=[911.0, 922.0, 931.0, 940.0],
+    )
+    tracker.update(state_at(901.0, enemies_with_dead(4), window))
+    after = tracker.update(state_at(910.0, enemies_with_dead(4), window))
+    # Four are down for one second more: not worth a word. Three are for 12.
+    assert [callout.text for callout in after] == ["3 enemies down for 0:12"]
+
+
+def test_a_fight_is_not_called_out_again_as_the_enemies_come_back() -> None:
+    tracker = CalloutTracker()
+    tracker.update(state_at(900.0, enemies_with_dead(0)))
+    made_ids = set()
+    for game_time_seconds in range(901, 941):
+        back_at_seconds = [second for second in (915.0, 925.0, 940.0) if second > game_time_seconds]
+        window = (
+            NumbersWindow(
+                ally_dead_count=0,
+                enemy_dead_count=len(back_at_seconds),
+                ends_at_game_time_seconds=940.0,
+                enemies_back_at_game_time_seconds=back_at_seconds,
+            )
+            if back_at_seconds
+            else None
+        )
+        state = state_at(float(game_time_seconds), enemies_with_dead(len(back_at_seconds)), window)
+        made_ids |= {callout.callout_id for callout in tracker.update(state)}
+    assert len(made_ids) == 1
+
+
+def test_enemies_who_are_all_but_back_are_not_called_out() -> None:
+    tracker = CalloutTracker()
+    tracker.update(state_at(900.0, enemies_with_dead(0)))
+    window = NumbersWindow(
+        ally_dead_count=0,
+        enemy_dead_count=2,
+        ends_at_game_time_seconds=914.0,
+        enemies_back_at_game_time_seconds=[912.0, 914.0],
+    )
+    tracker.update(state_at(901.0, enemies_with_dead(2), window))
+    assert tracker.update(state_at(910.0, enemies_with_dead(2), window)) == []
 
 
 def test_one_enemy_down_is_not_called_out() -> None:

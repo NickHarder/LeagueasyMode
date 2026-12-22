@@ -92,12 +92,21 @@ SUMMONER_SPELL_IDS: Final = {
     "Barrier": "SummonerBarrier",
     "Cleanse": "SummonerBoost",
     "Ghost": "SummonerHaste",
+    "Mark": "SummonerSnowball",
 }
 
 
 def raw_summoner_spell_name(display_name: str) -> str:
+    if not display_name:
+        # A snowball's names are all blank while its owner can dash to what it hit.
+        return ""
     spell_id = SUMMONER_SPELL_IDS.get(display_name, display_name)
     return f"GeneratedTip_SummonerSpell_{spell_id}_DisplayName"
+
+
+# What the game calls consumable: a Health Potion, a biscuit, a Control Ward, an elixir. A
+# Refillable Potion (2031) is not, as it fills up again.
+CONSUMABLE_ITEM_IDS: Final = frozenset({2003, 2010, 2055, 2138})
 
 
 def player_payload(seed: PlayerSeed) -> dict[str, JsonValue]:
@@ -108,7 +117,7 @@ def player_payload(seed: PlayerSeed) -> dict[str, JsonValue]:
         "items": [
             {
                 "canUse": False,
-                "consumable": False,
+                "consumable": item_id in CONSUMABLE_ITEM_IDS,
                 "count": 1,
                 "displayName": display_name,
                 "itemID": item_id,
@@ -331,6 +340,21 @@ def ranked_stats(tier: str, division: str, league_points: int, wins: int, losses
     }
 
 
+# The summoner spells' ids in the match history.
+FLASH_SPELL_ID: Final = 4
+SMITE_SPELL_ID: Final = 11
+IGNITE_SPELL_ID: Final = 14
+# A team's players in the order the match history lists them, by the lane and role it gives them
+# when it is right.
+SEAT_BY_LANE_AND_ROLE: Final = {
+    ("TOP", "SOLO"): 1,
+    ("JUNGLE", "NONE"): 2,
+    ("MIDDLE", "SOLO"): 3,
+    ("BOTTOM", "CARRY"): 4,
+    ("BOTTOM", "SUPPORT"): 5,
+}
+
+
 @dataclass(frozen=True)
 class PastGame:
     """One game of a player's history: what they played, where, and whether they won."""
@@ -345,6 +369,26 @@ class PastGame:
     creep_score: int = 0
     team_id: int = 100
     queue_id: int = RANKED_SOLO_QUEUE_ID
+    # The player's place in their team, 1 to 5; None for the one their lane and role go with.
+    seat: int | None = None
+    # None for Smite and Flash in the jungle's place, Ignite and Flash elsewhere.
+    spell_ids: tuple[int, int] | None = None
+
+    @property
+    def seat_in_team(self) -> int:
+        """The player's place in their team, in the order the match history lists it."""
+        return self.seat or SEAT_BY_LANE_AND_ROLE.get((self.lane, self.role), 1)
+
+    @property
+    def participant_id(self) -> int:
+        """The player's participant id: 1 to 5 in the blue team, 6 to 10 in the red."""
+        return self.seat_in_team + (5 if self.team_id == 200 else 0)
+
+    @property
+    def spells(self) -> tuple[int, int]:
+        """The player's two summoner spells, by the match history's ids."""
+        own_spell = SMITE_SPELL_ID if self.seat_in_team == 2 else IGNITE_SPELL_ID
+        return self.spell_ids or (FLASH_SPELL_ID, own_spell)
 
 
 def match_history(
@@ -365,11 +409,16 @@ def match_history(
                     "mapId": past_game.map_id,
                     "queueId": past_game.queue_id,
                     "participantIdentities": [
-                        {"participantId": 1, "player": {"puuid": puuid, "accountId": 9000001}}
+                        {
+                            "participantId": past_game.participant_id,
+                            "player": {"puuid": puuid, "accountId": 9000001},
+                        }
                     ],
                     "participants": [
                         {
-                            "participantId": 1,
+                            "participantId": past_game.participant_id,
+                            "spell1Id": past_game.spells[0],
+                            "spell2Id": past_game.spells[1],
                             "championId": past_game.champion_id,
                             "teamId": past_game.team_id,
                             "stats": {
@@ -401,8 +450,11 @@ def past_game_id(index: int, first_game_id: int | None = None) -> int:
     return (first_game_id if first_game_id is not None else FIRST_PAST_GAME_ID) + index
 
 
-def ten_minute_timeline(creep_score: int, gold: int, participant_id: int = 1) -> JsonValue:
-    """A past game's timeline with a participant's creep score and gold at 10:00."""
+def ten_minute_timeline(creep_score: int, gold: int, participant_id: int = 3) -> JsonValue:
+    """A past game's timeline with a participant's creep score and gold at 10:00.
+
+    The third participant is the blue team's mid laner.
+    """
     return {
         "frames": [
             {"timestamp": 0, "participantFrames": {}},
@@ -422,21 +474,26 @@ def ten_minute_timeline(creep_score: int, gold: int, participant_id: int = 1) ->
     }
 
 
+# The blue team's jungler and the red team's, in a queue that gives each player their position.
+JUNGLER_PARTICIPANT_IDS: Final = (2, 7)
+
+
 def jungle_start_timeline(
     x_position: float,
     y_position: float,
     four_minute_position: tuple[float, float] | None = None,
 ) -> JsonValue:
-    """A past game's timeline that places participant 1 at a point at 2:00, and one at 4:00."""
+    """A past game's timeline that places both junglers at a point at 1:00, and one at 4:00."""
     frames: list[JsonValue] = [
         {"timestamp": 0, "participantFrames": {}},
         {
-            "timestamp": 120_000,
+            "timestamp": 60_000,
             "participantFrames": {
-                "1": {
-                    "participantId": 1,
+                str(jungler_id): {
+                    "participantId": jungler_id,
                     "position": {"x": round(x_position), "y": round(y_position)},
                 }
+                for jungler_id in JUNGLER_PARTICIPANT_IDS
             },
         },
     ]
@@ -445,13 +502,14 @@ def jungle_start_timeline(
             {
                 "timestamp": 240_000,
                 "participantFrames": {
-                    "1": {
-                        "participantId": 1,
+                    str(jungler_id): {
+                        "participantId": jungler_id,
                         "position": {
                             "x": round(four_minute_position[0]),
                             "y": round(four_minute_position[1]),
                         },
                     }
+                    for jungler_id in JUNGLER_PARTICIPANT_IDS
                 },
             }
         )

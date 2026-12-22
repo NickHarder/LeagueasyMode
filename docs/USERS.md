@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T06:21:44Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T19:39:40Z }
 ---
 
 # Users, moments and use cases
@@ -220,7 +220,7 @@ is scored from the post-game timeline, so it has no value until the owner's game
   it is their main or a one-trick, a streak; where their jungler usually starts and is at 4:00;
   which lane is ahead in item gold.
 - **Data and where it lives:** the League client's match history and ranked stats (phase 9).
-- **Required latency:** on screen before the camps spawn (1:30).
+- **Required latency:** on screen before the camps spawn (0:55).
 - **What a wrong answer costs:** a lane played too safe or too greedy; the player's.
 - **Why this and not the alternative:** a lookup site needs a browser, the names typed, and
   minutes; League's scoreboard has no rank or record; an Overwolf app's overview does not run on a
@@ -265,7 +265,8 @@ is scored from the post-game timeline, so it has no value until the owner's game
 - **Several turns or chained tools:** two keys, or one click.
 - **Guarded today by:** `tests/test_cooldowns.py`, `tests/test_click_to_mark.py`, the mark
   browser tests.
-- **Metric:** none: a mark is the player's, and its timer the patch's cooldown, exact.
+- **Metric:** none: a mark is the player's. Its timer is an estimate, the patch's cooldown less the
+  haste that is known; runes and augments are not, so a spell may be back sooner.
 
 ### UC-04: Can we take it
 
@@ -356,8 +357,9 @@ is scored from the post-game timeline, so it has no value until the owner's game
 - **What a wrong answer costs:** noise that teaches the player to ignore the overlay ("reset for
   obj even in aram"); the player's.
 - **Why this and not the alternative:** the Rift's overlay shown everywhere.
-- **Refusal behaviors:** off the Rift, no roles, no Rift timers but the inhibitors' (marked "~"
-  until a recorded ARAM game confirms their respawn time), no team call about objectives or a
+- **Refusal behaviors:** off the Rift, no roles, no Rift timers but the inhibitors' (4:10 on ARAM's
+  map, as all 32 that came back in the 38 recorded games of ARAM: Mayhem took; marked "~" on another
+  map, where no game has confirmed their respawn time), no team call about objectives or a
   reset, no estimate tuned on the Rift.
 - **Several turns or chained tools:** no.
 - **Guarded today by:** `tests/test_other_maps.py`, the off-the-Rift browser tests,

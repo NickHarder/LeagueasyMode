@@ -16,9 +16,11 @@ from leagueasymode.game_state import ScoreboardPlayer
 from leagueasymode.inference import build_path
 from leagueasymode.inference.build_path import BUILD_RULES, BuildRules, next_item
 from leagueasymode.inference.callouts import CalloutTracker
+from leagueasymode.inference.gold import GoldRules, GoldTracker, SwiftplayGoldRules
 from leagueasymode.overlay_state import GoldEstimate, NextItemEstimate, OverlayState, PlayerCard
 from leagueasymode.patch_data import CatalogItem, ItemCatalog
 from leagueasymode.player_intel import PlayerRecord, RecentGame
+from leagueasymode.tuning import Tuning
 
 PATCH_STATS: Final = fixture_patch_stats()
 LONG_SWORD: Final = (1036, "Long Sword", 350)
@@ -170,17 +172,74 @@ def test_a_component_inside_a_component_counts_once() -> None:
 
 def test_the_chance_to_afford_it_comes_from_their_gold() -> None:
     # 2100 to go with 2100 in hand, give or take: an even chance, and affordable now.
-    in_hand = GoldEstimate(source="estimate", total_gold=6100, unspent_gold=2100, band_gold=256)
+    in_hand = GoldEstimate(
+        source="estimate", total_gold=6100, unspent_gold=2100, band_gold=200, unspent_band_gold=256
+    )
     caitlyn = predicted("Caitlyn", BF_SWORD, gold=in_hand, game_time_seconds=1290.0)
     assert caitlyn.chance_to_afford == pytest.approx(0.5, abs=0.01)
     assert caitlyn.affordable_at_game_time_seconds == 1290.0
 
 
 def test_when_their_gold_reaches_it_follows_their_income_so_far() -> None:
-    # 5600 earned past the start in 20 minutes since 1:30 is 4.67 a second; 1000 more to go.
-    short = GoldEstimate(source="estimate", total_gold=6100, unspent_gold=1100, band_gold=256)
+    # 5600 earned past the start in the 1225 seconds since 1:05, when passive gold starts, is 4.57
+    # a second; 1000 more to go.
+    short = GoldEstimate(
+        source="estimate", total_gold=6100, unspent_gold=1100, band_gold=200, unspent_band_gold=256
+    )
     caitlyn = predicted("Caitlyn", BF_SWORD, gold=short, game_time_seconds=1290.0)
-    assert caitlyn.affordable_at_game_time_seconds == pytest.approx(1290.0 + 1000 / (5600 / 1200))
+    assert caitlyn.affordable_at_game_time_seconds == pytest.approx(1290.0 + 1000 / (5600 / 1225))
+
+
+def test_swiftplays_1400_starting_gold_is_no_income() -> None:
+    state = compute_overlay_state(
+        all_game_data(
+            1265.0,
+            players=tuple(
+                dataclasses.replace(seed, items=(BF_SWORD,))
+                if seed.champion_name == "Ahri"
+                else seed
+                for seed in DEFAULT_PLAYERS
+            ),
+            current_gold=1100.0,
+            game_mode="SWIFTPLAY",
+        ),
+        CATALOG,
+        patch_stats=fixture_patch_stats(),
+        gold_tracker=GoldTracker(),
+    )
+    you = next(card for card in state.players if card.is_you)
+    assert you.gold is not None
+    assert you.next_item is not None
+    # 1,100 in hand and a B.F. Sword of 1,300: 1,000 earned past the start in 1,200 seconds.
+    assert you.gold.total_gold == 2400
+    missing_gold = you.next_item.remaining_gold - 1100
+    assert you.next_item.affordable_at_game_time_seconds == pytest.approx(
+        1265.0 + missing_gold / (1000 / 1200)
+    )
+
+
+@pytest.mark.parametrize(
+    ("game_mode", "tuning"),
+    [
+        ("CLASSIC", Tuning(gold=GoldRules(starting_gold=900.0))),
+        ("SWIFTPLAY", Tuning(swiftplay_gold=SwiftplayGoldRules(starting_gold=900.0))),
+    ],
+)
+def test_a_tuned_starting_gold_is_no_income_either(game_mode: str, tuning: Tuning) -> None:
+    state = compute_overlay_state(
+        all_game_data(1265.0, current_gold=2400.0, game_mode=game_mode),
+        CATALOG,
+        patch_stats=fixture_patch_stats(),
+        gold_tracker=GoldTracker(tuning.gold, tuning.swiftplay_gold),
+        tuning=tuning,
+    )
+    you = next(card for card in state.players if card.is_you)
+    assert you.gold is not None
+    assert you.next_item is not None
+    income_per_second = (you.gold.total_gold - 900) / 1200
+    assert you.next_item.affordable_at_game_time_seconds == pytest.approx(
+        1265.0 + (you.next_item.remaining_gold - 2400) / income_per_second
+    )
 
 
 def test_without_gold_there_is_no_chance_or_time() -> None:
@@ -212,7 +271,9 @@ class CountingCatalog(ItemCatalog):
 def test_the_catalog_is_searched_only_when_what_a_player_holds_changes() -> None:
     # The search was 86% of the engine's time on a recorded game (review of 2026-12-22, S12).
     catalog = CountingCatalog(list(CATALOG.items_by_id.values()))
-    gold = GoldEstimate(source="estimate", total_gold=6100, unspent_gold=1100, band_gold=256)
+    gold = GoldEstimate(
+        source="estimate", total_gold=6100, unspent_gold=1100, band_gold=200, unspent_band_gold=256
+    )
     first = next_item(
         player("Caitlyn", BF_SWORD), catalog, fixture_patch_stats(), game_time_seconds=900.0
     )

@@ -138,12 +138,21 @@ from leagueasymode.scoring import (
     RecordedGame,
     counts_toward_thresholds,
     fight_samples,
+    lines_on_enemy_jungler,
+    lines_on_enemy_places,
     lines_on_missing_truth,
     read_recorded_game,
     score_game,
     win_samples,
 )
-from leagueasymode.tuning import Tuning, load_tuning, note_tuning, write_tuning
+from leagueasymode.tuning import (
+    Tuning,
+    load_tuning,
+    note_tuning,
+    passed_over_text,
+    read_tuning_file,
+    write_tuning,
+)
 
 EXIT_SUCCESS: Final = 0
 EXIT_FAILURE: Final = 1
@@ -293,8 +302,14 @@ async def run_overlay(
         else f"Refit weights from {status.path_text(model_weights_path)}",
     )
     tuning_path = settings.tuning or default_tuning_path()
-    tuning, tuning_problem = await asyncio.to_thread(load_tuning, tuning_path)
-    note_tuning(status, tuning_path, tuning, tuning_problem)
+    tuning_file = await asyncio.to_thread(read_tuning_file, tuning_path)
+    note_tuning(
+        status,
+        tuning_path,
+        tuning_file.tuning,
+        tuning_file.problem,
+        tuning_file.passed_over,
+    )
     reporter = ErrorReporter(_crash_reports_directory(settings), status)
     # A recording the last run stopped in the middle of is finished, and so sent like the others.
     await asyncio.to_thread(
@@ -321,7 +336,7 @@ async def run_overlay(
                 command=await asyncio.to_thread(find_claude_command, settings.claude_command),
             ),
             status=status,
-            tuning=tuning,
+            tuning=tuning_file.tuning,
             on_error=reporter.report,
         )
         history_path = settings.accuracy_history or default_accuracy_history_path()
@@ -369,7 +384,7 @@ async def run_overlay(
                     scoring_patch_stats,
                     history_path=history_path,
                     summary_path=summary_path,
-                    tuning=tuning,
+                    tuning=tuning_file.tuning,
                     friend_riot_ids=engine.friends.riot_id_keys,
                 )
             except Exception as error:
@@ -397,7 +412,7 @@ async def run_overlay(
                 RecorderTimings(
                     poll_interval_seconds=settings.poll_interval_seconds,
                     lookup_pause_seconds=settings.player_lookup_pause_seconds,
-                    lookup_rules=tuning.lookups,
+                    lookup_rules=tuning_file.tuning.lookups,
                 ),
                 stop_requested,
                 on_recorded=score_recorded_game,
@@ -821,7 +836,12 @@ def _score(recording_path: Path, settings: Settings, *, should_keep: bool) -> in
     game_version = game_version_of(game.client_resources.get(GAME_VERSION_PATH))
     patch_stats = asyncio.run(_load_patch_stats_once(settings, game_version))
     scores = score_game(game, patch_stats)
-    for line in (*(score.describe() for score in scores), *lines_on_missing_truth(game)):
+    for line in (
+        *(score.describe() for score in scores),
+        *lines_on_enemy_places(game),
+        *lines_on_enemy_jungler(game),
+        *lines_on_missing_truth(game),
+    ):
         print(line)  # noqa: T201 - the command's output
     if patch_stats is None:
         print("combat stats (yours): no stats for this game's patch")  # noqa: T201 - as above
@@ -1054,11 +1074,15 @@ def _tuning(settings: Settings, *, should_write: bool) -> int:
         write_tuning(tuning_path, Tuning())
         sys.stdout.write(f"wrote every value to {tuning_path}; the app reads it when it opens\n")
         return 0
-    tuning, problem = load_tuning(tuning_path)
-    sys.stdout.write(tuning.model_dump_json(indent=2) + "\n")
-    if problem is not None:
-        sys.stderr.write(f"{tuning_path} could not be read ({problem}); these are the defaults\n")
+    tuning_file = read_tuning_file(tuning_path)
+    sys.stdout.write(tuning_file.tuning.model_dump_json(indent=2) + "\n")
+    if tuning_file.problem is not None:
+        sys.stderr.write(
+            f"{tuning_path} could not be read ({tuning_file.problem}); these are the defaults\n"
+        )
         return 1
+    if tuning_file.passed_over:
+        sys.stderr.write(f"{tuning_path}: {passed_over_text(tuning_file.passed_over)}\n")
     return 0
 
 

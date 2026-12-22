@@ -31,14 +31,22 @@ from leagueasymode.config import Settings
 from leagueasymode.engine import OverlayEngine, compute_overlay_state
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.game_state import ScoreboardPlayer
+from leagueasymode.inference.callouts import CalloutTracker
 from leagueasymode.inference.intel import player_intel, queue_record_of
 from leagueasymode.inference.rift_map import RIFT_MAP
 from leagueasymode.jungle_starts import FourMinuteSides, JungleStarts
 from leagueasymode.league_client import LeagueClient
-from leagueasymode.overlay_state import OverlayState, PlayerCard, QueueRecord, RankedStanding
+from leagueasymode.overlay_state import (
+    OverlayState,
+    PlayerCard,
+    PlayerIntel,
+    QueueRecord,
+    RankedStanding,
+)
 from leagueasymode.player_intel import (
     PLAYER_LOOKUP_PATH_PREFIXES,
     EarlyGame,
+    GamePlayerRecord,
     LookupRules,
     PlayerRecord,
     PlayerRecords,
@@ -72,7 +80,7 @@ ZED_TEN_MINUTES: Final = {
     ZED_FIRST_GAME_ID + 3: (70, 3200),
     ZED_FIRST_GAME_ID + 4: (72, 3300),
 }
-# Where Vi was at 2:00 in each of her four jungle games, by game id: red, red, blue, red.
+# Where Vi was at 1:00 in each of her four jungle games, by game id: red, red, blue, red.
 VI_START_POINTS: Final = {
     FIRST_GAME_ID: "order_red_buff",
     FIRST_GAME_ID + 1: "chaos_red_buff",
@@ -144,7 +152,7 @@ def test_history_gives_each_game_newest_first_with_its_champion_position_and_res
         duration_seconds=1800,
         game_id=ZED_FIRST_GAME_ID,
         team_id=100,
-        participant_id=1,
+        participant_id=3,
     )
     assert [game.is_win for game in games] == [True, True, True, False, False]
 
@@ -182,6 +190,49 @@ def test_lane_and_role_give_the_position() -> None:
     assert history_position("NONE", "DUO", "") == ""
     # The game's own position, where the answer has it, wins.
     assert history_position("BOTTOM", "DUO", "UTILITY") == "UTILITY"
+
+
+def position_in_history(past_game: PastGame) -> str:
+    (game,) = recent_games_of(match_history(puuid_of(ZED), [past_game]), puuid_of(ZED))
+    return game.position
+
+
+@pytest.mark.parametrize(
+    ("lane", "role", "seat", "team_id", "position"),
+    [
+        # A top laner the match history calls a jungler, as it does more than half of them.
+        ("JUNGLE", "NONE", 1, 100, "TOP"),
+        ("JUNGLE", "NONE", 2, 100, "JUNGLE"),
+        # What it says of nearly a player in three.
+        ("NONE", "SUPPORT", 2, 200, "JUNGLE"),
+        ("NONE", "SUPPORT", 4, 200, "BOTTOM"),
+        ("TOP", "SOLO", 3, 100, "MIDDLE"),
+        ("BOTTOM", "SOLO", 5, 100, "UTILITY"),
+    ],
+)
+def test_a_past_games_position_is_the_players_place_in_their_team(
+    lane: str, role: str, seat: int, team_id: int, position: str
+) -> None:
+    past_game = PastGame(ZED_ID, lane, role, is_win=True, seat=seat, team_id=team_id)
+    assert position_in_history(past_game) == position
+
+
+def test_in_a_queue_that_gives_no_positions_the_lane_and_role_say_it() -> None:
+    blind = PastGame(ZED_ID, "MIDDLE", "SOLO", is_win=True, seat=1, queue_id=430)
+    assert position_in_history(blind) == "MIDDLE"
+    with_smite = PastGame(ZED_ID, "JUNGLE", "NONE", is_win=True, seat=2, queue_id=430)
+    assert position_in_history(with_smite) == "JUNGLE"
+    # No jungler goes without Smite, and the history calls many a top laner one.
+    without_smite = dataclasses.replace(with_smite, seat=1)
+    assert position_in_history(without_smite) == ""
+
+
+def test_a_top_laner_the_history_calls_a_jungler_is_not_looked_up_as_one() -> None:
+    top_games = [PastGame(ZED_ID, "JUNGLE", "NONE", is_win=True, seat=1) for _ in range(5)]
+    games = recent_games_of(match_history(puuid_of(ZED), top_games), puuid_of(ZED))
+    assert jungle_timeline_paths(games) == []
+    intel = player_intel(PlayerRecord(ranked=None, recent_games=tuple(games)), ZED_ID, "TOP")
+    assert (intel.usual_position, intel.is_off_role) == ("TOP", False)
 
 
 def zed_record() -> PlayerRecord:
@@ -307,8 +358,8 @@ def start_timeline(point_name: str, four_minute_point_name: str | None = None) -
 def test_history_keeps_each_games_id_team_and_participant() -> None:
     games = recent_games_of(vi_history(), puuid_of(VI_SEED))
     assert [(game.game_id, game.team_id, game.participant_id) for game in games[:2]] == [
-        (FIRST_GAME_ID, 100, 1),
-        (FIRST_GAME_ID + 1, 200, 1),
+        (FIRST_GAME_ID, 100, 2),
+        (FIRST_GAME_ID + 1, 200, 7),
     ]
 
 
@@ -758,6 +809,41 @@ async def test_off_the_rift_each_card_carries_the_record_in_this_games_queue() -
     assert later_card.queue_record is not None
     assert later_card.queue_record.recent_game_count == 1
     assert zed_card_of(11, in_mayhem).queue_record is None
+
+
+def test_off_the_rift_no_card_says_what_a_player_does_in_a_jungle_or_a_lane() -> None:
+    # A Vi who usually starts at her red buff starts nowhere in ARAM, which has no jungle and no
+    # lane to have 78 creeps in; two of the recorded games of ARAM: Mayhem called such a start out.
+    record = PlayerRecord(
+        ranked=None,
+        recent_games=tuple(RecentGame(VI_ID, "JUNGLE", is_win=True) for _ in range(6)),
+        jungle_starts=JungleStarts(blue_count=0, red_count=3),
+        four_minute_sides=FourMinuteSides(blue_count=3, red_count=0, mid_count=0),
+        early_games=(EarlyGame(position="JUNGLE", creep_score=78, gold=3500),),
+    )
+    records = {("CHAOS", "vi"): GamePlayerRecord(VI_ID, record, ARAM_MAYHEM_QUEUE_ID)}
+
+    def vi_on(map_number: int) -> tuple[PlayerIntel, list[str]]:
+        state = compute_overlay_state(
+            all_game_data(20.0, map_number=map_number), player_records=records
+        )
+        callouts = CalloutTracker().update(state)
+        (intel,) = [card.intel for card in state.players if card.intel is not None]
+        return intel, [callout.text for callout in callouts]
+
+    on_the_rift, rift_callouts = vi_on(11)
+    assert (on_the_rift.jungle_start_side, on_the_rift.four_minute_half) == ("red", "bot")
+    assert on_the_rift.ten_minute_creep_score == 78.0
+    assert rift_callouts == ["Vi usually starts red, top side (3 of 3)"]
+    in_aram, aram_callouts = vi_on(12)
+    assert (in_aram.jungle_start_side, in_aram.four_minute_half) == (None, None)
+    assert (in_aram.jungle_start_games, in_aram.four_minute_games) == (0, 0)
+    assert (in_aram.ten_minute_creep_score, in_aram.ten_minute_gold) == (None, None)
+    assert in_aram.is_off_role is False
+    assert aram_callouts == []
+    # Her games on the Rift are still counted, as they were.
+    assert in_aram.recent_game_count == 6
+    assert in_aram.usual_position == "JUNGLE"
 
 
 async def test_a_game_of_no_known_queue_has_no_queue_record() -> None:

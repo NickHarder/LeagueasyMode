@@ -46,9 +46,13 @@ def player_intel(
     game_position: str,
     *,
     team: str = "",
+    is_on_the_rift: bool = True,
     rules: IntelRules = INTEL_RULES,
 ) -> PlayerIntel:
     """Return what a player's record says, given the champion and position they have this game.
+
+    Off the Rift, as in ARAM, there is no jungle to start in and no lane to be off, so what a
+    player does in them is left out; their rank and their games on the Rift are not.
 
     Args:
         record: The player's rank and recent games.
@@ -56,6 +60,7 @@ def player_intel(
         game_position: Their position this game, as given or estimated; empty when unknown.
         team: Their team this game, "ORDER" or "CHAOS", which puts a jungle start on the top or
             the bottom half of the map; empty when unknown.
+        is_on_the_rift: Whether this game is on Summoner's Rift.
         rules: The hand-set thresholds.
 
     Returns:
@@ -64,12 +69,14 @@ def player_intel(
     games = record.recent_games
     champion_games = [game for game in games if game.champion_id == champion_id]
     usual_position = _usual_position([game.position for game in games], rules)
-    jungle_starts = record.jungle_starts
+    jungle_starts = record.jungle_starts if is_on_the_rift else None
     early_games = [
-        game for game in record.early_games if not game_position or game.position == game_position
+        game
+        for game in record.early_games
+        if is_on_the_rift and (not game_position or game.position == game_position)
     ]
     jungle_start_side = jungle_starts.usual_side if jungle_starts else None
-    four_minute_sides = record.four_minute_sides
+    four_minute_sides = record.four_minute_sides if is_on_the_rift else None
     usual_four_minute_side = four_minute_sides.usual_side if four_minute_sides else None
     usual_four_minute_half = (
         four_minute_half(usual_four_minute_side, team) if usual_four_minute_side else None
@@ -82,7 +89,9 @@ def player_intel(
         champion_game_count=len(champion_games),
         champion_win_count=sum(1 for game in champion_games if game.is_win),
         usual_position=usual_position,
-        is_off_role=bool(usual_position and game_position and game_position != usual_position),
+        is_off_role=bool(
+            is_on_the_rift and usual_position and game_position and game_position != usual_position
+        ),
         jungle_start_side=jungle_start_side,
         jungle_start_half=start_half(jungle_start_side, team) if jungle_start_side else None,
         jungle_start_count=jungle_starts.usual_count if jungle_starts else 0,

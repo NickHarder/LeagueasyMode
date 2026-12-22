@@ -384,9 +384,14 @@ export function structuresPill(structures: readonly LaneStructures[], side: "all
   };
 }
 
-/** Return the pill for a numbers window, or null once it has closed. */
+/**
+ * Return the pill for a numbers window, or null once it has closed. Its time runs to the first of
+ * those enemies' return, when the count it stands beside is one less.
+ */
 export function numbersPill(window: NumbersWindow, gameTimeSeconds: number): Pill | null {
-  const remainingSeconds = window.ends_at_game_time_seconds - gameTimeSeconds;
+  const firstBackAtSeconds =
+    window.enemies_back_at_game_time_seconds[0] ?? window.ends_at_game_time_seconds;
+  const remainingSeconds = firstBackAtSeconds - gameTimeSeconds;
   if (remainingSeconds <= 0) {
     return null;
   }
@@ -523,7 +528,7 @@ export function formatBand(bandGold: number): string {
 
 /** Return what an enemy holds unspent, with its band: "1.4k ±0.3k unspent". */
 export function formatUnspentGold(gold: GoldEstimate): string {
-  return `${formatThousands(gold.unspent_gold)}${formatBand(gold.band_gold)} unspent`;
+  return `${formatThousands(gold.unspent_gold)}${formatBand(gold.unspent_band_gold)} unspent`;
 }
 
 /**
@@ -1450,7 +1455,7 @@ function overviewRowElement(card: PlayerCard, isQueueRecordShown: boolean): HTML
       ? ""
       : `${String(intel.recent_win_count)}\u2013${String(intel.recent_game_count - intel.recent_win_count)}`;
   // In a queue's record one game on the champion is the usual count, and none is not news: ARAM
-  // deals the champions, and two in three players of the recorded ones had not had theirs lately.
+  // deals the champions, and three in four players of the recorded ones had not had theirs lately.
   const gamesWord = queueRecord?.champion_game_count === 1 ? "game" : "games";
   const championRecordText =
     intel === null

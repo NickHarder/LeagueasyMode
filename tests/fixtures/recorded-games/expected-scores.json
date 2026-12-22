@@ -7,33 +7,75 @@
    "share_correct"
   ],
   [
-   "experience",
+   "gold earned",
+   180,
+   201.64444444444445,
+   "mean_absolute_error_gold"
+  ],
+  [
+   "gold unspent",
+   180,
+   325.30555555555554,
+   "mean_absolute_error_gold"
+  ],
+  [
+   "gold band",
+   180,
+   0.8666666666666667,
+   "share_within_band"
+  ],
+  [
+   "gold unspent band",
+   180,
+   0.8444444444444444,
+   "share_within_band"
+  ],
+  [
+   "gold lead lean",
    20,
-   253.45,
+   -217.0,
+   "mean_signed_error_gold"
+  ],
+  [
+   "gold lead band",
+   20,
+   0.9,
+   "share_within_band"
+  ],
+  [
+   "gold lead side",
+   20,
+   0.95,
+   "share_correct"
+  ],
+  [
+   "experience",
+   200,
+   237.59,
    "mean_absolute_error_experience"
   ],
   [
    "experience band",
-   20,
-   0.85,
+   200,
+   0.715,
    "share_within_band"
   ],
   [
    "positions (likeliest region)",
-   16,
-   0.375,
+   157,
+   0.5859872611464968,
    "share_correct"
   ],
   [
    "positions (chance on the truth)",
-   16,
-   0.2357312456675887,
+   157,
+   0.40152370874800386,
    "mean_chance"
   ],
   [
    "jungle path",
-   3,
-   4511.740472807734,
+   5,
+   4706.282677730854,
    "mean_distance_units"
   ],
   [
@@ -45,7 +87,7 @@
   [
    "win chance",
    21,
-   0.4049170594870239,
+   0.2312742537398736,
    "brier_score"
   ]
  ],

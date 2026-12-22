@@ -11,12 +11,12 @@ from leagueasymode.game_state import RIOT_ID_SEPARATOR, GameSnapshot, Scoreboard
 from leagueasymode.inference.build_path import BUILD_RULES, BuildRules, next_item
 from leagueasymode.inference.combat_stats import combat_stats_of, move_speed_of
 from leagueasymode.inference.cooldowns import (
-    enemies_in_role_order,
+    enemies_in_strip_order,
     has_learned_ultimate,
     marked_spell_names,
     player_ultimate_rank,
 )
-from leagueasymode.inference.gold import PlayerKey, player_key
+from leagueasymode.inference.gold import GOLD_RULES, GoldRules, PlayerKey, player_key
 from leagueasymode.inference.intel import (
     INTEL_RULES,
     IntelRules,
@@ -78,6 +78,7 @@ def player_cards(
     intel_rules: IntelRules = INTEL_RULES,
     position_rules: PositionRules = POSITION_RULES,
     build_rules: BuildRules = BUILD_RULES,
+    gold_rules: GoldRules = GOLD_RULES,
     friend_riot_ids: frozenset[str] = frozenset(),
 ) -> list[PlayerCard]:
     """Return a card for every player, in the order of `players_in_card_order`.
@@ -98,6 +99,7 @@ def player_cards(
         intel_rules: The intel's hand-set thresholds.
         position_rules: The positions'.
         build_rules: The build path's weights.
+        gold_rules: The gold numbers of this game's mode, which the gold estimates follow.
         friend_riot_ids: The owner's friends' Riot IDs, in lower case, whose cards are marked.
 
     Returns:
@@ -112,7 +114,7 @@ def player_cards(
     # The order a mark counts enemies in, so that a click and a shortcut name the same enemy.
     enemy_slots = {
         player_key(enemy): slot
-        for slot, enemy in enumerate(enemies_in_role_order(snapshot), start=1)
+        for slot, enemy in enumerate(enemies_in_strip_order(snapshot), start=1)
     }
     cards = [
         PlayerCard(
@@ -129,7 +131,13 @@ def player_cards(
             item_gold=_item_gold(player, item_catalog),
             finished_item_names=_finished_item_names(player, item_catalog),
             combat_stats=combat_stats_of(snapshot, player, patch_stats),
-            intel=_intel(player, role_guesses[player_key(player)], player_records, intel_rules),
+            intel=_intel(
+                player,
+                role_guesses[player_key(player)],
+                player_records,
+                is_on_the_rift=snapshot.game_data.is_summoners_rift,
+                rules=intel_rules,
+            ),
             queue_record=(
                 None
                 if snapshot.game_data.is_summoners_rift
@@ -147,6 +155,7 @@ def player_cards(
                 patch_stats,
                 player_records=player_records,
                 gold=gold_estimates.get(player_key(player)) if gold_estimates is not None else None,
+                gold_rules=gold_rules,
                 rules=build_rules,
             ),
             last_clue=_last_clue(player, position_clues),
@@ -162,6 +171,7 @@ def player_cards(
                 role_guesses[player_key(player)].role,
                 patch_stats,
                 position_clues,
+                sightings=sightings,
                 player_records=player_records,
                 rules=position_rules,
             ),
@@ -203,6 +213,7 @@ def _next_item(
     *,
     player_records: PlayerRecords | None,
     gold: GoldEstimate | None,
+    gold_rules: GoldRules,
     rules: BuildRules,
 ) -> NextItemEstimate | None:
     """Return a player's likely next finished item, with what their record says they build.
@@ -214,6 +225,7 @@ def _next_item(
         patch_stats: The patch's stats, for the champion's classes; None while unknown.
         player_records: Each player's record; None while unknown.
         gold: Their gold; None while it is not followed.
+        gold_rules: The gold numbers it follows.
         rules: The build path's weights.
 
     Returns:
@@ -227,6 +239,7 @@ def _next_item(
         record=game_record.record if game_record is not None else None,
         champion_id=game_record.champion_id if game_record is not None else 0,
         gold=gold,
+        gold_rules=gold_rules,
         game_time_seconds=snapshot.game_data.game_time_seconds,
         rules=rules,
     )
@@ -239,6 +252,7 @@ def _location(
     patch_stats: PatchStats | None,
     position_clues: Mapping[PlayerKey, list[PositionClue]] | None,
     *,
+    sightings: Mapping[PlayerKey, float] | None,
     player_records: PlayerRecords | None,
     rules: PositionRules,
 ) -> PositionEstimate | None:
@@ -250,6 +264,7 @@ def _location(
         role: Their role, given or worked out.
         patch_stats: The patch's stats, for their move speed; None while unknown.
         position_clues: Each player's clues, oldest first; None while they are not gathered.
+        sightings: When your team last saw each enemy; None while not followed.
         player_records: Each player's record, for a jungler's 4:00 habit; None while unknown.
         rules: The positions' hand-set thresholds.
 
@@ -266,6 +281,8 @@ def _location(
         move_speed=move_speed_of(snapshot, player, patch_stats),
         game_time_seconds=snapshot.game_data.game_time_seconds,
         ally_team=snapshot.ally_team(),
+        is_swiftplay=snapshot.game_data.is_swiftplay,
+        seen_at_seconds=(sightings or {}).get(player_key(player)),
         four_minute_sides=game_record.record.four_minute_sides if game_record else None,
         rules=rules,
     )
@@ -329,6 +346,8 @@ def _intel(
     player: ScoreboardPlayer,
     role_guess: RoleGuess,
     player_records: PlayerRecords | None,
+    *,
+    is_on_the_rift: bool,
     rules: IntelRules,
 ) -> PlayerIntel | None:
     """Return what a player's record says, matched to them by team and champion.
@@ -337,6 +356,7 @@ def _intel(
         player: The player.
         role_guess: Their role this game; a guess is not used to call them off-role.
         player_records: Each player's record; None while unknown.
+        is_on_the_rift: Whether this game is on Summoner's Rift.
         rules: The intel's hand-set thresholds.
 
     Returns:
@@ -351,6 +371,7 @@ def _intel(
         game_record.champion_id,
         role_guess.role if is_position_known else "",
         team=player.team,
+        is_on_the_rift=is_on_the_rift,
         rules=rules,
     )
 
@@ -448,7 +469,40 @@ def numbers_window(snapshot: GameSnapshot) -> NumbersWindow | None:
         ally_dead_count=ally_dead_count,
         enemy_dead_count=enemy_dead_count,
         ends_at_game_time_seconds=max(ends_at_seconds, game_time_seconds),
+        enemies_back_at_game_time_seconds=respawn_times_by_side["enemy"],
     )
+
+
+def enemies_staying_down(
+    window: NumbersWindow, game_time_seconds: float, *, least_seconds: float
+) -> tuple[int, float] | None:
+    """Return how many enemies stay down for a time worth naming, and for how long.
+
+    The most enemies who are all down for at least `least_seconds` more, with the time until the
+    first of those is back. Those back sooner are left out: "4 enemies down for 0:14" was said
+    with one of the four back in half a second.
+
+    Args:
+        window: The numbers window.
+        game_time_seconds: The game's time now.
+        least_seconds: The shortest time worth naming.
+
+    Returns:
+        The count and the seconds; None when no more enemies than allies stay down that long.
+    """
+    seconds_down = [
+        back_at_seconds - game_time_seconds
+        for back_at_seconds in window.enemies_back_at_game_time_seconds
+        if back_at_seconds - game_time_seconds >= least_seconds
+    ]
+    if len(seconds_down) <= window.ally_dead_count:
+        return None
+    return len(seconds_down), min(seconds_down)
+
+
+def enemies_down_text(enemy_count: int) -> str:
+    """Return "2 enemies down", as the callout and the suggestions say it."""
+    return f"{enemy_count} {'enemy' if enemy_count == 1 else 'enemies'} down"
 
 
 def _respawns_at_seconds(player: ScoreboardPlayer, game_time_seconds: float) -> float | None:

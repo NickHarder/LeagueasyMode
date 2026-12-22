@@ -4,10 +4,12 @@ from pathlib import Path
 from typing import Final
 
 import aiohttp
+import pytest
 from aiohttp import web
 from pydantic import JsonValue
 
 from leagueasymode.league_client import (
+    GAMEFLOW_SESSION_PATH,
     ClientCredentials,
     LeagueClient,
     SharedAnswers,
@@ -15,6 +17,7 @@ from leagueasymode.league_client import (
     parse_lockfile,
     parse_process_arguments,
 )
+from leagueasymode.player_intel import MATCH_HISTORY_PATH_TEMPLATE, RANKED_STATS_PATH_TEMPLATE
 from local_servers import serve
 
 CLIENT_PASSWORD: Final = "AbC-123_xyz"  # noqa: S105  a stand-in for the password the client picks
@@ -260,6 +263,36 @@ async def test_a_shared_answer_is_not_kept_for_a_later_game() -> None:
     league_points[0] = 3
     clock_seconds[0] += 300.0
     assert await shared_answers.answer(path, ask) == {"leaguePoints": 3}
+
+
+@pytest.mark.parametrize("trouble", ["not JSON", "an error", "no answer"])
+@pytest.mark.parametrize("path_template", [RANKED_STATS_PATH_TEMPLATE, MATCH_HISTORY_PATH_TEMPLATE])
+@pytest.mark.parametrize(
+    "puuid",
+    ["3f0c9a52-1d7e-4b86-9c04-5ae1d2b7f690", "Kq7_made-up" + "0a-B_9" * 11 + "x"],
+)
+async def test_no_log_line_says_whose_answer_did_not_come(
+    caplog: pytest.LogCaptureFixture, trouble: str, path_template: str, puuid: str
+) -> None:
+    async def answer(request: web.Request) -> web.Response:
+        if trouble == "no answer" and request.transport is not None:
+            request.transport.close()
+        return web.Response(
+            status=500 if trouble == "an error" else 200, text="<html>", content_type="text/html"
+        )
+
+    application = web.Application()
+    application.router.add_get("/{client_path:.+}", answer)
+    async with serve(application) as base_url, aiohttp.ClientSession() as session:
+        client = LeagueClient(session, base_url, SERVER_PASSWORD, tls_context=None)
+        with caplog.at_level("DEBUG", logger="leagueasymode"):
+            assert await client.get_json(path_template.format(puuid=puuid)) is None
+            assert await client.get_json(GAMEFLOW_SESSION_PATH) is None
+    [players_line, session_line] = caplog.messages
+    assert puuid not in players_line
+    assert path_template.format(puuid="<player>") in players_line
+    # What names nobody is said whole.
+    assert GAMEFLOW_SESSION_PATH in session_line
 
 
 async def test_one_who_stops_waiting_for_a_shared_answer_leaves_it_to_the_other() -> None:

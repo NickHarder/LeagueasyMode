@@ -8,19 +8,23 @@ from pydantic import JsonValue
 from data_dragon_fixtures import fixture_patch_stats
 from game_payloads import (
     DEFAULT_PLAYERS,
+    all_game_data,
     champion_kill_event,
     dragon_kill_event,
+    inhibitor_killed_event,
     turret_killed_event,
 )
+from leagueasymode.game_state import GameSnapshot
 from leagueasymode.game_summary import (
     GameSummary,
     SummaryMoment,
     SummaryPoint,
+    feed_moments,
     game_summary,
     win_swings,
 )
 from leagueasymode.scoring import read_recorded_game, score_game
-from recorded_games import game_timeline, write_scored_recording
+from recorded_games import game_timeline, usual_gold, write_scored_recording
 
 SCHEMA_PATH: Final = Path(__file__).parents[1] / "overlay" / "web" / "game_summary.schema.json"
 
@@ -75,12 +79,33 @@ def test_the_feed_becomes_the_games_moments_from_your_side(tmp_path: Path) -> No
     ]
 
 
+@pytest.mark.parametrize("game_mode", ["KIWI", "SWIFTPLAY"])
+def test_a_structure_a_minion_took_is_the_other_teams_moment(game_mode: str) -> None:
+    # Minions took 5 of the 184 turrets of the recorded games of ARAM: Mayhem, and a turret or an
+    # inhibitor in 5 of Swiftplay's 28. What Swiftplay fells by itself, nobody took.
+    feed = [
+        turret_killed_event(1, 600.0, "Turret_TOrder_L1_P3_1_0", "Minion_T200L1S04N0007"),
+        inhibitor_killed_event(2, 900.0, "Inhib_TChaos_L1_P1_1_0", "Minion_T100L1S09N0002"),
+        turret_killed_event(3, 1000.0, "Turret_TOrder_L1_P2_1_0", "Turret_TOrder_L1_P2_1_0"),
+        inhibitor_killed_event(4, 1001.0, "Inhib_TOrder_L1_P1_1_0", "Unknown"),
+    ]
+    snapshot = GameSnapshot.model_validate(all_game_data(1100.0, events=feed, game_mode=game_mode))
+    assert [(moment.kind, moment.side, moment.text) for moment in feed_moments(snapshot)] == [
+        ("turret", "enemy", "their team took your mid outer turret"),
+        ("inhibitor", "ally", "your team took their mid inhibitor"),
+    ]
+
+
 def test_the_win_chance_and_the_gold_lead_come_minute_by_minute(tmp_path: Path) -> None:
     summary = summary_of(tmp_path)
     assert [point.minute for point in summary.win_chance] == list(range(16))
     assert all(0.0 < point.value < 1.0 for point in summary.win_chance)
-    # The timeline gives every player the same gold: no lead, minute by minute.
-    assert [point.value for point in summary.gold_lead_true] == [0.0] * 16
+    # The first five players are yours, and the timeline's gold says how far they lead.
+    assert [point.value for point in summary.gold_lead_true] == [
+        sum(gold.total_gold for gold in usual_gold(minute)[:5])
+        - sum(gold.total_gold for gold in usual_gold(minute)[5:])
+        for minute in range(16)
+    ]
     assert len(summary.gold_lead_estimated) == 16
     assert len(summary.swings) == 3
 

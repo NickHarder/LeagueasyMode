@@ -57,7 +57,8 @@ class TimelineEvent(RiotPayloadModel):
     # The placer of a ward, and its kind.
     creator_id: int = Field(default=0, alias="creatorId")
     ward_type: str = Field(default="", alias="wardType")
-    # An epic monster's kill: the team that took it, and the monster.
+    # An epic monster's kill: the team that took it, which the League client leaves out, and the
+    # monster.
     killer_team_id: int = Field(default=0, alias="killerTeamId")
     monster_type: str = Field(default="", alias="monsterType")
     monster_sub_type: str = Field(default="", alias="monsterSubType")

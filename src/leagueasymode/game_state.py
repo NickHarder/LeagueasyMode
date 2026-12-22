@@ -72,7 +72,7 @@ class GameEvent(RiotPayloadModel):
 
 
 class EventList(RiotPayloadModel):
-    """The whole feed so far, oldest first."""
+    """The feed so far, oldest first; a reconnect starts it over (`kept_feed.py`)."""
 
     events: list[GameEvent] = Field(alias="Events")
 

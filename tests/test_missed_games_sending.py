@@ -10,7 +10,8 @@ import pytest
 from pydantic import JsonValue
 
 from leagueasymode.engine_status import StatusBoard
-from leagueasymode.missed_games import games_on_page, write_missed_game
+from leagueasymode.match_history import games_on_page
+from leagueasymode.missed_games import write_missed_game
 from leagueasymode.recording import sender
 from leagueasymode.recording.anonymize import anonymize_recording, is_anonymized_copy
 from leagueasymode.recording.file_format import (

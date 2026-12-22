@@ -223,7 +223,7 @@ def combat_stats_of(
 ) -> CombatStats | None:
     """Return a player's combat stats: the game's own for the player on this machine.
 
-    While the game loads it answers a move speed and an armor of 0 for that player (in 27 of
+    While the game loads it answers a move speed and an armor of 0 for that player (in 25 of
     the 47 recorded games, for up to 3:40 of real time): stats it has not worked out yet, which
     are not shown as exact. The estimate stands in, as for any other player.
 

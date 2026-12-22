@@ -6,6 +6,69 @@ skill has the format.
 
 ## 2026-12-22
 
+- The menu has "Open with League", which the owner asked for: a small agent of launchd's looks once
+  a minute whether League's client runs and opens the app in the background. "Open at login", which
+  the owner does not want, stays as it was. An app the player quit stays closed until the client is
+  started anew, one that keeps crashing is opened three times at most, and one turned off in System
+  Settings stays off.
+- Games the client lists no more are asked for by their numbers, which the raw recordings on the Mac
+  hold: 25 of the owner's since 2026-10-28 were never recorded (of 66; the entry below says 23 of
+  64). Each is asked for five times at most, and the status page says how many did not come. Every
+  game the client lists is remembered from now on. That the client answers for them, and that it says
+  who is signed in, is reported by others and not yet seen on the owner's Mac.
+- Build 270, the merged review, was published at 19:40 UTC, and the owner's Mac installed it. On its
+  first start with League open it fetched 21 games played without the app, of 2026-12-15 to 12-19,
+  and all 21 arrived in the recordings repository. The League client lists only about the latest 21
+  games, so the games of 2026-11-15 to 12-14 are gone for the app.
+- A correction to the entry below on gold: that no price came from a judged game is true of the 646
+  past games only. The player's own exact gold, what is left after a shopping trip and Swiftplay's
+  raise of the prices were read off the five judged games, so on other games the gold may be
+  further off than the 135 to 279 measured.
+- Three reviewers read the joined work and a fourth checked the repairs. Repaired: an older
+  `tuning.json` was thrown away whole for one retired name; the loading screen showed a gold deficit
+  that did not exist; an undone potion or pair of boots counted as spent; an enemy was shown to hold
+  too much gold after a shopping trip; a marked snowball could be counted down twice.
+- "4 enemies down for 0:14" was said with one of the four back in half a second: half of these
+  callouts overstated the time by 5 seconds or more. They now name as many as stay down, and are
+  made once a fight, as the documents promised.
+- Gold and experience were measured on sound recordings for the first time, and repaired. Swiftplay
+  was priced and levelled as a standard game, several prices were wrong, an enemy jungler's farm out
+  of sight was missing, and an enemy's shopping trip is seen late. Prices and rates now come from
+  646 past games' timelines and the player's own exact gold, none of them a judged game. On the
+  five judged Rift games gold is 135 to 279 off (250 to 678 before) and its band holds the truth 77
+  to 87% of the time (26 to 65% before). Large leads are still told smaller than they are.
+- A reviewer who had not written them found the team's gold lead leaning to the player's side in all
+  five games, unreported. The cause is repaired, and `leagueasymode score` prints the lean, its band
+  and how often the right side is named.
+- Likely places are weighed by where 693 past games found each role, an enemy counts as unseen since
+  they were last seen, a past game's role is read from the seat in the team, a jungler's start at
+  1:00, and biscuits, elixirs, rune boots and the support item's free upgrade are no trip to base.
+  For enemies unseen 0:10 or more the places do no better than their role's habits (41% against
+  42%), so they stay behind "Show experimental estimates", as does the win chance.
+- What the overlay says in ARAM: Mayhem was held against the 38 sound recordings of it. In that mode
+  a mark named another enemy than the one in the row counted to in 2,877 of 3,500 sampled marks,
+  since it counted in role order and the strip lists them as the game does; it now counts the rows.
+  Marked summoner spells run by the map's own haste (Flash 2:56, not 5:00), and nothing is said of a
+  jungle start, a lane opponent or the usual numbers at 10:00, which are facts of the Rift.
+- ARAM's snowball has no name on the scoreboard for the 3 seconds in which its owner can dash. It can
+  be marked then too, and a marked one dashed with is back a quarter sooner, as the games show. It
+  is the first sign of an enemy's spell seen in the game's API: 1,370 hits in 38 games.
+- After a reconnect the game lists its events anew, so the inhibitors and kills from before it were
+  forgotten, in 1 of 47 games. The whole feed is kept now. The last game's window tells the turrets
+  and inhibitors a minion took. The quick roast case has the time spent dead, which was read under a
+  name none of the 44 end-of-game answers uses; no line's wording changed.
+- "Item gold" on Tab is a true sum, but names the side that leads in gold in only 371 of 714 minutes
+  of ARAM: Mayhem. It is left as it is: what is shown there is the owner's to say. The enemy's
+  damage mix is scored after each game from now on.
+- The owner merged the pull request of the night's work (`eeb66cb`) and sent the recorded games
+  again: all 47 copies in the recordings repository were replaced, `doctor` finds no damage in any,
+  and every field that can hold a name holds a pseudonym, a champion or nothing. The damaged copies
+  had hidden most of what the estimators miss: a ranked game of 26 minutes had no player-minute of
+  gold to score, and has 234 now.
+- The two public test games were made again from the sound copies, as the owner agreed, with the
+  same answers at the same times. The region of the server, which the new copies in the private
+  repository keep, is blanked in the public ones. Their pinned scores are taken anew for that reason
+  alone: no estimator changed.
 - Games played while the app was not running are fetched and sent, as the owner asked ("It still
   should upload games even if it wasn't active as soon as I come back / start it back up"). The
   game's own API is silent once a game is over, so these come from the League client's match

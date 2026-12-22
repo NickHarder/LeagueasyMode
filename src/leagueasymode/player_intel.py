@@ -8,8 +8,7 @@ is asked about again, since that game's result, at the least, is new. A player t
 answer for is left out; when it answers for nobody, each is asked about once more, and then not
 again until the next game.
 
-The shapes read here are the client's as other tools describe them; the recorder keeps each answer
-so the first recorded game confirms them.
+The shapes read here are those of the client's answers in the recorded games.
 """
 
 import asyncio
@@ -74,7 +73,16 @@ RANKED_TIERS: Final = frozenset(
 SUMMONERS_RIFT_MAP_ID: Final = 11
 # A game shorter than this was remade, and says nothing about the player.
 SHORTEST_COUNTED_GAME_SECONDS: Final = 300
-POSITIONS: Final = frozenset({"TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"})
+# In the order the client lists a team's five players in a game whose queue gives each a position.
+POSITIONS_BY_SEAT: Final = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
+POSITIONS: Final = frozenset(POSITIONS_BY_SEAT)
+# The queues seen to list their teams so: Draft Pick, Ranked Solo/Duo, Ranked Flex, Swiftplay and
+# 710. In the owner's recordings of October and November 2026 the scoreboard's position is the
+# seat's for all 70 players of 7 Rift games; of 1,890 lines of past games the second seat has
+# Smite in all 428 and no other seat in any; and the second seat killed the most jungle monsters
+# by 10:00 in 1,603 of 1,606 teams.
+SEATED_QUEUE_IDS: Final = frozenset({400, 420, 440, 480, 710})
+SMITE_SPELL_ID: Final = 11
 TEAM_ONE: Final = "ORDER"
 TEAM_TWO: Final = "CHAOS"
 JUNGLE_POSITION: Final = "JUNGLE"
@@ -144,7 +152,7 @@ class HistoryStats(RiotPayloadModel):
 
 
 class HistoryTimeline(RiotPayloadModel):
-    """Where a participant played, as the match history guesses it."""
+    """Where a participant played, as the match history guesses it: often wrongly."""
 
     lane: str = ""
     role: str = ""
@@ -156,6 +164,8 @@ class HistoryParticipant(RiotPayloadModel):
     participant_id: int = Field(default=0, alias="participantId")
     team_id: int = Field(default=0, alias="teamId")
     champion_id: int = Field(default=0, alias="championId")
+    first_spell_id: int = Field(default=0, alias="spell1Id")
+    second_spell_id: int = Field(default=0, alias="spell2Id")
     team_position: str = Field(default="", alias="teamPosition")
     stats: HistoryStats = Field(default_factory=HistoryStats)
     timeline: HistoryTimeline = Field(default_factory=HistoryTimeline)
@@ -399,7 +409,14 @@ def recent_games_of(payload: JsonValue | None, puuid: str) -> list[RecentGame]:
     return [
         RecentGame(
             champion_id=line.champion_id,
-            position=history_position(line.timeline.lane, line.timeline.role, line.team_position),
+            position=history_position(
+                line.timeline.lane,
+                line.timeline.role,
+                line.team_position,
+                queue_id=game.queue_id,
+                participant_id=line.participant_id,
+                spell_ids=(line.first_spell_id, line.second_spell_id),
+            ),
             is_win=line.stats.win,
             item_ids=line.stats.item_ids(),
             creep_score=line.stats.total_minions_killed + line.stats.neutral_minions_killed,
@@ -510,21 +527,53 @@ def _jungle_games_read(recent_games: Sequence[RecentGame], rules: LookupRules) -
     return jungle_games
 
 
-def history_position(lane: str, role: str, team_position: str) -> str:
+def history_position(
+    lane: str,
+    role: str,
+    team_position: str,
+    *,
+    queue_id: int = 0,
+    participant_id: int = 0,
+    spell_ids: tuple[int, int] = (0, 0),
+) -> str:
     """Return the position a past game was played in, as the game names positions.
+
+    In a queue that gives each player a position, it is their place in their team. The lane and
+    role the match history guesses are for the other queues only: of the past games in the
+    owner's recordings they gave 6 in 10 right, 3 in 10 not at all and 1 in 10 wrong, half of the
+    top laners being called junglers.
 
     Args:
         lane: The match history's lane ("TOP", "JUNGLE", "MIDDLE", "BOTTOM").
         role: The match history's role ("SOLO", "CARRY", "SUPPORT", ...), which splits bottom.
         team_position: The game's own position, when the answer has one; it wins.
+        queue_id: The game's queue; 0 when not known.
+        participant_id: The player's participant id, 1 to 5 in the blue team and 6 to 10 in the
+            red; 0 when not known.
+        spell_ids: Their two summoner spells; zeros when not known.
 
     Returns:
         "TOP", "JUNGLE", "MIDDLE", "BOTTOM" or "UTILITY"; empty when it cannot be told.
     """
     if team_position.upper() in POSITIONS:
         return team_position.upper()
-    lane_name = lane.upper()
-    role_name = role.upper()
+    if queue_id in SEATED_QUEUE_IDS and participant_id > 0:
+        return POSITIONS_BY_SEAT[(participant_id - 1) % len(POSITIONS_BY_SEAT)]
+    if lane.upper() == JUNGLE_POSITION and any(spell_ids) and SMITE_SPELL_ID not in spell_ids:
+        return ""
+    return _position_of_lane(lane.upper(), role.upper())
+
+
+def _position_of_lane(lane_name: str, role_name: str) -> str:
+    """Return the position the match history's lane and role name.
+
+    Args:
+        lane_name: The lane, in capitals.
+        role_name: The role, in capitals, which splits bottom.
+
+    Returns:
+        The position; empty when they name none.
+    """
     if lane_name in {"TOP", "JUNGLE"}:
         return lane_name
     if lane_name in {"MIDDLE", "MID"}:

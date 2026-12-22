@@ -15,6 +15,7 @@ from leagueasymode.inference.positions import (
     position_estimate,
 )
 from leagueasymode.inference.rift_map import RIFT_MAP, region_center
+from leagueasymode.inference.sightings import SightingTracker
 from leagueasymode.jungle_starts import MAP_HALF_BY_REGION, FourMinuteSides
 from leagueasymode.overlay_state import (
     OverlayPreferences,
@@ -99,6 +100,100 @@ def test_unseen_for_long_only_the_roles_habits_remain() -> None:
     assert caitlyn.regions[0].region == "bot_lane"
 
 
+def test_once_the_lanes_open_a_player_leaves_the_lane_they_began_in() -> None:
+    # In 693 past games' timelines, a bottom laner is in the bottom lane for 72% of the first
+    # 14 minutes, and after 21:00 more often in the middle one than there.
+    clue = [at_point("chaos_fountain", 100.0)]
+    laning = estimate("Caitlyn", "BOTTOM", clue, 780.0)
+    late = estimate("Caitlyn", "BOTTOM", clue, 1800.0)
+    assert (laning.regions[0].region, late.regions[0].region) == ("bot_lane", "mid_lane")
+    assert laning.away_chance < 0.35
+    assert late.away_chance > 0.8
+
+
+def test_in_swiftplay_the_lanes_open_sooner() -> None:
+    # At 12:00 a bottom laner of a past Swiftplay game is in the bottom lane 42% of the time, one
+    # of a standard game 65%; at 16:00, 24% and 53%.
+    def away_chance(game_time_seconds: float, game_mode: str) -> float:
+        state = compute_overlay_state(
+            all_game_data(game_time_seconds, game_mode=game_mode), clue_tracker=ClueTracker()
+        )
+        location = next(card for card in state.players if card.champion_name == "Caitlyn").location
+        assert location is not None
+        return location.away_chance
+
+    assert away_chance(600.0, "SWIFTPLAY") == away_chance(600.0, "CLASSIC") < 0.35
+    assert away_chance(720.0, "CLASSIC") < 0.35 < 0.55 < away_chance(720.0, "SWIFTPLAY") < 0.65
+    assert away_chance(960.0, "CLASSIC") < 0.65 < 0.8 < away_chance(960.0, "SWIFTPLAY")
+
+
+def test_a_region_weighs_the_same_however_many_points_the_map_gives_it() -> None:
+    # With the whole map in reach, the chance of a region is the share of time spent there.
+    chances = point_chances(
+        "ORDER",
+        "TOP",
+        [at_point("order_fountain", 100.0)],
+        move_speed=MOVE_SPEED,
+        game_time_seconds=700.0,
+    )
+    in_top_lane = sum(
+        chance for name, chance in chances.items() if RIFT_MAP.points[name].region == "top_lane"
+    )
+    assert in_top_lane == pytest.approx(0.755, abs=0.005)
+
+
+def at_fountain(game_time_seconds: float) -> PositionClue:
+    return PositionClue(
+        kind="fountain",
+        game_time_seconds=game_time_seconds,
+        place="in base",
+        point_name="chaos_fountain",
+        region="chaos_base",
+    )
+
+
+def test_out_of_base_they_run_ahead_of_their_walk() -> None:
+    walk_units = RIFT_MAP.distance("chaos_fountain", "chaos_mid_outer_turret")
+    seconds = (walk_units - 2500.0) / MOVE_SPEED
+    from_base, from_a_turret = (
+        point_chances(
+            "CHAOS",
+            "MIDDLE",
+            [clue],
+            move_speed=MOVE_SPEED,
+            game_time_seconds=600.0 + seconds,
+        )
+        for clue in (at_fountain(600.0), at_point("chaos_fountain", 600.0))
+    )
+    assert from_base.get("chaos_mid_outer_turret", 0.0) > 0.0
+    assert "chaos_mid_outer_turret" not in from_a_turret
+    # The soonest to a lane counts it too.
+    zed = estimate("Zed", "MIDDLE", [at_fountain(600.0)], 605.0)
+    walk_to_mid = RIFT_MAP.distance("chaos_fountain", "mid_center")
+    assert zed.reach_mid_seconds == pytest.approx((walk_to_mid - 3000.0) / MOVE_SPEED - 5.0)
+
+
+@pytest.mark.parametrize("role", ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY", ""])
+@pytest.mark.parametrize("champion_name", ["Zed", "Ahri"])
+def test_a_chance_is_never_below_0_or_above_1(champion_name: str, role: str) -> None:
+    farming = [
+        PositionClue(
+            kind="jungle" if region.endswith("jungle") else "lane",
+            game_time_seconds=600.0,
+            place="farming",
+            point_name=None,
+            region=region,
+        )
+        for region in ("top_lane", "mid_lane", "bot_lane", "order_jungle", "chaos_jungle")
+    ]
+    clues = [*farming, *(at_point(name, 600.0) for name in RIFT_MAP.points)]
+    for clue in clues:
+        for since_seconds in (0.0, 1.0, 7.0, 20.0, 60.0, 900.0):
+            found = estimate(champion_name, role, [clue], 600.0 + since_seconds)
+            assert 0.0 <= found.away_chance <= 1.0
+            assert all(0.0 <= region.chance <= 1.0 for region in found.regions)
+
+
 def test_a_jungler_seen_farming_is_somewhere_in_their_jungle() -> None:
     farming = PositionClue(
         kind="jungle",
@@ -151,6 +246,58 @@ def test_the_overlay_shows_where_each_player_likely_is() -> None:
     assert zed.location is not None
     assert [card.champion_name for card in state.players if card.is_you] == ["Ahri"]
     assert compute_overlay_state(all_game_data(600.0)).players[0].location is None
+
+
+def test_a_player_is_unseen_since_they_were_last_seen_not_since_their_last_place() -> None:
+    clue = at_point("chaos_mid_outer_turret", 600.0)
+
+    def unseen_seconds(clues: list[PositionClue], seen_at_seconds: float | None) -> float | None:
+        zed = position_estimate(
+            scoreboard_player("Zed"),
+            "MIDDLE",
+            clues,
+            move_speed=MOVE_SPEED,
+            game_time_seconds=912.0,
+            ally_team="ORDER",
+            seen_at_seconds=seen_at_seconds,
+        )
+        assert zed is not None
+        return zed.unseen_seconds
+
+    assert unseen_seconds([clue], 900.0) == 12.0
+    # A place found since the last sighting, such as a respawn, is the later of the two.
+    assert unseen_seconds([clue], 500.0) == 312.0
+    assert unseen_seconds([clue], None) == 312.0
+    assert unseen_seconds([], 900.0) == 12.0
+
+
+def test_an_enemy_seen_farming_late_is_not_missing_since_their_last_respawn() -> None:
+    # Zed respawns at 10:00. At 15:00 his creep score rises: with the lanes open that names no
+    # place, but your team sees him.
+    clue_tracker, sighting_tracker, callouts = ClueTracker(), SightingTracker(), CalloutTracker()
+
+    def zed_at(game_time_seconds: float, *, is_dead: bool, creep_score: int) -> OverlayState:
+        players = tuple(
+            dataclasses.replace(seed, is_dead=is_dead, creep_score=creep_score)
+            if seed.champion_name == "Zed"
+            else seed
+            for seed in DEFAULT_PLAYERS
+        )
+        return compute_overlay_state(
+            all_game_data(game_time_seconds, players=players),
+            clue_tracker=clue_tracker,
+            sighting_tracker=sighting_tracker,
+        )
+
+    zed_at(599.0, is_dead=True, creep_score=60)
+    zed_at(600.0, is_dead=False, creep_score=60)
+    callouts.update(zed_at(899.0, is_dead=False, creep_score=60))
+    zed_at(900.0, is_dead=False, creep_score=70)
+    soon_after = zed_at(912.0, is_dead=False, creep_score=70)
+    zed = next(card for card in soon_after.players if card.champion_name == "Zed")
+    assert zed.location is not None
+    assert (zed.location.unseen_seconds, zed.seen_seconds_ago) == (12.0, 12.0)
+    assert [callout for callout in callouts.update(soon_after) if callout.kind == "missing"] == []
 
 
 def you_in_mid() -> PlayerCard:

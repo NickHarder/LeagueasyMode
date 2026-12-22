@@ -1,11 +1,13 @@
 """Cooldowns the player marks: when an enemy's Flash, other summoner spell or ultimate is back.
 
 The game never says when another player casts a spell, so the player marks it, with a hotkey in
-the macOS app: an enemy by their place in role order (1 top to 5 support), then the spell. The
-timer starts at the game time of the mark. Its length is the patch's cooldown (Data Dragon), the
-ultimate's at the rank the enemy's level gives (6, 11 and 16), shortened by the haste the enemy's
-items give: cooldown * 100 / (100 + haste). Runes and other haste are not known, so the spell may
-be back a little sooner than shown.
+the macOS app: an enemy by their place in the enemy strip (on the Rift in role order, 1 top to 5
+support; elsewhere as the game lists them), then the spell. The timer starts at the game time of
+the mark. Its length is the patch's cooldown (Data Dragon), the ultimate's at the rank the enemy's
+level gives (6, 11 and 16), shortened by the haste the enemy's items give, and for a summoner spell
+by the Howling Abyss's own: cooldown * 100 / (100 + haste). ARAM's snowball is back sooner still
+once its owner dashed with it (`snowballs.py`). Runes, augments and other haste are not known, so
+the spell may be back a little sooner than shown.
 """
 
 from typing import Final, Literal
@@ -17,7 +19,14 @@ from leagueasymode.game_state import (
     SummonerSpell,
     champion_alias_of,
 )
+from leagueasymode.inference.gold import SAME_CHAMPION_SEPARATOR
+from leagueasymode.inference.objectives import HOWLING_ABYSS_MAP_NUMBER
 from leagueasymode.inference.roles import assign_roles
+from leagueasymode.inference.snowballs import (
+    SHARE_LEFT_BY_A_DASH,
+    SNOWBALL_SPELL_ID,
+    SnowballTracker,
+)
 from leagueasymode.overlay_state import CooldownTimer
 
 type MarkedSpell = Literal["flash", "summoner", "ultimate"]
@@ -54,11 +63,21 @@ SUMMONER_SPELL_LABELS: Final = {
     "SummonerHaste": "GHO",
     "SummonerSmite": "SMT",
 }
+# The summoner spell haste ARAM's map gives everyone, by the League wiki's "Howling Abyss Aura" as a
+# web search quoted it on 2026-12-22. Held against how often each spell was cast in 37 recorded
+# games of ARAM: Mayhem, by players without haste boots, Cosmic Insight or an augment in the spell's
+# place. Of the 354 spells but the snowball cast at least twice, 104 were cast more often than the
+# patch's cooldown allows, and 1 more often than this haste does. Of the 187 snowballs 98 and 22
+# were, and 3 more often than this haste and a dash each time do (`snowballs.py`).
+HOWLING_ABYSS_SUMMONER_SPELL_HASTE: Final = 70.0
 PERCENT: Final = 100.0
 
 
-def enemies_in_role_order(snapshot: GameSnapshot) -> list[ScoreboardPlayer]:
-    """Return the enemies in role order, top to support, as the enemy strip shows them.
+def enemies_in_strip_order(snapshot: GameSnapshot) -> list[ScoreboardPlayer]:
+    """Return the enemies as the enemy strip lists them, which is how a mark counts them.
+
+    On the Rift in role order, top to support. Off it, as in ARAM, nobody has a role, and the
+    strip keeps the scoreboard's order.
 
     Args:
         snapshot: The game's state.
@@ -67,10 +86,12 @@ def enemies_in_role_order(snapshot: GameSnapshot) -> list[ScoreboardPlayer]:
         The enemies; a role nobody has goes last, in scoreboard order.
     """
     ally_team = snapshot.ally_team()
-    role_guesses = assign_roles(snapshot)
     enemies = [
         (index, player) for index, player in enumerate(snapshot.players) if player.team != ally_team
     ]
+    if not snapshot.game_data.is_summoners_rift:
+        return [player for _, player in enemies]
+    role_guesses = assign_roles(snapshot)
     ordered_enemies = sorted(
         enemies,
         key=lambda pair: (
@@ -88,19 +109,22 @@ def marked_cooldown(
     enemy_slot: int,
     spell: MarkedSpell,
     patch_stats: PatchStats | None,
+    snowballs: SnowballTracker | None = None,
 ) -> CooldownTimer | None:
     """Return the timer of a spell the player marked an enemy as having just used.
 
     Args:
         snapshot: The game's state at the mark.
-        enemy_slot: The enemy's place in role order, 1 for top to 5 for support.
+        enemy_slot: The enemy's place in the strip, from 1 (`enemies_in_strip_order`).
         spell: "flash", "summoner" for their other summoner spell, or "ultimate".
         patch_stats: The patch's cooldowns; None while unknown.
+        snowballs: What was seen of the enemies' snowballs this game, told of a snowball's mark;
+            None when nothing was.
 
     Returns:
         The timer, or None when there is no such enemy or the patch's cooldowns are unknown.
     """
-    enemies = enemies_in_role_order(snapshot)
+    enemies = enemies_in_strip_order(snapshot)
     if patch_stats is None or not 1 <= enemy_slot <= len(enemies):
         return None
     enemy = enemies[enemy_slot - 1]
@@ -114,9 +138,27 @@ def marked_cooldown(
     base_cooldown_seconds = _summoner_spell_cooldown_seconds(summoner_spell, patch_stats)
     if base_cooldown_seconds is None:
         return None
-    summoner_spell_haste = sum(haste.summoner_spell_haste for haste in item_hastes)
-    return CooldownTimer(
-        cooldown_id=f"{enemy.champion_name}-{spell}-{marked_at_seconds:.1f}",
+    map_haste = (
+        HOWLING_ABYSS_SUMMONER_SPELL_HASTE
+        if snapshot.game_data.map_number == HOWLING_ABYSS_MAP_NUMBER
+        else 0.0
+    )
+    summoner_spell_haste = map_haste + sum(haste.summoner_spell_haste for haste in item_hastes)
+    cooldown_seconds = _hasted(base_cooldown_seconds, summoner_spell_haste)
+    dashed_cooldown_seconds = cooldown_seconds * SHARE_LEFT_BY_A_DASH
+    last_dash_seconds = (
+        snowballs.last_dash_seconds(enemy)
+        if snowballs is not None and summoner_spell.spell_id() == SNOWBALL_SPELL_ID
+        else None
+    )
+    # Until a snowball dashed with can be back, a mark can only mean that one, unless a new hit is
+    # open: haste nobody sees can bring it back sooner.
+    is_dash_of_this_mark = (
+        last_dash_seconds is not None
+        and marked_at_seconds - last_dash_seconds < dashed_cooldown_seconds
+    )
+    timer = CooldownTimer(
+        cooldown_id=_cooldown_id(enemy, spell, marked_at_seconds),
         champion_name=enemy.champion_name,
         spell=spell,
         spell_name=summoner_spell.display_name,
@@ -125,8 +167,27 @@ def marked_cooldown(
         ),
         marked_at_game_time_seconds=marked_at_seconds,
         ready_at_game_time_seconds=marked_at_seconds
-        + _hasted(base_cooldown_seconds, summoner_spell_haste),
+        + (dashed_cooldown_seconds if is_dash_of_this_mark else cooldown_seconds),
     )
+    if snowballs is not None and summoner_spell.spell_id() == SNOWBALL_SPELL_ID:
+        snowballs.note_mark(timer, enemy)
+    return timer
+
+
+def _cooldown_id(enemy: ScoreboardPlayer, spell: MarkedSpell, marked_at_seconds: float) -> str:
+    """Return what tells one mark from every other.
+
+    Args:
+        enemy: The enemy marked.
+        spell: The spell marked.
+        marked_at_seconds: The game time of the mark.
+
+    Returns:
+        Such as "Zed-flash-600.0"; "Zed#2-flash-600.0" for their team's second Zed.
+    """
+    place = enemy.same_champion_place
+    place_text = f"{SAME_CHAMPION_SEPARATOR}{place}" if place > 1 else ""
+    return f"{enemy.champion_name}{place_text}-{spell}-{marked_at_seconds:.1f}"
 
 
 def running_cooldowns(timers: list[CooldownTimer], game_time_seconds: float) -> list[CooldownTimer]:
@@ -173,7 +234,7 @@ def _ultimate_timer(
     base_cooldown_seconds = cooldowns_by_rank[min(rank, len(cooldowns_by_rank)) - 1]
     ability_haste = sum(haste.ability_haste for haste in item_hastes)
     return CooldownTimer(
-        cooldown_id=f"{enemy.champion_name}-ultimate-{marked_at_seconds:.1f}",
+        cooldown_id=_cooldown_id(enemy, "ultimate", marked_at_seconds),
         champion_name=enemy.champion_name,
         spell="ultimate",
         spell_name=ULTIMATE_NAME,

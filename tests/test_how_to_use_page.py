@@ -13,6 +13,7 @@ from local_servers import serve, unused_local_url
 
 APP_DELEGATE: Final = REPOSITORY_ROOT / "overlay/macos/Sources/LeagueasyOverlay/AppDelegate.swift"
 REPORT_KEY: Final = REPOSITORY_ROOT / "overlay/macos/Sources/OverlayCore/ProblemReport.swift"
+OPEN_WITH_LEAGUE: Final = REPOSITORY_ROOT / "overlay/macos/Sources/OverlayCore/OpenWithLeague.swift"
 
 
 async def page_text() -> str:
@@ -63,3 +64,29 @@ async def test_the_page_says_that_the_report_key_is_pressed_twice() -> None:
     assert f"Pressed twice within {within.group(1)} seconds, sends a problem report" in text
     assert "<kbd>\u2303\u2325\u2318R</kbd> twice in a game" in text
     assert "at once, without a note" not in text
+
+
+async def test_the_page_says_how_an_enemy_is_picked_where_nobody_has_a_role() -> None:
+    # In ARAM the strip lists the enemies as the game does, and a pick counts its rows.
+    text = " ".join((await page_text()).split())
+    assert "on the Rift 1 top, 2 jungle, 3 mid, 4 bot, 5 support" in text
+    assert "in ARAM, where nobody has a role, 1 is the top row" in text
+
+
+async def test_the_page_offers_open_with_league_and_promises_no_more_than_is_known() -> None:
+    # Whether macOS takes it is macOS's to say, and so is its notice: neither has been seen yet.
+    text = " ".join((await page_text()).split())
+    assert "If you like, turn on <strong>Open with League</strong> in its menu" in text
+    assert "macOS may tell you that a background item was added" in text
+    assert "macOS tells you" not in text
+    assert "If macOS does not let it run, the menu says so" in text
+
+
+async def test_the_page_says_how_to_take_open_with_league_away_by_hand() -> None:
+    # Someone who deleted the app has only this page's words, and the file's name must be the one.
+    text = " ".join((await page_text()).split())
+    label = re.search(r'static let label = "(.+)"', OPEN_WITH_LEAGUE.read_text())
+    assert label is not None
+    assert "<strong>Open with League</strong>" in text
+    file_name = f"<code>{label.group(1)}.plist</code>"
+    assert f"delete {file_name} in <code>~/Library/LaunchAgents</code>" in text

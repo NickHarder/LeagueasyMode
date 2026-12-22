@@ -25,6 +25,9 @@
       .how-to li {
         margin-bottom: 6px;
       }
+      .how-to code {
+        overflow-wrap: anywhere;
+      }
     </style>
   </head>
   <body>
@@ -42,7 +45,9 @@
       <section class="summary-section">
         <h2>Starting</h2>
         <ol>
-          <li>Open the app: a scope icon appears in the menu bar, at the top right of the screen.</li>
+          <li>Open the app: a scope icon appears in the menu bar, at the top right of the screen.
+            If you like, turn on <strong>Open with League</strong> in its menu: the app then opens
+            by itself about a minute after League's client starts.</li>
           <li>Play League in <strong>Windowed</strong> or <strong>Borderless</strong> mode. The overlay
             follows League's window and shows once a game starts.</li>
           <li>The overlay never takes a click or a key from the game, except while you move the
@@ -83,7 +88,8 @@
             <tr>
               <td><kbd>⌃⌥1</kbd> to <kbd>⌃⌥5</kbd></td>
               <td><kbd>Ctrl + Alt + 1</kbd> to <kbd>Ctrl + Alt + 5</kbd></td>
-              <td>Picks an enemy, in role order: 1 top, 2 jungle, 3 mid, 4 bot, 5 support.</td>
+              <td>Picks an enemy by their row in the overlay: on the Rift 1 top, 2 jungle, 3 mid,
+                4 bot, 5 support; in ARAM, where nobody has a role, 1 is the top row.</td>
             </tr>
             <tr>
               <td><kbd>⌃⌥F</kbd></td>
@@ -216,6 +222,13 @@
             restarts in a few seconds and the menu says "Update: build … installed". Turn off
             <strong>Install updates automatically</strong> to choose <strong>Install
             update</strong> yourself.</li>
+          <li><strong>Open with League</strong>: opens the app by itself, in the background, about a
+            minute after League's client starts, so that your games are recorded. If you quit the
+            app while the client runs, it stays closed until you start the client again. macOS may
+            tell you that a background item was added; this is it. If macOS does not let it run, the
+            menu says so: then open the app yourself before you play. To take it away by hand, delete
+            <code>io.github.nickharder.leagueasymode.open-with-league.plist</code> in
+            <code>~/Library/LaunchAgents</code> (in Finder: Go, Go to Folder…).</li>
           <li><strong>Open engine log</strong>, <strong>How to use…</strong>, <strong>Last
             game…</strong> (after a game: how it went, minute by minute; <strong>All your
             games</strong> there compares your last games with all of them),

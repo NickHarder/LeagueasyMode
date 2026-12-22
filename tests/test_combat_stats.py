@@ -178,7 +178,7 @@ def test_a_move_speed_of_zero_from_the_game_is_no_speed_at_all() -> None:
 
 
 def loading_payload(game_time_seconds: float = 0.0) -> dict[str, JsonValue]:
-    # As 27 of the 47 recorded games answer while they load, for up to 3:40 of real time: the
+    # As 25 of the 47 recorded games answer while they load, for up to 3:40 of real time: the
     # player's max health is right, their armor and move speed are 0.
     payload = all_game_data(game_time_seconds)
     assert isinstance(payload, dict)

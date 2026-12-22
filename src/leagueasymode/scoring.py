@@ -6,14 +6,20 @@ compared with what is known to be true:
 
 - **Roles** (estimator 1): the scoreboard's positions are hidden from the estimator, which works
   them out again from the other signals; the truth is the position the game gave, or, in a queue
-  that gives none, the one the game's details record.
+  that gives none, the one the game's details record. In a queue that gives them (Draft Pick,
+  Ranked, Swiftplay) the overlay shows the game's own, so this scores the estimator, not the
+  roles shown.
 - **Combat stats** (estimator 2): the game gives the exact stats of the player on this machine all
   game long, so the estimate made for them as for anyone else is compared with those, once a
   minute.
 - **Gold** (estimator 3): the post-game timeline gives every player's earned and unspent gold
-  each minute. The gold tracker runs through the recording as it ran live, your own exact gold
-  tuning it, and its estimate at the start of each minute is compared with the timeline's for
-  every player but you; the band is scored by how often it holds the truth.
+  each minute. The gold tracker runs through the recording as it ran live, and its estimate at the
+  start of each minute is compared with the timeline's for every player but you; the band is scored
+  by how often it holds the truth. So is your team's lead, your own exact gold in it: how far it
+  leans toward your team on average, how often its band holds the true one, and how often the team
+  it puts ahead is.
+- **Damage mix**: how much of the enemy's damage is said to be physical, each minute, against what
+  they dealt to champions over the whole game by its details; one sample a game.
 - **Experience** (estimator 4): the same, against the timeline's experience, for every player:
   nobody's is exact.
 - **Build path** (estimator 5): the next item predicted for each player at the end of each
@@ -21,10 +27,13 @@ compared with what is known to be true:
   the first finished item the timeline shows them buy after it.
 - **Positions** (estimator 7): each player's likely regions at the start of each minute, from the
   clues as they came live, against the region of the map nearest their timeline position: how
-  often the likeliest was right, and the chance given to the true one on average.
+  often the likeliest was right, and the chance given to the true one on average. The enemies',
+  the only ones the overlay draws, are also judged apart, beside what their roles' habits alone
+  would say (`lines_on_enemy_places`).
 - **Jungle path** (estimator 8): at each minute of the timeline, a jungler whose decoded camp was
   finished within 30 seconds before it should be near that camp; how far the timeline puts them
-  from it, on average.
+  from it, on average. The enemy jungler's, the only path the overlay writes out, is also judged
+  apart, beside the middle of their jungle (`lines_on_enemy_jungler`).
 - **Control wards** (estimator 9): the timeline records each control ward placed; one seen
   within 10 seconds of it is matched, both ways. Where it was is not recorded, so only the moment
   is scored.
@@ -54,7 +63,8 @@ games and never lowered to make a check pass.
 """
 
 import math
-from collections.abc import Callable, Iterator, Mapping
+from collections import defaultdict
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal
@@ -79,12 +89,21 @@ from leagueasymode.inference.objectives import (
     inhibitor_timers,
     objective_timers,
 )
-from leagueasymode.inference.positions import PositionRules, position_estimate
+from leagueasymode.inference.positions import (
+    LANE_ROLES,
+    PositionRules,
+    home_regions_of,
+    position_estimate,
+    region_shares,
+)
 from leagueasymode.inference.rift_map import RIFT_MAP, RiftMap
 from leagueasymode.inference.roles import assign_roles
+from leagueasymode.inference.sightings import SightingTracker
 from leagueasymode.inference.wards import WardTracker
 from leagueasymode.inference.win_chance import WinFeatures, win_chance, win_features
+from leagueasymode.inference.you import physical_share_of_the_enemy
 from leagueasymode.jungle_starts import four_minute_side, start_side
+from leagueasymode.kept_feed import FeedTracker
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH, game_id_of
 from leagueasymode.match_timeline import (
     GameTimeline,
@@ -131,6 +150,8 @@ SAME_TRIP_SECONDS: Final = 30.0
 TRIP_MATCH_SECONDS: Final = 20.0
 # A jungler's decoded camp this recent before a frame of the timeline is where they should be.
 RECENT_CAMP_SECONDS: Final = 30.0
+# The page shows an enemy's likely place once they are unseen this long (`overlay.ts`).
+PLACE_SHOWN_AFTER_SECONDS: Final = 10.0
 WARD_PLACED_EVENT: Final = "WARD_PLACED"
 CONTROL_WARD_TYPE: Final = "CONTROL_WARD"
 # A placement seen this close to one the timeline records is the same.
@@ -148,7 +169,11 @@ CONTEST_AFTER_SECONDS: Final = 10.0
 CONTEST_RADIUS_UNITS: Final = 3000.0
 ELDER_SUB_TYPE: Final = "ELDER_DRAGON"
 SECONDS_PER_MINUTE: Final = 60
-TEAM_BY_ID: Final = {100: "ORDER", 200: "CHAOS"}
+BLUE_TEAM_ID: Final = 100
+RED_TEAM_ID: Final = 200
+TEAM_BY_ID: Final = {BLUE_TEAM_ID: "ORDER", RED_TEAM_ID: "CHAOS"}
+# A game's participants are numbered from 1, the blue team's first.
+LAST_BLUE_PARTICIPANT_ID: Final = 5
 PERCENT: Final = 100.0
 # The stats compared with the game's exact ones; ability power is left out, zero without items.
 SCORED_STATS: Final[tuple[Callable[[CombatStats], float], ...]] = (
@@ -166,9 +191,14 @@ ESTIMATOR_NAMES: Final = frozenset(
     {
         "roles",
         "combat stats (yours)",
+        "damage mix (theirs)",
         "gold earned",
         "gold unspent",
         "gold band",
+        "gold unspent band",
+        "gold lead lean",
+        "gold lead band",
+        "gold lead side",
         "experience",
         "experience band",
         "next item",
@@ -187,14 +217,16 @@ ESTIMATOR_NAMES: Final = frozenset(
         "win chance",
     }
 )
-# Whether a higher or a lower value of each measure is better.
+# Whether a higher or a lower value of each measure is better; of a signed one, its size.
 MEASURE_DIRECTION: Final[Mapping[str, Literal["higher", "lower"]]] = {
     "share_correct": "higher",
     "share_within_band": "higher",
     "share_matched": "higher",
     "mean_chance": "higher",
     "mean_absolute_percent_error": "lower",
+    "mean_absolute_error_points": "lower",
     "mean_absolute_error_gold": "lower",
+    "mean_signed_error_gold": "lower",
     "mean_absolute_error_experience": "lower",
     "mean_distance_units": "lower",
     "brier_score": "lower",
@@ -211,8 +243,12 @@ SCORE_DESCRIPTIONS: Final = {
     "mean_absolute_percent_error": (
         "{estimator}: {sample_count} moments, {value:.1f}% off on average"
     ),
+    "mean_absolute_error_points": "{estimator}: {value:.0f} points off on average over the game",
     "mean_absolute_error_gold": (
         "{estimator}: {sample_count} player-minutes, {value:.0f} gold off on average"
+    ),
+    "mean_signed_error_gold": (
+        "{estimator}: {sample_count} minutes, {value:+.0f} gold toward your team on average"
     ),
     "mean_absolute_error_experience": (
         "{estimator}: {sample_count} player-minutes, {value:.0f} experience off on average"
@@ -242,12 +278,16 @@ class EstimatorScore:
     estimator: str
     sample_count: int
     # A share from 0 to 1 for "share_correct" and "share_within_band"; a percentage for
-    # "mean_absolute_percent_error"; gold or experience for the mean absolute errors.
+    # "mean_absolute_percent_error"; percentage points for "mean_absolute_error_points"; gold or
+    # experience for the other mean absolute errors; for "mean_signed_error_gold" gold too, over 0
+    # when your team seems better off than it is.
     value: float
     measure: Literal[
         "share_correct",
         "mean_absolute_percent_error",
+        "mean_absolute_error_points",
         "mean_absolute_error_gold",
+        "mean_signed_error_gold",
         "mean_absolute_error_experience",
         "share_within_band",
         "share_matched",
@@ -314,10 +354,12 @@ class DetailsTimeline(RiotPayloadModel):
 
 
 class DetailsStats(RiotPayloadModel):
-    """A participant's stats in the game's details: here, only whether the game was remade."""
+    """A participant's stats in the game's details, those a score is worked out from."""
 
     # True for every participant of a remake (both recorded ones, ended at 1:15, say so).
     ended_in_early_surrender: bool = Field(default=False, alias="gameEndedInEarlySurrender")
+    physical_damage_to_champions: int = Field(default=0, alias="physicalDamageDealtToChampions")
+    magic_damage_to_champions: int = Field(default=0, alias="magicDamageDealtToChampions")
 
 
 class DetailsParticipant(RiotPayloadModel):
@@ -326,6 +368,8 @@ class DetailsParticipant(RiotPayloadModel):
     participant_id: int = Field(default=0, alias="participantId")
     champion_id: int = Field(default=0, alias="championId")
     team_id: int = Field(default=0, alias="teamId")
+    first_spell_id: int = Field(default=0, alias="spell1Id")
+    second_spell_id: int = Field(default=0, alias="spell2Id")
     team_position: str = Field(default="", alias="teamPosition")
     timeline: DetailsTimeline = Field(default_factory=DetailsTimeline)
     stats: DetailsStats = Field(default_factory=DetailsStats)
@@ -342,6 +386,7 @@ class DetailsTeam(RiotPayloadModel):
 class GameDetails(RiotPayloadModel):
     """The game's details from the League client, after the game."""
 
+    queue_id: int = Field(default=0, alias="queueId")
     participants: list[DetailsParticipant] = Field(default_factory=list)
     teams: list[DetailsTeam] = Field(default_factory=list)
 
@@ -354,6 +399,18 @@ class MonsterTake:
     objective: ContestedObjective
     team_id: int
     position: TimelinePosition | None
+
+
+@dataclass(frozen=True)
+class _EnemyPlace:
+    """Where an enemy likely was at a minute's start, and where the timeline puts them."""
+
+    role: str
+    estimate: PositionEstimate
+    true_region: str
+    # What their role's habits alone say: each region's share of its time, and where it plays.
+    usual_shares: Mapping[str, float]
+    home_regions: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -384,10 +441,13 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
     player_records = recorded_player_records(client_resources, tuning.lookups)
     items_payload = client_resources.get(ITEMS_PATH)
     item_catalog = ItemCatalog.from_client_items(items_payload) if items_payload else None
-    gold_tracker = GoldTracker(rules=tuning.gold)
-    experience_tracker = ExperienceTracker(rules=tuning.experience)
+    gold_tracker = GoldTracker(rules=tuning.gold, swiftplay_rules=tuning.swiftplay_gold)
+    experience_tracker = ExperienceTracker(
+        rules=tuning.experience, swiftplay_rules=tuning.swiftplay_experience
+    )
     back_tracker = BackTracker(rules=tuning.backs)
     clue_tracker = ClueTracker()
+    sighting_tracker = SightingTracker()
     jungle_tracker = JunglePathTracker(rules=tuning.jungle_path)
     ward_tracker = WardTracker()
     jungle_camps_by_minute: dict[int, Mapping[PlayerKey, tuple[str, float]]] = {}
@@ -417,6 +477,7 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
             if last_back.shopped_at_game_time_seconds not in player_trips:
                 player_trips.append(last_back.shopped_at_game_time_seconds)
         position_clues = clue_tracker.update(snapshot, last_backs)
+        sightings = sighting_tracker.update(snapshot)
         for take_time in take_times:
             if game_time_seconds <= take_time - CONTEST_LEAD_SECONDS:
                 contest_moments[take_time] = (snapshot, position_clues)
@@ -429,7 +490,7 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
             gold_estimates_by_minute[game_minute] = gold_estimates
             level_estimates_by_minute[game_minute] = level_estimates
             position_estimates_by_minute[game_minute] = _position_estimates(
-                snapshot, position_clues, player_records, tuning.positions
+                snapshot, position_clues, sightings, player_records, tuning.positions
             )
             jungle_camps_by_minute[game_minute] = jungle_tracker.last_clears()
             win_features_by_minute[game_minute] = win_features(
@@ -458,10 +519,11 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
 
 
 def _snapshots_of(recording_path: Path) -> Iterator[GameSnapshot]:
-    """Yield a recording's answers, every player on the champion they play.
+    """Yield a recording's answers, every player on the champion they play, the feed whole.
 
-    A champion in another form is given back their own, as the engine does before its estimators
-    read an answer and as the match timeline names them.
+    A champion in another form is given back their own, and a feed that a reconnect started over
+    is given what it held before, as the engine does before its estimators read an answer and as
+    the match timeline has them.
 
     Args:
         recording_path: The recording.
@@ -470,12 +532,13 @@ def _snapshots_of(recording_path: Path) -> Iterator[GameSnapshot]:
         Each answer that can be read, in order.
     """
     player_forms = PlayerFormTracker()
+    feed = FeedTracker()
     for frame in iter_game_frames(recording_path):
         try:
             answer = GameSnapshot.model_validate(frame.payload)
         except ValidationError:
             continue
-        yield player_forms.in_own_forms(answer)
+        yield feed.with_whole_feed(player_forms.in_own_forms(answer))
 
 
 def score_roles(game: RecordedGame) -> EstimatorScore | None:
@@ -490,10 +553,9 @@ def score_roles(game: RecordedGame) -> EstimatorScore | None:
     if not game.minute_snapshots:
         return None
     last_snapshot = game.minute_snapshots[-1]
-    details_positions = _details_positions(game)
+    position_by_key = _true_positions(game)
     true_positions = [
-        player.position or details_positions.get((player.team, player.champion_alias().lower()), "")
-        for player in last_snapshot.players
+        position_by_key.get(player_key(player), "") for player in last_snapshot.players
     ]
     hidden_snapshot = last_snapshot.model_copy(
         update={
@@ -571,6 +633,46 @@ def score_combat_stats(game: RecordedGame, patch_stats: PatchStats | None) -> Es
     )
 
 
+def score_damage_mix(game: RecordedGame, patch_stats: PatchStats | None) -> EstimatorScore | None:
+    """Score the enemy's damage mix, which says whether to buy armor or magic resist.
+
+    Args:
+        game: The recorded game.
+        patch_stats: The patch's stats; None when they cannot be had.
+
+    Returns:
+        How many percentage points the physical share shown each minute was from the one of the
+        damage they dealt to champions over the whole game, on average; None when the details hold
+        no damage of theirs or no share was shown. True damage is in neither share. The game is one
+        sample however long it was, since every minute is held against the same truth.
+    """
+    details = _game_details(game)
+    if details is None or not game.minute_snapshots:
+        return None
+    ally_team = game.minute_snapshots[-1].ally_team()
+    enemy_stats = [
+        participant.stats
+        for participant in details.participants
+        if TEAM_BY_ID.get(participant.team_id) not in (None, ally_team)
+    ]
+    physical_damage = sum(stats.physical_damage_to_champions for stats in enemy_stats)
+    damage = physical_damage + sum(stats.magic_damage_to_champions for stats in enemy_stats)
+    shown_shares = [
+        share
+        for snapshot in game.minute_snapshots
+        if (share := physical_share_of_the_enemy(snapshot, patch_stats)) is not None
+    ]
+    if damage == 0 or not shown_shares:
+        return None
+    dealt_share = physical_damage / damage
+    return EstimatorScore(
+        estimator="damage mix (theirs)",
+        sample_count=1,
+        value=sum(abs(share - dealt_share) for share in shown_shares) / len(shown_shares) * PERCENT,
+        measure="mean_absolute_error_points",
+    )
+
+
 def score_gold(game: RecordedGame) -> list[EstimatorScore]:
     """Score the gold estimates of every player but you against the match timeline.
 
@@ -578,8 +680,8 @@ def score_gold(game: RecordedGame) -> list[EstimatorScore]:
         game: The recorded game.
 
     Returns:
-        How far the earned and the unspent gold are off on average, and how often the band holds
-        the earned gold; nothing without a timeline, the game's details, or an estimate to score.
+        How far the earned and the unspent gold are off on average, and how often each one's band
+        holds it; nothing without a timeline, the game's details, or an estimate to score.
     """
     scored_pairs = [
         (estimate, truth)
@@ -618,6 +720,70 @@ def score_gold(game: RecordedGame) -> list[EstimatorScore]:
             )
             / pair_count,
             measure="share_within_band",
+        ),
+        EstimatorScore(
+            estimator="gold unspent band",
+            sample_count=pair_count,
+            value=sum(
+                1
+                for estimate, truth in scored_pairs
+                if abs(estimate.unspent_gold - truth.current_gold) <= estimate.unspent_band_gold
+            )
+            / pair_count,
+            measure="share_within_band",
+        ),
+    ]
+
+
+def score_gold_lead(game: RecordedGame) -> list[EstimatorScore]:
+    """Score your team's gold lead against the match timeline, and which way it leans.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        How far the lead is off on average, with its sign: over 0 when your team seems better off
+        than it is; how often its band holds it; and how often it is right on whether your team is
+        ahead. Nothing without a minute that has every player's estimate and truth.
+    """
+    golds_by_minute: defaultdict[
+        int, list[tuple[PlayerKey, GoldEstimate, TimelineParticipantFrame]]
+    ] = defaultdict(list)
+    for game_minute, key, estimate, truth in _timeline_items(game, game.minute_gold_estimates):
+        golds_by_minute[game_minute].append((key, estimate, truth))
+    ally_team = game.minute_snapshots[0].ally_team() if game.minute_snapshots else None
+    leads = [
+        (
+            sum(_signed(estimate.total_gold, key, ally_team) for key, estimate, _ in golds),
+            sum(_signed(truth.total_gold, key, ally_team) for key, _, truth in golds),
+            math.hypot(*(estimate.band_gold for _, estimate, _ in golds)),
+        )
+        for game_minute, golds in golds_by_minute.items()
+        if len(golds) == len(game.minute_gold_estimates[game_minute])
+    ]
+    if not leads:
+        return []
+    minute_count = len(leads)
+    return [
+        EstimatorScore(
+            estimator="gold lead lean",
+            sample_count=minute_count,
+            value=sum(estimated - true for estimated, true, _ in leads) / minute_count,
+            measure="mean_signed_error_gold",
+        ),
+        EstimatorScore(
+            estimator="gold lead band",
+            sample_count=minute_count,
+            value=sum(1 for estimated, true, band in leads if abs(estimated - true) <= band)
+            / minute_count,
+            measure="share_within_band",
+        ),
+        EstimatorScore(
+            estimator="gold lead side",
+            sample_count=minute_count,
+            value=sum(1 for estimated, true, _ in leads if (estimated > 0) == (true > 0))
+            / minute_count,
+            measure="share_correct",
         ),
     ]
 
@@ -764,6 +930,61 @@ def score_positions(game: RecordedGame) -> list[EstimatorScore]:
     ]
 
 
+def lines_on_enemy_places(game: RecordedGame) -> list[str]:
+    """Say how good the enemies' likely places are, beside what their roles' habits alone say.
+
+    The overlay draws the likely places of enemies alone, once they are unseen for 10 seconds, and
+    `score_positions` weighs all ten players: your own team's, whom the shopping of a trip to base
+    places too, say nothing of what is shown.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        A line on every enemy's place at each minute's start, and one on those unseen so long;
+        each left out without a place to judge.
+    """
+    if not _is_on_the_rift(game) or not game.minute_snapshots:
+        return []
+    last_snapshot = game.minute_snapshots[-1]
+    roles = _true_positions(game)
+    enemy_keys = {
+        participant.participant_id: key
+        for key, participant in _details_participants(game)
+        if key[0] != last_snapshot.ally_team() and roles.get(key)
+    }
+    places = [
+        _EnemyPlace(
+            role=roles[key],
+            estimate=estimate,
+            true_region=RIFT_MAP.nearest_point(truth.position.x, truth.position.y).region,
+            usual_shares=region_shares(
+                roles[key],
+                key[0],
+                game_minute * SECONDS_PER_MINUTE,
+                is_swiftplay=last_snapshot.game_data.is_swiftplay,
+            ),
+            home_regions=home_regions_of(roles[key], key[0]),
+        )
+        for game_minute, _, estimate, truth in _timeline_items(game, game.minute_position_estimates)
+        if truth.position is not None and (key := enemy_keys.get(truth.participant_id)) is not None
+    ]
+    unseen_places = [
+        place
+        for place in places
+        if place.estimate.unseen_seconds is not None
+        and place.estimate.unseen_seconds >= PLACE_SHOWN_AFTER_SECONDS
+    ]
+    return [
+        _line_on_places(subject, judged_places)
+        for subject, judged_places in (
+            ("enemies' places", places),
+            ("enemies' places, unseen 0:10 or more", unseen_places),
+        )
+        if judged_places
+    ]
+
+
 def score_jungle_path(game: RecordedGame) -> EstimatorScore | None:
     """Score each jungler's decoded camps by how far the timeline puts them from each.
 
@@ -775,14 +996,8 @@ def score_jungle_path(game: RecordedGame) -> EstimatorScore | None:
         camp; None without such a minute.
     """
     distances = [
-        math.hypot(
-            truth.position.x - RIFT_MAP.points[camp].x_position,
-            truth.position.y - RIFT_MAP.points[camp].y_position,
-        )
-        for game_minute, camp_and_time, truth in _timeline_items(game, game.minute_jungle_camps)
-        if truth.position is not None
-        for camp, cleared_at_seconds in [camp_and_time]
-        if game_minute * SECONDS_PER_MINUTE - cleared_at_seconds <= RECENT_CAMP_SECONDS
+        _units_from(position, RIFT_MAP.points[camp].x_position, RIFT_MAP.points[camp].y_position)
+        for _, camp, position in _recent_camps(game)
     ]
     if not distances:
         return None
@@ -794,11 +1009,53 @@ def score_jungle_path(game: RecordedGame) -> EstimatorScore | None:
     )
 
 
+def lines_on_enemy_jungler(game: RecordedGame) -> list[str]:
+    """Say how far the enemy jungler's path is off, beside a guess that needs no path.
+
+    The overlay writes out the enemy jungler's path alone, and `score_jungle_path` weighs your own
+    team's too.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        One line, with how far the middle of their own jungle is from them at the same moments;
+        none without such a moment.
+    """
+    if not _is_on_the_rift(game) or not game.minute_snapshots:
+        return []
+    ally_team = game.minute_snapshots[-1].ally_team()
+    enemy_teams = {
+        participant.participant_id: key[0]
+        for key, participant in _details_participants(game)
+        if key[0] != ally_team
+    }
+    enemy_camps = [
+        (enemy_teams[participant_id], camp, position)
+        for participant_id, camp, position in _recent_camps(game)
+        if participant_id in enemy_teams
+    ]
+    if not enemy_camps:
+        return []
+    path_units = [
+        _units_from(position, RIFT_MAP.points[camp].x_position, RIFT_MAP.points[camp].y_position)
+        for _, camp, position in enemy_camps
+    ]
+    middle_units = [
+        _units_from(position, *_jungle_middle(team)) for team, _, position in enemy_camps
+    ]
+    return [
+        f"enemy jungler's path: {sum(path_units) / len(path_units):.0f} units off on average over "
+        f"{len(path_units)} positions, the middle of their jungle "
+        f"{sum(middle_units) / len(middle_units):.0f}"
+    ]
+
+
 def score_jungle_habits(game: RecordedGame) -> list[EstimatorScore]:
     """Score each jungler's habits from past games against where this game's timeline puts them.
 
     For each player in the jungle this game whose past games give a usual side: whether they
-    started there (at 2:00), and whether they were on their usual half of the map at 4:00.
+    started there (at 1:00), and whether they were on their usual half of the map at 4:00.
 
     Args:
         game: The recorded game.
@@ -807,7 +1064,7 @@ def score_jungle_habits(game: RecordedGame) -> list[EstimatorScore]:
         A score for the starts and one for 4:00, each left out without a jungler to score.
     """
     timeline_payload = this_games_resource(game.client_resources, TIMELINE_PATH_PREFIX)
-    positions = _details_positions(game)
+    positions = _true_positions(game)
     start_hits: list[bool] = []
     four_minute_hits: list[bool] = []
     for key, participant in _details_participants(game):
@@ -1067,7 +1324,7 @@ def monster_takes(timeline: GameTimeline) -> list[MonsterTake]:
             MonsterTake(
                 seconds=event.timestamp_milliseconds / MILLISECONDS_PER_SECOND,
                 objective=objective,
-                team_id=event.killer_team_id,
+                team_id=_taking_team_id(event),
                 position=event.position,
             )
             for frame in timeline.frames
@@ -1273,10 +1530,10 @@ def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[Estim
     """Score every estimator a recorded game can score.
 
     Off the Rift only the estimators the overlay uses there are scored: the combat stats, the
-    next items and the fights. The rest were built for the Rift's roles, income, lanes and
-    objectives, and the engine does not work them out elsewhere (`engine.py`); scored on the
-    owner's ARAMs they read roles 0/10 and a win chance worse than a coin flip, which would set
-    the thresholds and the fits.
+    enemy's damage mix, the next items and the fights. The rest were built for the Rift's roles,
+    income, lanes and objectives, and the engine does not work them out elsewhere (`engine.py`);
+    scored on the owner's ARAMs they read roles 0/10 and a win chance worse than a coin flip,
+    which would set the thresholds and the fits.
 
     Args:
         game: The recorded game.
@@ -1290,6 +1547,7 @@ def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[Estim
             score
             for score in [
                 score_combat_stats(game, patch_stats),
+                score_damage_mix(game, patch_stats),
                 score_next_items(game, patch_stats),
                 score_fights(game, patch_stats),
             ]
@@ -1298,10 +1556,15 @@ def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[Estim
     return [
         *(
             score
-            for score in (score_roles(game), score_combat_stats(game, patch_stats))
+            for score in (
+                score_roles(game),
+                score_combat_stats(game, patch_stats),
+                score_damage_mix(game, patch_stats),
+            )
             if score is not None
         ),
         *score_gold(game),
+        *score_gold_lead(game),
         *score_experience(game),
         *(
             score
@@ -1337,9 +1600,23 @@ def _is_on_the_rift(game: RecordedGame) -> bool:
     return not game.minute_snapshots or game.minute_snapshots[0].game_data.is_summoners_rift
 
 
+def _signed(gold: int, key: PlayerKey, ally_team: str | None) -> int:
+    """Return a player's gold as it counts in your team's lead.
+
+    Args:
+        gold: The gold.
+        key: The player.
+        ally_team: Your team.
+
+    Returns:
+        The gold; less than 0 for an enemy's.
+    """
+    return gold if key[0] == ally_team else -gold
+
+
 def _timeline_items[Estimate](
     game: RecordedGame, estimates_by_minute: Mapping[int, Mapping[PlayerKey, Estimate]]
-) -> Iterator[tuple[int, Estimate, TimelineParticipantFrame]]:
+) -> Iterator[tuple[int, PlayerKey, Estimate, TimelineParticipantFrame]]:
     """Yield each estimate of a player with the timeline's truth and the minute they share.
 
     Args:
@@ -1347,7 +1624,7 @@ def _timeline_items[Estimate](
         estimates_by_minute: A tracker's estimates at the start of each minute.
 
     Yields:
-        The minute, the estimate and the truth.
+        The minute, the player, the estimate and the truth.
     """
     key_by_participant_id = {
         participant.participant_id: key for key, participant in _details_participants(game)
@@ -1368,8 +1645,8 @@ def _timeline_items[Estimate](
         for truth in frame.participant_frames:
             key = key_by_participant_id.get(truth.participant_id)
             estimate = estimates.get(key) if key is not None else None
-            if estimate is not None:
-                yield game_minute, estimate, truth
+            if key is not None and estimate is not None:
+                yield game_minute, key, estimate, truth
 
 
 def _timeline_pairs[Estimate](
@@ -1384,7 +1661,7 @@ def _timeline_pairs[Estimate](
     Yields:
         The pairs.
     """
-    for _, estimate, truth in _timeline_items(game, estimates_by_minute):
+    for _, _, estimate, truth in _timeline_items(game, estimates_by_minute):
         yield estimate, truth
 
 
@@ -1430,6 +1707,7 @@ def _timeline_trips(timeline: GameTimeline, participant_id: int) -> tuple[float,
 def _position_estimates(
     snapshot: GameSnapshot,
     position_clues: Mapping[PlayerKey, list[PositionClue]],
+    sightings: Mapping[PlayerKey, float],
     player_records: PlayerRecords,
     rules: PositionRules,
 ) -> dict[PlayerKey, PositionEstimate]:
@@ -1440,6 +1718,7 @@ def _position_estimates(
     Args:
         snapshot: The game's state.
         position_clues: Each player's clues so far.
+        sightings: When your team last saw each enemy.
         player_records: Each player's record, for a jungler's 4:00 habit.
         rules: The positions' hand-set thresholds.
 
@@ -1454,6 +1733,8 @@ def _position_estimates(
             move_speed=DEFAULT_MOVE_SPEED,
             game_time_seconds=snapshot.game_data.game_time_seconds,
             ally_team=snapshot.ally_team(),
+            is_swiftplay=snapshot.game_data.is_swiftplay,
+            seen_at_seconds=sightings.get(player_key(player)),
             four_minute_sides=(
                 game_record.record.four_minute_sides
                 if (game_record := player_records.get(player_key(player))) is not None
@@ -1464,6 +1745,104 @@ def _position_estimates(
         for player, role_guess in zip(snapshot.players, assign_roles(snapshot), strict=True)
     }
     return {key: estimate for key, estimate in estimates.items() if estimate is not None}
+
+
+def _recent_camps(game: RecordedGame) -> Iterator[tuple[int, str, TimelinePosition]]:
+    """Yield each jungler's decoded camp, finished lately, with where the timeline puts them.
+
+    Args:
+        game: The recorded game.
+
+    Yields:
+        The participant, the camp and their position, at each minute whose start came within 30
+        seconds of the camp.
+    """
+    for game_minute, _, (camp, cleared_at_seconds), truth in _timeline_items(
+        game, game.minute_jungle_camps
+    ):
+        is_recent = game_minute * SECONDS_PER_MINUTE - cleared_at_seconds <= RECENT_CAMP_SECONDS
+        if truth.position is not None and is_recent:
+            yield truth.participant_id, camp, truth.position
+
+
+def _units_from(position: TimelinePosition, x_position: float, y_position: float) -> float:
+    """Return how far a position of the timeline is from a point.
+
+    Args:
+        position: The position.
+        x_position: The point's x.
+        y_position: The point's y.
+
+    Returns:
+        The distance, in game units.
+    """
+    return math.hypot(position.x - x_position, position.y - y_position)
+
+
+def _jungle_middle(team: str) -> tuple[float, float]:
+    """Return the middle of a team's jungle: the mean of its points on the map.
+
+    Args:
+        team: "ORDER" or "CHAOS".
+
+    Returns:
+        The middle's x and y.
+    """
+    jungle_regions = home_regions_of("JUNGLE", team)
+    points = [point for point in RIFT_MAP.points.values() if point.region in jungle_regions]
+    return (
+        sum(point.x_position for point in points) / len(points),
+        sum(point.y_position for point in points) / len(points),
+    )
+
+
+def _line_on_places(subject: str, places: Sequence[_EnemyPlace]) -> str:
+    """Return how often some places were right, and how good the chances of being away were.
+
+    Args:
+        subject: Whose places, to begin the line.
+        places: The places, at least one.
+
+    Returns:
+        The line: the likeliest region's hits and, over the laners, the Brier score of the chance
+        they are away from their lane, each beside what their roles' habits alone score.
+    """
+    place_count = len(places)
+    hit_count = sum(
+        place.estimate.regions[0].region == place.true_region
+        for place in places
+        if place.estimate.regions
+    )
+    usual_hit_count = sum(
+        max(place.usual_shares, key=place.usual_shares.__getitem__) == place.true_region
+        for place in places
+    )
+    regions_text = (
+        f"{subject}: likeliest region {hit_count}/{place_count} correct, "
+        f"their role's usual one {usual_hit_count}/{place_count}"
+    )
+    laners = [place for place in places if place.role in LANE_ROLES]
+    if not laners:
+        return regions_text
+    squared_errors = [
+        (place.estimate.away_chance - (place.true_region not in place.home_regions)) ** 2
+        for place in laners
+    ]
+    usual_squared_errors = [
+        (
+            1.0
+            - sum(place.usual_shares[region] for region in place.home_regions)
+            / sum(place.usual_shares.values())
+            - (place.true_region not in place.home_regions)
+        )
+        ** 2
+        for place in laners
+    ]
+    return (
+        f"{regions_text}; away from their lane: Brier score "
+        f"{sum(squared_errors) / len(laners):.3f} over {len(laners)} player-minutes, "
+        f"their role's usual share {sum(usual_squared_errors) / len(laners):.3f}"
+    )
 
 
 def _next_item_pairs(
@@ -1611,6 +1990,23 @@ def _is_near(trip_seconds: float, other_trips_seconds: tuple[float, ...]) -> boo
         Whether one is within 20 seconds of it.
     """
     return any(abs(trip_seconds - other) <= TRIP_MATCH_SECONDS for other in other_trips_seconds)
+
+
+def _taking_team_id(event: TimelineEvent) -> int:
+    """Return the team that took an epic monster, by who killed it.
+
+    The League client's timeline names no team there: `killerTeamId` was in none of the 60,837
+    events of the recordings' past games. Riot's own answer has it.
+
+    Args:
+        event: The monster's kill.
+
+    Returns:
+        100 or 200; 0 when the event names neither a team nor a champion.
+    """
+    if event.killer_team_id != 0 or event.killer_id == 0:
+        return event.killer_team_id
+    return BLUE_TEAM_ID if event.killer_id <= LAST_BLUE_PARTICIPANT_ID else RED_TEAM_ID
 
 
 def _contested_objective(event: TimelineEvent) -> list[ContestedObjective]:
@@ -1893,9 +2289,34 @@ def _details_positions(game: RecordedGame) -> dict[PlayerKey, str]:
     Returns:
         The positions; empty when the recording has no details or no champion summary.
     """
+    details = _game_details(game)
     return {
         key: history_position(
-            participant.timeline.lane, participant.timeline.role, participant.team_position
+            participant.timeline.lane,
+            participant.timeline.role,
+            participant.team_position,
+            queue_id=details.queue_id if details is not None else 0,
+            participant_id=participant.participant_id,
+            spell_ids=(participant.first_spell_id, participant.second_spell_id),
         )
         for key, participant in _details_participants(game)
     }
+
+
+def _true_positions(game: RecordedGame) -> dict[PlayerKey, str]:
+    """Return where each player played: the scoreboard's position, or else the details'.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        The positions by team and champion alias; a player neither places has none, or an empty
+        one.
+    """
+    scoreboard_positions = {
+        player_key(player): player.position
+        for snapshot in game.minute_snapshots[-1:]
+        for player in snapshot.players
+        if player.position
+    }
+    return {**_details_positions(game), **scoreboard_positions}

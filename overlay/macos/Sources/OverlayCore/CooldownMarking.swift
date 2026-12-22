@@ -10,7 +10,8 @@ public enum MarkedSpell: String, Sendable, CaseIterable {
     case ultimate
 }
 
-/// One mark: an enemy, by their place in role order (1 top to 5 support), and the spell they used.
+/// One mark: an enemy, by their row in the enemy strip, and the spell they used. The strip is in
+/// role order on the Rift (1 top to 5 support); off it nobody has a role, and it is in the game's.
 public struct CooldownMark: Equatable, Sendable {
     public let enemySlot: Int
     public let spell: MarkedSpell
@@ -29,7 +30,7 @@ public struct CooldownMark: Equatable, Sendable {
 public struct MarkSequence: Sendable {
     /// How long a picked enemy waits for its spell.
     public static let pickWaitSeconds: Double = 3
-    /// The places an enemy can have in role order.
+    /// The rows an enemy can have in the strip.
     public static let enemySlots = 1...5
 
     private var pickedSlot: Int?
@@ -40,7 +41,7 @@ public struct MarkSequence: Sendable {
     /// Picks an enemy; a later pick replaces an earlier one.
     ///
     /// - Parameters:
-    ///   - slot: The enemy's place in role order, 1 for top to 5 for support.
+    ///   - slot: The enemy's row in the strip, 1 for the top one.
     ///   - atSeconds: When the key was pressed, on any steady clock.
     public mutating func pickEnemy(slot: Int, atSeconds: Double) {
         guard Self.enemySlots.contains(slot) else {

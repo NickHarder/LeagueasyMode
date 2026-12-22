@@ -20,7 +20,7 @@ DRAGON_KILL_EVENT: Final = "DragonKill"
 BARON_KILL_EVENT: Final = "BaronKill"
 HERALD_KILL_EVENT: Final = "HeraldKill"
 # One for each Voidgrub: the three standard Rift games recorded with them (2026-10-29 and
-# 2026-11-14) send three, 8 to 20 seconds apart, from 8:35.
+# 2026-11-14) send three, all within 8 to 20 seconds, from 8:35.
 VOIDGRUB_KILL_EVENT: Final = "HordeKill"
 VOIDGRUB_COUNT: Final = 3
 INHIBITOR_KILLED_EVENT: Final = "InhibKilled"
@@ -45,8 +45,8 @@ RIFT_ELEMENT_DRAGON_NUMBER: Final = 3
 BARON_BUFF_SECONDS: Final = 180.0
 ELDER_BUFF_SECONDS: Final = 150.0
 INHIBITOR_RESPAWN_SECONDS: Final = 300.0
-# ARAM's map, the Howling Abyss, and its inhibitors' respawn: in the owner's ARAMs of 2026-10-29
-# every one of 9 inhibitors came back 250 seconds after it fell, to the second.
+# ARAM's map, the Howling Abyss, and its inhibitors' respawn: in the owner's 38 recorded games of
+# ARAM: Mayhem each of the 32 that came back did so 249.88 to 250.01 seconds after it fell.
 HOWLING_ABYSS_MAP_NUMBER: Final = 12
 HOWLING_ABYSS_INHIBITOR_RESPAWN_SECONDS: Final = 250.0
 # How long before an inhibitor is back the feed announces it. In the 47 recorded games all 8

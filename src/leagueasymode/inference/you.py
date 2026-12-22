@@ -279,7 +279,7 @@ def you_panel(
     if active_player is None or you is None:
         return None
     your_stats = combat_stats_of(snapshot, you, patch_stats)
-    enemy_physical_share = _enemy_physical_share(snapshot, patch_stats)
+    enemy_physical_share = physical_share_of_the_enemy(snapshot, patch_stats)
     game_time_seconds = snapshot.game_data.game_time_seconds
     your_record = player_records.get(player_key(you)) if player_records is not None else None
     return YouPanel(
@@ -305,7 +305,9 @@ def you_panel(
     )
 
 
-def _enemy_physical_share(snapshot: GameSnapshot, patch_stats: PatchStats | None) -> float | None:
+def physical_share_of_the_enemy(
+    snapshot: GameSnapshot, patch_stats: PatchStats | None
+) -> float | None:
     """Return the share of the enemy team's damage that is physical, the dead counted too.
 
     Args:

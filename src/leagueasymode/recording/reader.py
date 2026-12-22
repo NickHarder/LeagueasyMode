@@ -21,7 +21,9 @@ from leagueasymode.recording.file_format import (
 )
 
 
-def iter_recording_lines(recording_path: Path) -> Iterator[RecordingLine]:
+def iter_recording_lines(
+    recording_path: Path, *, holding: bytes | None = None
+) -> Iterator[RecordingLine]:
     """Yield each record of a recording, compressed or not, in the order it was written.
 
     A last line cut off part way, as a crash leaves it, is skipped, also when the cut falls
@@ -29,6 +31,9 @@ def iter_recording_lines(recording_path: Path) -> Iterator[RecordingLine]:
 
     Args:
         recording_path: A `.jsonl` or `.jsonl.xz` recording.
+        holding: Yield only the records whose line has this in it. No other line but the first is
+            looked at, whole or damaged: that takes a small part of the time reading them does.
+            None yields every record.
 
     Yields:
         The records, the header first.
@@ -40,6 +45,9 @@ def iter_recording_lines(recording_path: Path) -> Iterator[RecordingLine]:
     with _open_lines(recording_path) as recording_file:
         is_first_line = True
         for line_number, raw_line in enumerate(_whole_lines(recording_file, recording_path), 1):
+            is_wanted = holding is None or holding in raw_line
+            if not is_wanted and not is_first_line:
+                continue
             is_complete_line = raw_line.endswith(b"\n")
             try:
                 record = RECORDING_LINE_ADAPTER.validate_json(raw_line)
@@ -53,7 +61,8 @@ def iter_recording_lines(recording_path: Path) -> Iterator[RecordingLine]:
             if is_first_line:
                 _check_header(record, recording_path)
                 is_first_line = False
-            yield record
+            if is_wanted:
+                yield record
         if is_first_line:
             raise RecordingFormatError(
                 f"{recording_path} is empty: a recording starts with recording_started"

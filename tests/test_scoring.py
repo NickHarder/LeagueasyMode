@@ -1,5 +1,6 @@
 import dataclasses
 import datetime
+import math
 import re
 from pathlib import Path
 from typing import Final
@@ -12,6 +13,7 @@ from game_payloads import (
     CHAMPION_IDS,
     DEFAULT_PLAYERS,
     GAME_ID,
+    RANKED_SOLO_QUEUE_ID,
     PastGame,
     all_game_data,
     champion_summary,
@@ -27,6 +29,7 @@ from leagueasymode.data_dragon import PatchStats, PatchStatsStore
 from leagueasymode.game_summary import GameSummary
 from leagueasymode.inference.rift_map import RIFT_MAP, MapPoint, RiftMap
 from leagueasymode.inference.win_chance import WIN_CHANCE_RULES, win_chance
+from leagueasymode.inference.you import physical_share_of_the_enemy
 from leagueasymode.jungle_starts import JungleStarts
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH
@@ -37,14 +40,19 @@ from leagueasymode.refit import MIN_GAMES_TO_FIT, load_model_weights
 from leagueasymode.scoring import (
     ESTIMATOR_NAMES,
     counts_toward_thresholds,
+    lines_on_enemy_jungler,
+    lines_on_enemy_places,
     read_recorded_game,
     score_backs,
     score_combat_stats,
     score_contests,
     score_control_wards,
+    score_damage_mix,
     score_experience,
     score_fights,
+    score_game,
     score_gold,
+    score_gold_lead,
     score_jungle_habits,
     score_jungle_path,
     score_map,
@@ -173,6 +181,73 @@ def test_off_the_rift_only_what_the_overlay_shows_there_is_scored(tmp_path: Path
     assert win_samples(read_recorded_game(recording)) == []
 
 
+def details_with_damage(physical_damage: int, magic_damage: int) -> JsonValue:
+    """The built game's details, every enemy having dealt this much damage to champions."""
+    details = game_details({seed.champion_name: seed.position for seed in DEFAULT_PLAYERS})
+    assert isinstance(details, dict) and isinstance(details["participants"], list)
+    return {
+        **details,
+        "participants": [
+            {
+                **participant,
+                "stats": {
+                    # Your own team's damage is not theirs.
+                    "physicalDamageDealtToChampions": (
+                        physical_damage if participant["teamId"] == 200 else 90_000
+                    ),
+                    "magicDamageDealtToChampions": (
+                        magic_damage if participant["teamId"] == 200 else 0
+                    ),
+                    "trueDamageDealtToChampions": 5_000,
+                },
+            }
+            for participant in details["participants"]
+            if isinstance(participant, dict)
+        ],
+    }
+
+
+@pytest.mark.parametrize("map_number", [11, 12])
+def test_their_damage_mix_is_scored_against_the_damage_they_dealt(
+    tmp_path: Path, map_number: int
+) -> None:
+    # "Their damage 70% physical" says whether to buy armor or magic resist, in ARAM too.
+    recording = write_scored_recording(
+        tmp_path,
+        players_at(are_positions_given=True),
+        details=details_with_damage(physical_damage=3_000, magic_damage=9_000),
+        map_number=map_number,
+    )
+    game = read_recorded_game(recording)
+    shown_share = physical_share_of_the_enemy(game.minute_snapshots[-1], fixture_patch_stats())
+    assert shown_share is not None
+    assert shown_share > 0.25
+    score = score_damage_mix(game, fixture_patch_stats())
+    assert score is not None
+    # One sample, not one for each of the 16 minutes: all are held against the whole game's damage,
+    # so a long game counts no more than a short one in the accuracy history.
+    assert (score.estimator, score.sample_count) == ("damage mix (theirs)", 1)
+    # They dealt a quarter of it as physical damage, and the same share was shown every minute.
+    assert score.value == pytest.approx((shown_share - 0.25) * 100)
+    assert score.describe() == (
+        f"damage mix (theirs): {score.value:.0f} points off on average over the game"
+    )
+    assert score in score_game(game, fixture_patch_stats())
+
+
+def test_a_game_whose_details_hold_no_damage_scores_no_damage_mix(tmp_path: Path) -> None:
+    game = read_recorded_game(
+        write_scored_recording(tmp_path, players_at(are_positions_given=True))
+    )
+    assert score_damage_mix(game, fixture_patch_stats()) is None
+    with_damage = read_recorded_game(
+        write_scored_recording(
+            tmp_path, players_at(are_positions_given=True), details=details_with_damage(1, 1)
+        )
+    )
+    assert score_damage_mix(with_damage, None) is None
+
+
 def test_gold_is_scored_for_every_player_but_you_against_the_timeline(tmp_path: Path) -> None:
     recording = write_scored_recording(tmp_path, DEFAULT_PLAYERS, timeline=game_timeline())
     scores = score_gold(read_recorded_game(recording))
@@ -181,6 +256,7 @@ def test_gold_is_scored_for_every_player_but_you_against_the_timeline(tmp_path: 
         ("gold earned", 135, 0.0),
         ("gold unspent", 135, 0.0),
         ("gold band", 135, 1.0),
+        ("gold unspent band", 135, 1.0),
     ]
 
 
@@ -188,14 +264,63 @@ def test_gold_off_by_more_than_the_band_is_scored_as_outside_it(tmp_path: Path) 
     recording = write_scored_recording(
         tmp_path, DEFAULT_PLAYERS, timeline=game_timeline(gold_off_by=100)
     )
-    earned, unspent, band = score_gold(read_recorded_game(recording))
+    earned, unspent, band, unspent_band = score_gold(read_recorded_game(recording))
     assert (earned.value, unspent.value) == (100.0, 100.0)
-    # The band passes 100 gold once enough unseen income makes it that unsure: in 9 of the 15
-    # minutes since it is 1.7 times as wide, as the owner's recorded Rift games measured it (5 of
-    # 15, from 11:00, before; the band held the truth 63% of the time there, not 80%).
-    assert band.value == pytest.approx(9 / 15)
-    assert band.describe() == "gold band: holds the truth 81/135 times (60%)"
+    # The band grows with the clock, and passes 100 gold from 5:00 on: 11 of the 15 minutes.
+    assert band.value == pytest.approx(11 / 15)
+    assert band.describe() == "gold band: holds the truth 99/135 times (73%)"
+    # What the enemies hold is less sure, so its band holds 100 gold more often.
+    assert unspent_band.value > band.value
     assert earned.describe() == "gold earned: 135 player-minutes, 100 gold off on average"
+
+
+def test_the_teams_gold_lead_is_scored_with_the_way_it_leans(tmp_path: Path) -> None:
+    # Each enemy has earned 100 more than the estimate says, so your team seems 500 better off.
+    recording = write_scored_recording(
+        tmp_path, DEFAULT_PLAYERS, timeline=game_timeline(enemy_gold_off_by=100)
+    )
+    lean, band, side = score_gold_lead(read_recorded_game(recording))
+    assert (lean.estimator, lean.sample_count) == ("gold lead lean", 15)
+    assert lean.value == pytest.approx(500.0)
+    assert lean.describe() == ("gold lead lean: 15 minutes, +500 gold toward your team on average")
+    # The lead's band grows with the clock, and passes 500 gold on the way.
+    assert (band.estimator, band.measure) == ("gold lead band", "share_within_band")
+    assert 0.0 < band.value < 1.0
+    # Your gold stands still in the built game, so your team is behind, as the estimate says.
+    assert (side.estimator, side.value) == ("gold lead side", 1.0)
+
+
+def test_a_gold_lead_estimated_for_the_wrong_side_is_scored_as_wrong(tmp_path: Path) -> None:
+    # Each enemy has earned 400 less than the estimate says: your team is ahead, unseen.
+    recording = write_scored_recording(
+        tmp_path, DEFAULT_PLAYERS, timeline=game_timeline(enemy_gold_off_by=-400)
+    )
+    lean, _, side = score_gold_lead(read_recorded_game(recording))
+    assert lean.value == pytest.approx(-2000.0)
+    assert side.value == 0.0
+
+
+def test_gold_off_alike_on_both_teams_is_no_error_of_the_lead(tmp_path: Path) -> None:
+    recording = write_scored_recording(
+        tmp_path, DEFAULT_PLAYERS, timeline=game_timeline(gold_off_by=5000)
+    )
+    lean, band, side = score_gold_lead(read_recorded_game(recording))
+    assert (lean.value, band.value, side.value) == (0.0, 1.0, 1.0)
+
+
+def test_a_game_whose_players_are_not_all_known_scores_no_gold_lead(tmp_path: Path) -> None:
+    # A lead missing a player is off by their whole gold.
+    details = game_details({seed.champion_name: seed.position for seed in DEFAULT_PLAYERS})
+    assert isinstance(details, dict) and isinstance(details["participants"], list)
+    recording = write_scored_recording(
+        tmp_path,
+        DEFAULT_PLAYERS,
+        timeline=game_timeline(),
+        details={**details, "participants": details["participants"][1:]},
+    )
+    game = read_recorded_game(recording)
+    assert score_gold(game) != []
+    assert score_gold_lead(game) == []
 
 
 def test_the_games_own_timeline_is_scored_not_a_past_game_recorded_before_it(
@@ -207,7 +332,7 @@ def test_the_games_own_timeline_is_scored_not_a_past_game_recorded_before_it(
         timeline=game_timeline(),
         past_timelines={GAME_ID - 1: {"frames": []}},
     )
-    earned, _unspent, _band = score_gold(read_recorded_game(recording))
+    earned = score_gold(read_recorded_game(recording))[0]
     assert (earned.sample_count, earned.value) == (135, 0.0)
 
 
@@ -242,12 +367,12 @@ def vi_jungling_answers() -> dict[str, JsonValue]:
 
 
 def timeline_with_vi_at(start_point_name: str, four_minute_point_name: str) -> JsonValue:
-    """This game's timeline, with Vi (participant 7) at one point at 2:00 and one at 4:00."""
+    """This game's timeline, with Vi (participant 7) at one point at 1:00 and one at 4:00."""
     timeline = game_timeline()
     assert isinstance(timeline, dict)
     frames = timeline["frames"]
     assert isinstance(frames, list)
-    for minute, point_name in ((2, start_point_name), (4, four_minute_point_name)):
+    for minute, point_name in ((1, start_point_name), (4, four_minute_point_name)):
         frame = frames[minute]
         assert isinstance(frame, dict)
         participant_frames = frame["participantFrames"]
@@ -289,6 +414,46 @@ def test_a_habit_broken_this_game_scores_a_miss(tmp_path: Path) -> None:
     assert (four_minutes.sample_count, four_minutes.value) == (1, 0.0)
 
 
+def test_a_jungler_in_another_role_this_game_has_no_habit_scored(tmp_path: Path) -> None:
+    # The scoreboard gives Vi top this game; the game's details call her a jungler, as they do
+    # half of the top laners.
+    positions = {"Vi": "TOP", "Darius": "JUNGLE"}
+    recording = write_scored_recording(
+        tmp_path,
+        tuple(
+            dataclasses.replace(seed, position=positions.get(seed.champion_name, seed.position))
+            if seed.team == "CHAOS"
+            else seed
+            for seed in DEFAULT_PLAYERS
+        ),
+        timeline=timeline_with_vi_at("chaos_red_buff", "bot_river_scuttle"),
+        client_answers=vi_jungling_answers(),
+    )
+    assert score_jungle_habits(read_recorded_game(recording)) == []
+
+
+def test_without_positions_the_details_give_each_players_place_in_their_team(
+    tmp_path: Path,
+) -> None:
+    # A queue that gives positions, on a scoreboard without them: the details' lane and role call
+    # everyone a support without a lane, as they do in a game too short to tell.
+    details = game_details({seed.champion_name: seed.position for seed in DEFAULT_PLAYERS})
+    assert isinstance(details, dict)
+    participants = details["participants"]
+    assert isinstance(participants, list)
+    for participant in participants:
+        assert isinstance(participant, dict)
+        participant["timeline"] = {"lane": "NONE", "role": "SUPPORT"}
+    recording = write_scored_recording(
+        tmp_path,
+        players_at(are_positions_given=False),
+        details={**details, "queueId": RANKED_SOLO_QUEUE_ID},
+    )
+    score = score_roles(read_recorded_game(recording))
+    assert score is not None
+    assert (score.sample_count, score.value) == (10, 1.0)
+
+
 def test_without_a_jungler_record_no_habit_is_scored(tmp_path: Path) -> None:
     recording = write_scored_recording(
         tmp_path, DEFAULT_PLAYERS, timeline=timeline_with_vi_at("chaos_red_buff", "mid_center")
@@ -310,15 +475,21 @@ def test_a_recording_without_a_timeline_scores_no_gold(tmp_path: Path) -> None:
 
 
 def test_experience_is_scored_for_every_player_against_the_timeline(tmp_path: Path) -> None:
-    # Everyone stays level 1 with no experience; the estimate grows at each role's prior rate from
-    # 1:30, a solo laner 8.5 a second, a duo laner 6, a jungler 8, until the level's 279.
+    # Everyone stays level 1 with no experience to the end, so each estimate is off by the whole of
+    # itself: ten players at each of the 15 minute starts, the first 55 seconds after 1:05.
     recording = write_scored_recording(tmp_path, DEFAULT_PLAYERS, timeline=game_timeline())
-    experience, band = score_experience(read_recorded_game(recording))
-    at_two_minutes = 2 * (8.5 + 8.0 + 8.5 + 6.0 + 6.0) * 30
-    from_three_minutes = 10 * 13 * 279
-    assert experience.sample_count == 150
-    assert experience.value == pytest.approx((at_two_minutes + from_three_minutes) / 150, abs=0.1)
-    assert experience.describe().startswith("experience: 150 player-minutes, 257 experience off")
+    game = read_recorded_game(recording)
+    experience, band = score_experience(game)
+    amounts_off = [
+        estimate.experience
+        for minute in range(1, 16)
+        for estimate in game.minute_level_estimates[minute].values()
+    ]
+    assert experience.sample_count == len(amounts_off) == 150
+    assert experience.value == pytest.approx(sum(amounts_off) / 150)
+    # Below level 2's 280 throughout, and most of the way there from 3:00.
+    assert 200 < experience.value < 280
+    assert experience.describe().startswith("experience: 150 player-minutes, 249 experience off")
     assert band.estimator == "experience band"
 
 
@@ -471,8 +642,41 @@ def test_positions_are_scored_against_the_timelines(tmp_path: Path) -> None:
     assert 0.0 < chance_on_truth.value < 1.0
 
 
-def write_jungle_recording(directory: Path, timeline: JsonValue | None) -> Path:
-    """A game in which Vi (participant 7) farms one burst, finished at 1:42."""
+def test_enemies_places_are_judged_apart_beside_their_roles_habits(tmp_path: Path) -> None:
+    # The overlay draws the places of enemies alone. Ahri (3), Zed (8) and Caitlyn (9) stand in the
+    # middle of the map at 5:00 and 6:00: likeliest for Zed, not for Caitlyn. Zed was seen at 5:00,
+    # with a new item, and so was unseen for a minute at 6:00; nobody else was ever seen.
+    at_center: JsonValue = {"x": 7400, "y": 7400}
+    frames: JsonValue = {
+        "frames": [
+            {
+                "timestamp": minute * 60000,
+                "participantFrames": {
+                    str(participant_id): {"participantId": participant_id, "position": at_center}
+                    for participant_id in (3, 8, 9)
+                },
+            }
+            for minute in (5, 6)
+        ]
+    }
+    recording = write_scored_recording(
+        tmp_path, DEFAULT_PLAYERS, timeline=frames, zed_buys_at_minute=5
+    )
+    # Zed is away 24.3% of the time by then, Caitlyn 27.7%: 0.243 and 0.723 off, squared.
+    assert lines_on_enemy_places(read_recorded_game(recording)) == [
+        "enemies' places: likeliest region 2/4 correct, their role's usual one 2/4; "
+        "away from their lane: Brier score 0.291 over 4 player-minutes, "
+        "their role's usual share 0.291",
+        "enemies' places, unseen 0:10 or more: likeliest region 1/1 correct, "
+        "their role's usual one 1/1; away from their lane: Brier score 0.059 over 1 "
+        "player-minutes, their role's usual share 0.059",
+    ]
+
+
+def write_jungle_recording(
+    directory: Path, timeline: JsonValue | None, farming_champion: str = "Vi"
+) -> Path:
+    """A game in which a jungler (Vi, participant 7) farms one burst, finished at 1:42."""
     directory.mkdir()
     writer = RecordingWriter(directory / "game.jsonl", keyframe_interval_seconds=60.0)
     writer.write_started(
@@ -488,7 +692,7 @@ def write_jungle_recording(directory: Path, timeline: JsonValue | None) -> Path:
     for game_time_seconds in (0.0, 60.0, 102.0, 115.0, 120.0):
         players = tuple(
             dataclasses.replace(seed, creep_score=4 if game_time_seconds >= 102.0 else 0)
-            if seed.champion_name == "Vi"
+            if seed.champion_name == farming_champion
             else seed
             for seed in DEFAULT_PLAYERS
         )
@@ -539,6 +743,47 @@ def test_the_jungle_path_is_scored_by_how_far_the_timeline_puts_the_jungler_from
     assert score is not None
     assert score.sample_count == 1
     assert score.value == pytest.approx(300.0, abs=1)
+    # Vi is an enemy, whose path alone the overlay shows: said apart, beside a guess that needs no
+    # path, the middle of her jungle.
+    jungle_points = [
+        point
+        for point in RIFT_MAP.points.values()
+        if point.region in {"chaos_top_jungle", "chaos_bot_jungle"}
+    ]
+    middle_distance = math.dist(
+        (camp_point.x_position + 300, camp_point.y_position),
+        (
+            sum(point.x_position for point in jungle_points) / len(jungle_points),
+            sum(point.y_position for point in jungle_points) / len(jungle_points),
+        ),
+    )
+    assert lines_on_enemy_jungler(game) == [
+        "enemy jungler's path: 300 units off on average over 1 positions, "
+        f"the middle of their jungle {middle_distance:.0f}"
+    ]
+
+
+def test_your_own_junglers_path_says_nothing_of_the_enemys(tmp_path: Path) -> None:
+    # Lee Sin (participant 2), your jungler, farms the burst instead.
+    recording = write_jungle_recording(tmp_path / "ally", None, farming_champion="LeeSin")
+    camp, _ = read_recorded_game(recording).minute_jungle_camps[2][("ORDER", "leesin")]
+    camp_point = RIFT_MAP.points[camp]
+    position: JsonValue = {"x": round(camp_point.x_position), "y": round(camp_point.y_position)}
+    frames: JsonValue = {
+        "frames": [
+            {
+                "timestamp": 120000,
+                "participantFrames": {"2": {"participantId": 2, "position": position}},
+            }
+        ]
+    }
+    game = read_recorded_game(
+        write_jungle_recording(tmp_path / "timed", frames, farming_champion="LeeSin")
+    )
+    score = score_jungle_path(game)
+    assert score is not None
+    assert score.sample_count == 1
+    assert lines_on_enemy_jungler(game) == []
 
 
 def ward_placed(participant_id: int, game_time_seconds: float, ward_type: str) -> JsonValue:
@@ -736,11 +981,11 @@ def test_fit_refits_on_twenty_games_and_writes_what_is_kept(
     for index in range(MIN_GAMES_TO_FIT):
         directory = tmp_path / f"game-{index}"
         directory.mkdir()
-        # Ahri's team, behind on gold in every built game, wins one game in four.
+        # Ahri's team, behind on gold in every built game, wins one game in ten.
         recordings.append(
             str(
                 write_scored_recording(
-                    directory, DEFAULT_PLAYERS, winning_team_id=100 if index % 4 == 0 else 200
+                    directory, DEFAULT_PLAYERS, winning_team_id=100 if index % 10 == 0 else 200
                 )
             )
         )
