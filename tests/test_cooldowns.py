@@ -8,7 +8,7 @@ from game_payloads import DEFAULT_PLAYERS, PlayerSeed, all_game_data
 from leagueasymode.engine import compute_overlay_state
 from leagueasymode.game_state import GameSnapshot, SummonerSpell
 from leagueasymode.inference.cooldowns import (
-    enemies_in_role_order,
+    enemies_in_strip_order,
     has_learned_ultimate,
     marked_cooldown,
     running_cooldowns,
@@ -38,7 +38,7 @@ def test_a_summoner_spell_is_known_by_its_raw_name() -> None:
 
 
 def test_enemies_are_numbered_in_role_order() -> None:
-    enemies = enemies_in_role_order(snapshot_with(ZED))
+    enemies = enemies_in_strip_order(snapshot_with(ZED))
     assert [enemy.champion_name for enemy in enemies] == ["Darius", "Vi", "Zed", "Caitlyn", "Lux"]
 
 

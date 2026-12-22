@@ -232,7 +232,7 @@ export interface PlayerCard {
   /** For an enemy: how long since the team last saw them, and whether they are taken to be in sight. */
   readonly seen_seconds_ago: number | null;
   readonly is_seen: boolean;
-  /** For an enemy: their place in role order, 1 for top to 5 for support, as a mark counts it. */
+  /** For an enemy: their place in the enemy strip, from 1, as a mark counts it. */
   readonly enemy_slot: number | null;
   /** For an enemy: the spells a "flash" and a "summoner" mark name, in that order. */
   readonly marked_spell_names: readonly string[];

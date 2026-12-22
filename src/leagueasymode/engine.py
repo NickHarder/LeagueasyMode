@@ -633,7 +633,8 @@ class OverlayEngine:
         """Start the timer of a spell the player marks an enemy as having just used.
 
         Args:
-            enemy_slot: The enemy's place in role order, 1 for top to 5 for support.
+            enemy_slot: The enemy's place in the enemy strip, from 1: on the Rift in role order,
+                1 for top to 5 for support; elsewhere as the game lists them.
             spell: "flash", "summoner" for their other summoner spell, or "ultimate".
 
         Returns:

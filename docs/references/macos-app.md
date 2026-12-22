@@ -73,8 +73,9 @@ It needs no macOS permission: no Screen Recording, no Accessibility, no Input Mo
 shortcut ⌃⌥⌘L shows and hides the overlay through Carbon's hot keys, which need none.[^hotkey]
 Each hot key checks that a press is its own, since every one hears all of the app's.
 
-**Marking an enemy's spell:** hold ⌃⌥, press 1 to 5 for an enemy in role order (1 top, 2 jungle, 3
-mid, 4 bottom, 5 support), then F for their Flash, D for their other summoner spell or R for their
+**Marking an enemy's spell:** hold ⌃⌥, press 1 to 5 for an enemy by their place in the enemy strip
+(on the Rift in role order: 1 top, 2 jungle, 3 mid, 4 bottom, 5 support; in ARAM, where nobody has
+a role, 1 is the top row), then F for their Flash, D for their other summoner spell or R for their
 ultimate, within three seconds. Every key carries ⌃⌥, so marking never takes a key League uses, and
 the app holds the marking keys only while a game runs, so that outside one they are another app's
 again (`MarkHotKeys`). The app posts the mark to the engine's `/marks`, which starts the timer shown
@@ -82,7 +83,7 @@ on that enemy's row.[^cooldown-marking]
 
 **Or with a click.** With "Click to mark spells" on in Settings (off unless turned on), each
 living enemy's row has three buttons, their Flash, their other summoner spell and R, and a press
-on one posts the same mark, naming the enemy by the same place in role order, which the engine
+on one posts the same mark, naming the enemy by the same place in the strip, which the engine
 puts on each card (`enemy_slot`). The page tells the app where the buttons are
 (`ClickRegions`); the panel looks where the pointer is 30 times a second, takes the mouse only
 while it is over a button, and lets every other click through to the game. The panel still never

@@ -1,11 +1,11 @@
 """Cooldowns the player marks: when an enemy's Flash, other summoner spell or ultimate is back.
 
 The game never says when another player casts a spell, so the player marks it, with a hotkey in
-the macOS app: an enemy by their place in role order (1 top to 5 support), then the spell. The
-timer starts at the game time of the mark. Its length is the patch's cooldown (Data Dragon), the
-ultimate's at the rank the enemy's level gives (6, 11 and 16), shortened by the haste the enemy's
-items give: cooldown * 100 / (100 + haste). Runes and other haste are not known, so the spell may
-be back a little sooner than shown.
+the macOS app: an enemy by their place in the enemy strip (on the Rift in role order, 1 top to 5
+support; elsewhere as the game lists them), then the spell. The timer starts at the game time of
+the mark. Its length is the patch's cooldown (Data Dragon), the ultimate's at the rank the enemy's
+level gives (6, 11 and 16), shortened by the haste the enemy's items give: cooldown * 100 / (100 +
+haste). Runes and other haste are not known, so the spell may be back a little sooner than shown.
 """
 
 from typing import Final, Literal
@@ -57,8 +57,11 @@ SUMMONER_SPELL_LABELS: Final = {
 PERCENT: Final = 100.0
 
 
-def enemies_in_role_order(snapshot: GameSnapshot) -> list[ScoreboardPlayer]:
-    """Return the enemies in role order, top to support, as the enemy strip shows them.
+def enemies_in_strip_order(snapshot: GameSnapshot) -> list[ScoreboardPlayer]:
+    """Return the enemies as the enemy strip lists them, which is how a mark counts them.
+
+    On the Rift in role order, top to support. Off it, as in ARAM, nobody has a role, and the
+    strip keeps the scoreboard's order.
 
     Args:
         snapshot: The game's state.
@@ -67,10 +70,12 @@ def enemies_in_role_order(snapshot: GameSnapshot) -> list[ScoreboardPlayer]:
         The enemies; a role nobody has goes last, in scoreboard order.
     """
     ally_team = snapshot.ally_team()
-    role_guesses = assign_roles(snapshot)
     enemies = [
         (index, player) for index, player in enumerate(snapshot.players) if player.team != ally_team
     ]
+    if not snapshot.game_data.is_summoners_rift:
+        return [player for _, player in enemies]
+    role_guesses = assign_roles(snapshot)
     ordered_enemies = sorted(
         enemies,
         key=lambda pair: (
@@ -93,14 +98,14 @@ def marked_cooldown(
 
     Args:
         snapshot: The game's state at the mark.
-        enemy_slot: The enemy's place in role order, 1 for top to 5 for support.
+        enemy_slot: The enemy's place in the strip, from 1 (`enemies_in_strip_order`).
         spell: "flash", "summoner" for their other summoner spell, or "ultimate".
         patch_stats: The patch's cooldowns; None while unknown.
 
     Returns:
         The timer, or None when there is no such enemy or the patch's cooldowns are unknown.
     """
-    enemies = enemies_in_role_order(snapshot)
+    enemies = enemies_in_strip_order(snapshot)
     if patch_stats is None or not 1 <= enemy_slot <= len(enemies):
         return None
     enemy = enemies[enemy_slot - 1]

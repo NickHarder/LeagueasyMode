@@ -364,8 +364,9 @@ class PlayerCard(BaseModel):
     # that is recent enough that they are taken to be in sight; None and False before a sighting.
     seen_seconds_ago: float | None = None
     is_seen: bool = False
-    # For an enemy: their place in role order, 1 for top to 5 for support, as a mark counts it
-    # (⌃⌥1 to 5 in the app, or a click on their row); None for an ally.
+    # For an enemy: their place in the enemy strip, from 1, as a mark counts it (⌃⌥1 to 5 in the
+    # app, or a click on their row): on the Rift in role order, 1 for top to 5 for support;
+    # elsewhere as the game lists them. None for an ally.
     enemy_slot: int | None = None
     # For an enemy: the spells a "flash" and a "summoner" mark name, in that order; empty for an
     # ally. An enemy without Flash has their first spell marked as "flash".

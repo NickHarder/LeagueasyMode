@@ -11,7 +11,7 @@ from leagueasymode.game_state import RIOT_ID_SEPARATOR, GameSnapshot, Scoreboard
 from leagueasymode.inference.build_path import BUILD_RULES, BuildRules, next_item
 from leagueasymode.inference.combat_stats import combat_stats_of, move_speed_of
 from leagueasymode.inference.cooldowns import (
-    enemies_in_role_order,
+    enemies_in_strip_order,
     has_learned_ultimate,
     marked_spell_names,
     player_ultimate_rank,
@@ -112,7 +112,7 @@ def player_cards(
     # The order a mark counts enemies in, so that a click and a shortcut name the same enemy.
     enemy_slots = {
         player_key(enemy): slot
-        for slot, enemy in enumerate(enemies_in_role_order(snapshot), start=1)
+        for slot, enemy in enumerate(enemies_in_strip_order(snapshot), start=1)
     }
     cards = [
         PlayerCard(
