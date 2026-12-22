@@ -233,6 +233,14 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
   color: var(--widget-enemy);
 }
 
+/* A mark the engine did not take (marking.ts): struck through, for a moment. */
+.mark-button[data-refused="true"] {
+  border-style: dashed;
+  border-color: var(--widget-muted);
+  color: var(--widget-muted);
+  text-decoration: line-through;
+}
+
 .cooldown-badge {
   padding: 0 4px;
   border-radius: 4px;

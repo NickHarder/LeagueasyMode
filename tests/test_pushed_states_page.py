@@ -4,10 +4,14 @@ Run with `uv run pytest -m browser`. Chromium comes from Playwright's own instal
 (`uv run playwright install chromium`), or from PLAYWRIGHT_CHROMIUM_EXECUTABLE.
 """
 
+import asyncio
 from pathlib import Path
+from typing import Final
 
 import pytest
-from playwright.async_api import expect
+from playwright.async_api import Page, Route, expect
+
+from leagueasymode.overlay_state import OverlayPreferences
 
 from pushed_states import (
     hold_details,
@@ -151,3 +155,68 @@ async def test_a_camps_timer_on_the_minimap_is_large_enough_to_read_and_outlined
         assert look["outlinePoints"] >= 1.5
         # The outline is drawn under the letters, so it does not thin them.
         assert look["paintOrder"].startswith("stroke")
+
+
+CLICK_TO_MARK: Final = OverlayPreferences(click_to_mark=True)
+# Notes whether any mark button ever shows as pressed, however briefly, from now on.
+WATCH_FOR_A_PRESSED_BUTTON: Final = """() => {
+    window.sawPressedButton = false;
+    new MutationObserver(() => {
+        if (document.querySelector('.mark-button[data-pressed="true"]') !== null) {
+            window.sawPressedButton = true;
+        }
+    }).observe(document.getElementById('enemy-strip'), {
+        subtree: true, childList: true, attributes: true,
+    });
+}"""
+
+
+async def press_the_first_enemys_flash_button(page: Page) -> None:
+    await hold_details(page, is_held=True)
+    await push_state(page, quiet_state(600.0, CLICK_TO_MARK))
+    flash_button = page.locator("#enemy-strip .enemy-row").first.locator(".mark-button").first
+    await expect(flash_button).to_have_text("Flash")
+    await page.evaluate(WATCH_FOR_A_PRESSED_BUTTON)
+    box = await flash_button.bounding_box()
+    assert box is not None
+    await page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+
+
+async def test_a_mark_the_engine_refuses_shows_as_refused_and_never_as_pressed(
+    tmp_path: Path,
+) -> None:
+    # The review of 2026-12-22, W7: the engine answered 409 and the button showed the pressed
+    # look all the same. Here the engine has no game, so it refuses every mark.
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        async with page.expect_response("**/marks") as refusal:
+            await press_the_first_enemys_flash_button(page)
+        assert (await refusal.value).status == 409
+        refused = page.locator('.mark-button[data-refused="true"]')
+        await expect(refused).to_have_count(1)
+        await expect(refused).to_have_text("Flash")
+        await expect(refused).to_have_css("border-top-style", "dashed")
+        # Gone again after a moment, as the pressed look is.
+        await expect(refused).to_have_count(0, timeout=2000)
+        assert await page.evaluate("window.sawPressedButton") is False
+
+
+async def test_a_mark_the_engine_takes_shows_as_pressed_for_as_long_as_intended(
+    tmp_path: Path,
+) -> None:
+    # Found while verifying W7: the strip is drawn again every quarter second, and the new
+    # button did not carry the pressed look, so it lasted about 200 ms of the 600 intended.
+    async def take_the_mark(route: Route) -> None:
+        await route.fulfill(status=200, content_type="application/json", body="{}")
+
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        await page.route("**/marks", take_the_mark)
+        await press_the_first_enemys_flash_button(page)
+        pressed = page.locator('.mark-button[data-pressed="true"]')
+        await expect(pressed).to_have_count(1)
+        # States keep coming, and the strip is drawn again with each.
+        for step in range(4):
+            await asyncio.sleep(0.1)
+            await push_state(page, quiet_state(600.5 + step / 2, CLICK_TO_MARK))
+            assert await pressed.count() == 1
+        await expect(pressed).to_have_count(0, timeout=2000)
+        assert await page.locator('.mark-button[data-refused="true"]').count() == 0
