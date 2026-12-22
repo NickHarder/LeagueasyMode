@@ -6,7 +6,9 @@ compared with what is known to be true:
 
 - **Roles** (estimator 1): the scoreboard's positions are hidden from the estimator, which works
   them out again from the other signals; the truth is the position the game gave, or, in a queue
-  that gives none, the one the game's details record.
+  that gives none, the one the game's details record. In a queue that gives them (Draft Pick,
+  Ranked, Swiftplay) the overlay shows the game's own, so this scores the estimator, not the
+  roles shown.
 - **Combat stats** (estimator 2): the game gives the exact stats of the player on this machine all
   game long, so the estimate made for them as for anyone else is compared with those, once a
   minute.
@@ -326,6 +328,8 @@ class DetailsParticipant(RiotPayloadModel):
     participant_id: int = Field(default=0, alias="participantId")
     champion_id: int = Field(default=0, alias="championId")
     team_id: int = Field(default=0, alias="teamId")
+    first_spell_id: int = Field(default=0, alias="spell1Id")
+    second_spell_id: int = Field(default=0, alias="spell2Id")
     team_position: str = Field(default="", alias="teamPosition")
     timeline: DetailsTimeline = Field(default_factory=DetailsTimeline)
     stats: DetailsStats = Field(default_factory=DetailsStats)
@@ -342,6 +346,7 @@ class DetailsTeam(RiotPayloadModel):
 class GameDetails(RiotPayloadModel):
     """The game's details from the League client, after the game."""
 
+    queue_id: int = Field(default=0, alias="queueId")
     participants: list[DetailsParticipant] = Field(default_factory=list)
     teams: list[DetailsTeam] = Field(default_factory=list)
 
@@ -490,10 +495,9 @@ def score_roles(game: RecordedGame) -> EstimatorScore | None:
     if not game.minute_snapshots:
         return None
     last_snapshot = game.minute_snapshots[-1]
-    details_positions = _details_positions(game)
+    position_by_key = _true_positions(game)
     true_positions = [
-        player.position or details_positions.get((player.team, player.champion_alias().lower()), "")
-        for player in last_snapshot.players
+        position_by_key.get(player_key(player), "") for player in last_snapshot.players
     ]
     hidden_snapshot = last_snapshot.model_copy(
         update={
@@ -807,7 +811,7 @@ def score_jungle_habits(game: RecordedGame) -> list[EstimatorScore]:
         A score for the starts and one for 4:00, each left out without a jungler to score.
     """
     timeline_payload = this_games_resource(game.client_resources, TIMELINE_PATH_PREFIX)
-    positions = _details_positions(game)
+    positions = _true_positions(game)
     start_hits: list[bool] = []
     four_minute_hits: list[bool] = []
     for key, participant in _details_participants(game):
@@ -1893,9 +1897,34 @@ def _details_positions(game: RecordedGame) -> dict[PlayerKey, str]:
     Returns:
         The positions; empty when the recording has no details or no champion summary.
     """
+    details = _game_details(game)
     return {
         key: history_position(
-            participant.timeline.lane, participant.timeline.role, participant.team_position
+            participant.timeline.lane,
+            participant.timeline.role,
+            participant.team_position,
+            queue_id=details.queue_id if details is not None else 0,
+            participant_id=participant.participant_id,
+            spell_ids=(participant.first_spell_id, participant.second_spell_id),
         )
         for key, participant in _details_participants(game)
     }
+
+
+def _true_positions(game: RecordedGame) -> dict[PlayerKey, str]:
+    """Return where each player played: the scoreboard's position, or else the details'.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        The positions by team and champion alias; a player neither places has none, or an empty
+        one.
+    """
+    scoreboard_positions = {
+        player_key(player): player.position
+        for snapshot in game.minute_snapshots[-1:]
+        for player in snapshot.players
+        if player.position
+    }
+    return {**_details_positions(game), **scoreboard_positions}

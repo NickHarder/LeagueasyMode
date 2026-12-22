@@ -12,6 +12,7 @@ from game_payloads import (
     CHAMPION_IDS,
     DEFAULT_PLAYERS,
     GAME_ID,
+    RANKED_SOLO_QUEUE_ID,
     PastGame,
     all_game_data,
     champion_summary,
@@ -287,6 +288,46 @@ def test_a_habit_broken_this_game_scores_a_miss(tmp_path: Path) -> None:
     start, four_minutes = score_jungle_habits(read_recorded_game(recording))
     assert (start.sample_count, start.value) == (1, 0.0)
     assert (four_minutes.sample_count, four_minutes.value) == (1, 0.0)
+
+
+def test_a_jungler_in_another_role_this_game_has_no_habit_scored(tmp_path: Path) -> None:
+    # The scoreboard gives Vi top this game; the game's details call her a jungler, as they do
+    # half of the top laners.
+    positions = {"Vi": "TOP", "Darius": "JUNGLE"}
+    recording = write_scored_recording(
+        tmp_path,
+        tuple(
+            dataclasses.replace(seed, position=positions.get(seed.champion_name, seed.position))
+            if seed.team == "CHAOS"
+            else seed
+            for seed in DEFAULT_PLAYERS
+        ),
+        timeline=timeline_with_vi_at("chaos_red_buff", "bot_river_scuttle"),
+        client_answers=vi_jungling_answers(),
+    )
+    assert score_jungle_habits(read_recorded_game(recording)) == []
+
+
+def test_without_positions_the_details_give_each_players_place_in_their_team(
+    tmp_path: Path,
+) -> None:
+    # A queue that gives positions, on a scoreboard without them: the details' lane and role call
+    # everyone a support without a lane, as they do in a game too short to tell.
+    details = game_details({seed.champion_name: seed.position for seed in DEFAULT_PLAYERS})
+    assert isinstance(details, dict)
+    participants = details["participants"]
+    assert isinstance(participants, list)
+    for participant in participants:
+        assert isinstance(participant, dict)
+        participant["timeline"] = {"lane": "NONE", "role": "SUPPORT"}
+    recording = write_scored_recording(
+        tmp_path,
+        players_at(are_positions_given=False),
+        details={**details, "queueId": RANKED_SOLO_QUEUE_ID},
+    )
+    score = score_roles(read_recorded_game(recording))
+    assert score is not None
+    assert (score.sample_count, score.value) == (10, 1.0)
 
 
 def test_without_a_jungler_record_no_habit_is_scored(tmp_path: Path) -> None:
