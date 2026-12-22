@@ -9,7 +9,6 @@ import asyncio
 import datetime
 import errno
 import io
-import os
 import tempfile
 import traceback
 from pathlib import Path
