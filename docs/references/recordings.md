@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T21:10:33Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T21:11:03Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -220,15 +220,18 @@ known since then of the client's match history, and what is not:
 
 | What | How it is known |
 |---|---|
-| The list by the player's PUUID, a listed game's own answer and its timeline come | Seen that day |
+| The player's list, a listed game's own answer and its timeline come | Seen that day |
+| A list comes by a player's PUUID | Seen in the recorded games, which ask for it while a game runs; not known of that day |
+| The client says who is signed in, with a PUUID (`/lol-summoner/v1/current-summoner`) | Not known: held against a stand-in, build 270's line reads the same with one and without, and no recording holds that answer |
 | The list held the latest 21 games, and the page after the first brought no other | Seen that day, once |
 | The client ignores the indices a page is asked for by, and lists a window of about 20 games | Reported by other developers; what was seen fits it |
 | It still answers for a game that has left the list, and gives its timeline, by the game's id | Reported by other developers; not seen |
-| The same list with `current-summoner` in the PUUID's place, asked for when the client gives no PUUID | Not seen |
+| The list comes with `current-summoner` in the PUUID's place, as it is asked for when the client gives no PUUID | Not known: that day's list came by this name or by the PUUID |
 
 **So a game played without the app is lost once some 20 newer ones were played**, unless its id is
-known. An answer in another shape fetches nothing, says so on the status page, and is asked for
-again later.
+known, and the client says who is signed in: without a PUUID no game is asked for by its id alone,
+and the status page says so ("On the status page", below). An answer in another shape fetches
+nothing, says so on the status page, and is asked for again later.
 
 **When.** Once a minute it looks whether the client runs, and catches up once with each start of the
 client, never while anything listens on the game's port. A game that starts in the middle stops it
@@ -284,7 +287,7 @@ the game was listed, so that one refused often then has all five to come. Fewer 
 one bad evening of Riot's servers; asking without end would leave the status page waiting for good.
 `MOST_TRIES_BY_ID` in the code changes it. The status page says how many games were given up, and
 the engine's log which, and with what HTTP status the client refused each the last time, or that no
-answer came: that is how the first real answers for older games will be seen.
+answer came, so that a real refusal can be told from a failure.
 
 Held on 2026-12-22 against the 47 recordings, the 45 with their own game's answer were all taken for
 recorded, and with its own recording left out exactly that game was missed in 44 of the 45 (the other

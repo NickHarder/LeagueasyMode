@@ -14,13 +14,17 @@ a recording (`file_format.py`) with the client's answers alone. It has no answer
 so it can be neither replayed nor scored, and the folder is its own so that nothing takes it for a
 recorded game.
 
-On the owner's Mac (2026-12-22) the list came by the player's PUUID, and each listed game with its
-own answer and its timeline. The list held the latest 21 games, and the page after the first
-brought no other. That fits what other developers report: the client ignores the indices and lists
-a window of about 20 games. So a game played without the app is lost once some 20 newer ones were
-played, unless its id is known: for an older game the client is reported to answer by the id, which
-was not seen here. Nor was the list that is asked for by `current-summoner` in the place of a PUUID.
+On the owner's Mac (2026-12-22) the list came, and each listed game with its own answer and its
+timeline. The list held the latest 21 games, and the page after the first brought no other. That
+fits what other developers report: the client ignores the indices and lists a window of about 20
+games. So a game played without the app is lost once some 20 newer ones were played, unless its id
+is known: for an older game the client is reported to answer by the id, which was not seen here.
 Any other answer than the one looked for fetches nothing, and is asked for again later.
+
+By which of its two names the list came that day is not known: the PUUID that the client gives for
+the player signed in, or, when it gives none, `current-summoner` in its place. The status page read
+the same for both then. A list comes by a PUUID during a game, as the recordings show; that the
+client says whose PUUID to ask for was not seen, and without it no older game is asked for.
 
 The ids are known from two places (`match_history.py`): each game the client listed is remembered,
 and the raw recordings hold the list of the player's latest games as each recorded game found it. A
