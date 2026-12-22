@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T18:36:48Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T20:11:48Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -210,13 +210,22 @@ the app starts, fetches the missing games from there by itself (the owner, 2026-
 should upload games even if it wasn't active as soon as I come back / start it back up"). It does so
 whenever it records (`LEAGUEASYMODE_RECORD_WHILE_RUNNING`); `leagueasymode record` does not.[^missed-games]
 
-**Not yet seen working with a real League client.** It was built against the answers in the owner's
-47 recordings and a stand-in client made in their shape. The list of games by PUUID, the game's own
-answer and its timeline are in those recordings. Four things are not, and are taken on trust:
-`/lol-summoner/v1/current-summoner`, which gives the PUUID; the same list with `current-summoner` in
-the PUUID's place, asked for when the first gives none; the list's pages after the first; and how
-far back the list goes. An answer in another shape fetches nothing, says so on the status page, and
-is asked for again later.
+**Seen working once, on the owner's Mac** (2026-12-22, build 270): the status page said "Fetched 21
+games played without the app since 27 October; the League client lists no game before 14 December",
+and all 21 reached the recordings repository, each with its ten players and its timeline. What is
+known since then of the client's match history, and what is not:
+
+| What | How it is known |
+|---|---|
+| The list by the player's PUUID, a listed game's own answer and its timeline come | Seen that day |
+| The list held the latest 21 games, and the page after the first brought no other | Seen that day, once |
+| The client ignores the indices a page is asked for by, and lists a window of about 20 games | Reported by other developers; what was seen fits it |
+| It still answers for a game that has left the list, and gives its timeline, by the game's id | Reported by other developers; not seen |
+| The same list with `current-summoner` in the PUUID's place, asked for when the client gives no PUUID | Not seen |
+
+**So a game played without the app is lost once some 20 newer ones were played**, unless its id is
+known. An answer in another shape fetches nothing, says so on the status page, and is asked for
+again later.
 
 **When.** Once a minute it looks whether the client runs, and catches up once with each start of the
 client, never while anything listens on the game's port. A game that starts in the middle stops it

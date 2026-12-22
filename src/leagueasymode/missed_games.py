@@ -14,11 +14,13 @@ a recording (`file_format.py`) with the client's answers alone. It has no answer
 so it can be neither replayed nor scored, and the folder is its own so that nothing takes it for a
 recorded game.
 
-That a game's answer and its timeline can be had, and the list by a PUUID, is known from the
-recorded games. Not known from any recording: `/lol-summoner/v1/current-summoner`, the path of the
-list that says `current-summoner` in the place of a PUUID, the pages after the first, and how far
-back the list goes. Any other answer than the one looked for fetches nothing, and is asked for
-again later.
+On the owner's Mac (2026-12-22) the list came by the player's PUUID, and each listed game with its
+own answer and its timeline. The list held the latest 21 games, and the page after the first
+brought no other. That fits what other developers report: the client ignores the indices and lists
+a window of about 20 games. So a game played without the app is lost once some 20 newer ones were
+played, unless its id is known: for an older game the client is reported to answer by the id, which
+was not seen here. Nor was the list that is asked for by `current-summoner` in the place of a PUUID.
+Any other answer than the one looked for fetches nothing, and is asked for again later.
 """
 
 import asyncio
