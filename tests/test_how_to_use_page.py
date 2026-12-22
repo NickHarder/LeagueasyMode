@@ -66,6 +66,15 @@ async def test_the_page_says_that_the_report_key_is_pressed_twice() -> None:
     assert "at once, without a note" not in text
 
 
+async def test_the_page_offers_open_with_league_and_promises_no_more_than_is_known() -> None:
+    # Whether macOS takes it is macOS's to say, and so is its notice: neither has been seen yet.
+    text = " ".join((await page_text()).split())
+    assert "If you like, turn on <strong>Open with League</strong> in its menu" in text
+    assert "macOS may tell you that a background item was added" in text
+    assert "macOS tells you" not in text
+    assert "If macOS does not let it run, the menu says so" in text
+
+
 async def test_the_page_says_how_to_take_open_with_league_away_by_hand() -> None:
     # Someone who deleted the app has only this page's words, and the file's name must be the one.
     text = " ".join((await page_text()).split())
