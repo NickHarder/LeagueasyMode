@@ -33,8 +33,11 @@ from leagueasymode.recording.anonymize import (
 from leagueasymode.recording.file_format import ClientResource
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
 from leagueasymode.recording.writer import RecordingWriter
-from synthetic_recordings import GAME_ID as RAW_GAME_ID
 from synthetic_recordings import (
+    CHAMPION_FILE_PATH,
+    CHAMPION_SUMMARY_PATH,
+    END_OF_GAME_PATH,
+    ITEMS_PATH,
     SERVER_ADDRESS,
     SERVER_PORT,
     SPECTATOR_KEY,
@@ -47,6 +50,7 @@ from synthetic_recordings import (
     values_under,
     write_raw_recording,
 )
+from synthetic_recordings import GAME_ID as RAW_GAME_ID
 
 STARTED_AT: Final = datetime.datetime(2026, 10, 8, 14, 0, tzinfo=datetime.UTC)
 TIMELINE_PATH: Final = f"/lol-match-history/v1/game-timelines/{GAME_ID}"
@@ -333,6 +337,75 @@ def test_the_players_names_are_still_replaced_beside_the_champions(tmp_path: Pat
     assert set(values_under(copy_path, "tagLine")) == {"ANON"}
 
 
+def client_answer(recording_path: Path, path: str) -> JsonValue:
+    """The one answer of the League client a recording holds for a path."""
+    [payload] = [
+        line.payload
+        for line in iter_recording_lines(recording_path)
+        if isinstance(line, ClientResource) and line.path == path
+    ]
+    return payload
+
+
+@pytest.mark.parametrize("is_strict", [True, False])
+def test_a_player_called_like_game_content_loses_their_name_after_the_game(
+    tmp_path: Path, *, is_strict: bool
+) -> None:
+    # The live answers write a hidden player's champion under `summonerName`; the end-of-game
+    # block writes the player's own name there. One called like a champion, or like any skin or
+    # ability of a champion in the game, kept theirs, and the strict copy passed it.
+    source_path = write_raw_recording(tmp_path)
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=is_strict)
+    end_of_game = client_answer(copy_path, END_OF_GAME_PATH)
+    assert isinstance(end_of_game, dict) and isinstance(end_of_game["teams"], list)
+    copied_players = [
+        player
+        for team in end_of_game["teams"]
+        if isinstance(team, dict) and isinstance(team["players"], list)
+        for player in team["players"]
+        if isinstance(player, dict)
+    ]
+    assert [player["championName"] for player in copied_players] == [
+        player.champion_name for player in SYNTHETIC_PLAYERS
+    ]
+    copied_names = [player["summonerName"] for player in copied_players]
+    assert copied_names == [player["riotIdGameName"] for player in copied_players]
+    assert len(set(copied_names)) == len(SYNTHETIC_PLAYERS)
+    assert all(str(name).startswith("Player ") for name in copied_names)
+    # The game's own files, and what the live answers say of the champions, stay as they were.
+    for path in (CHAMPION_FILE_PATH, CHAMPION_SUMMARY_PATH, ITEMS_PATH):
+        assert client_answer(copy_path, path) == client_answer(source_path, path)
+    live_names = [
+        [name for pointer, name in leaves_of(frame.payload) if pointer.endswith("/summonerName")]
+        for frame in iter_game_frames(copy_path)
+    ]
+    champion_names = [player.champion_name for player in SYNTHETIC_PLAYERS]
+    assert live_names == [[champion_names[0], *champion_names]] * len(live_names)
+
+
+@pytest.mark.parametrize("game_name", ["Popstar", "Popstar Ahri", "Boots", "Dragon Strike"])
+def test_a_player_called_like_a_skin_or_an_item_does_not_stop_the_strict_copy(
+    tmp_path: Path, game_name: str
+) -> None:
+    # Riot's own files and the skin's name in the live answers hold these words for everyone.
+    named: JsonValue = {"gameName": game_name, "tagLine": "NA1", "summonerName": game_name}
+    source_path = write_raw_recording(tmp_path, extra_resources=[("/lol-test/v1/name", named)])
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl")
+    assert client_answer(copy_path, "/lol-test/v1/name") == {
+        "gameName": "Player 6",
+        "tagLine": "ANON",
+        "summonerName": "Player 6",
+    }
+    assert values_under(copy_path, "skinName") == values_under(source_path, "skinName")
+
+
+def test_a_name_like_an_abilitys_still_stops_the_strict_copy_in_free_text(tmp_path: Path) -> None:
+    said: JsonValue = {"body": "gg Charm"}
+    source_path = write_raw_recording(tmp_path, extra_resources=[("/lol-test/v1/chat", said)])
+    with pytest.raises(IdentityLeakError, match="/body: a player's name"):
+        anonymize_recording(source_path, tmp_path / "copy.jsonl")
+
+
 def test_a_tag_line_is_replaced_only_where_a_tag_line_is_written(tmp_path: Path) -> None:
     # In one sent game a champion's alias equalled a player's tag line and became `ANON`.
     tagged: JsonValue = {"gameName": "Loud Heron", "tagLine": "Belveth", "puuid": "raw-puuid-x-9"}
@@ -340,9 +413,9 @@ def test_a_tag_line_is_replaced_only_where_a_tag_line_is_written(tmp_path: Path)
     copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
     assert values_under(copy_path, "alias") == values_under(source_path, "alias")
     assert recording_payloads(copy_path)[-1][1] == {
-        "gameName": "Player 5",
+        "gameName": "Player 6",
         "tagLine": "ANON",
-        "puuid": "anonymous-puuid-5",
+        "puuid": "anonymous-puuid-6",
     }
 
 
@@ -505,12 +578,14 @@ def test_what_a_string_became_is_forgotten_when_an_identity_is_added() -> None:
     text = "/lol-match-history/v1/games/7300000042"
     assert identity_map.replace_text(text) == text
     assert identity_map.leaks_in(text) == []
-    assert identity_map.value_in_copy("Quiet Otter", "gameName") == "Quiet Otter"
+    name_in_copy = identity_map.value_in_copy("Quiet Otter", "gameName", is_live_answer=False)
+    assert name_in_copy == "Quiet Otter"
     identity_map.add_number(7300000042)
     identity_map.add_player_name("Quiet Otter")
     assert identity_map.replace_text(text) == "/lol-match-history/v1/games/1"
     assert identity_map.leaks_in(text) == ["an account, summoner or game number"]
-    assert identity_map.value_in_copy("Quiet Otter", "gameName") == "Player 1"
+    new_name_in_copy = identity_map.value_in_copy("Quiet Otter", "gameName", is_live_answer=False)
+    assert new_name_in_copy == "Player 1"
     assert identity_map.leaks_in("gg Quiet Otter") == ["a player's name"]
 
 

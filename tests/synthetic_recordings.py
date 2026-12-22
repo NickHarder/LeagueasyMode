@@ -4,9 +4,11 @@ Nothing here comes from a played game: every name, id and number is made up. The
 the 47 sent recordings show a real game to hold, which the smaller builders in `game_payloads.py`
 do not: the game hides every other player behind their champion's name (`riotId` is `#`, and
 `summonerName` is the champion's name, the active player's too), match history gives every player
-an account number of 0, the champion summary's aliases differ from the shown names, and the
-end-of-game block carries a chat token. Each of those once damaged the anonymized copies, so the
-anonymizer's and the doctor's tests are built on this recording, not on the committed fixtures.
+an account number of 0, the champion summary's aliases differ from the shown names, a champion's
+file names its skins and abilities, and the end-of-game block names every player by their own
+name, under `summonerName` too, and carries a chat token. Each of those once damaged the anonymized
+copies or left a name in one, so the anonymizer's and the doctor's tests are built on this
+recording, not on the committed fixtures.
 """
 
 import base64
@@ -34,6 +36,7 @@ SPECTATOR_KEY: Final = "stand-in-spectator-key"
 SESSION_PATH: Final = "/lol-gameflow/v1/session"
 GAME_VERSION_PATH: Final = "/lol-patch/v1/game-version"
 CHAMPION_SUMMARY_PATH: Final = "/lol-game-data/assets/v1/champion-summary.json"
+CHAMPION_FILE_PATH: Final = "/lol-game-data/assets/v1/champions/103.json"
 ITEMS_PATH: Final = "/lol-game-data/assets/v1/items.json"
 END_OF_GAME_PATH: Final = "/lol-end-of-game/v1/eog-stats-block"
 DETAILS_PATH: Final = f"/lol-match-history/v1/games/{GAME_ID}"
@@ -63,8 +66,9 @@ class SyntheticPlayer:
         return f"raw-puuid-{self.game_name.lower().replace(' ', '-')}-{self.summoner_id}"
 
 
-# The first is the player on this machine, the only one whose Riot ID the game shows. The last is
-# called like a champion another player plays, which must not rename that champion anywhere.
+# The first is the player on this machine, the only one whose Riot ID the game shows. The last two
+# are called like a champion another player plays and like one of that champion's abilities, which
+# must rename neither anywhere, and must not keep their own names either.
 SYNTHETIC_PLAYERS: Final = (
     SyntheticPlayer(
         "Quiet Otter", "NA1", "Jarvan IV", "JarvanIV", 59, "ORDER", 81000001, None, True
@@ -72,8 +76,9 @@ SYNTHETIC_PLAYERS: Final = (
     SyntheticPlayer(
         "Maple Syrup", "EUW", "LeBlanc", "Leblanc", 7, "ORDER", 81000002, "Elderwood LeBlanc"
     ),
-    SyntheticPlayer("Tall Glass", "NA1", "Ahri", "Ahri", 103, "CHAOS", 81000003),
+    SyntheticPlayer("Tall Glass", "NA1", "Ahri", "Ahri", 103, "CHAOS", 81000003, "Popstar Ahri"),
     SyntheticPlayer("Ahri", "KR1", "Bel'Veth", "Belveth", 200, "CHAOS", 81000004),
+    SyntheticPlayer("Charm", "KR1", "Lee Sin", "LeeSin", 64, "CHAOS", 81000005),
 )
 ACTIVE_PLAYER: Final = SYNTHETIC_PLAYERS[0]
 
@@ -224,9 +229,39 @@ def champion_summary_answer() -> JsonValue:
     return champions
 
 
+def champion_file_answer() -> JsonValue:
+    """Ahri's own file: her name at the top, her skins' and abilities' below it, and texts."""
+    return {
+        "id": 103,
+        "name": "Ahri",
+        "alias": "Ahri",
+        "title": "the Nine-Tailed Fox",
+        "skins": [
+            {"id": 103000, "name": "Ahri", "splashPath": "/lol-game-data/assets/Ahri/Base.jpg"},
+            {"id": 103006, "name": "Popstar Ahri", "skinType": ""},
+        ],
+        "passive": {"name": "Essence Theft", "description": "Ahri heals from her abilities."},
+        "spells": [
+            {
+                "spellKey": "e",
+                "name": "Charm",
+                "description": "Ahri blows a kiss.",
+                "dynamicDescription": "Charm damages the first enemy hit.",
+            }
+        ],
+    }
+
+
 def items_answer() -> JsonValue:
     return [
-        {"id": 1001, "name": "Boots", "price": 300, "priceTotal": 300, "requiredChampion": ""},
+        {
+            "id": 1001,
+            "name": "Boots",
+            "price": 300,
+            "priceTotal": 300,
+            "requiredChampion": "",
+            "iconPath": "/lol-game-data/assets/Boots.png",
+        },
         {
             "id": 3599,
             "name": "Black Spear",
@@ -300,20 +335,44 @@ def timeline_answer() -> JsonValue:
     }
 
 
+def end_of_game_player(player: SyntheticPlayer) -> dict[str, JsonValue]:
+    """A player as the end-of-game block gives them: everyone's own name, hidden or not."""
+    return {
+        "championId": player.champion_id,
+        "championName": player.champion_name,
+        "isLocalPlayer": player == ACTIVE_PLAYER,
+        "puuid": player.puuid,
+        "riotIdGameName": player.game_name,
+        "riotIdTagLine": player.tag_line,
+        "skinSplashPath": f"/lol-game-data/assets/{player.champion_alias}/Base.jpg",
+        "summonerId": player.summoner_id,
+        "summonerName": player.game_name,
+        "stats": {
+            "ASSISTS": 0,
+            "CHAMPIONS_KILLED": 1 if player == ACTIVE_PLAYER else 0,
+            "NUM_DEATHS": 0,
+            "PERK0": 0,
+        },
+    }
+
+
 def end_of_game_answer() -> JsonValue:
     return {
         "gameId": GAME_ID,
         "gameLength": int(GAME_LENGTH_SECONDS),
         "reportGameId": GAME_ID,
-        "localPlayer": {
-            "championName": ACTIVE_PLAYER.champion_name,
-            "puuid": ACTIVE_PLAYER.puuid,
-            "riotIdGameName": ACTIVE_PLAYER.game_name,
-            "riotIdTagLine": ACTIVE_PLAYER.tag_line,
-            "summonerId": ACTIVE_PLAYER.summoner_id,
-            "summonerName": ACTIVE_PLAYER.game_name,
-            "stats": {"ASSISTS": 0, "CHAMPIONS_KILLED": 1, "NUM_DEATHS": 0, "PERK0": 0},
-        },
+        "localPlayer": end_of_game_player(ACTIVE_PLAYER),
+        "teams": [
+            {
+                "teamId": team_id,
+                "players": [
+                    end_of_game_player(player)
+                    for player in SYNTHETIC_PLAYERS
+                    if player.team == team_name
+                ],
+            }
+            for team_id, team_name in ((100, "ORDER"), (200, "CHAOS"))
+        ],
         "mucJwtDto": {"channelClaim": "", "jwt": chat_token(), "targetRegion": "na1"},
         "multiUserChatPassword": chat_token(),
     }
@@ -356,10 +415,7 @@ def write_raw_recording(
         (GAME_VERSION_PATH, GAME_VERSION),
         (ITEMS_PATH, items_answer()),
         (CHAMPION_SUMMARY_PATH, champion_summary_answer()),
-        (
-            "/lol-game-data/assets/v1/champions/103.json",
-            {"id": 103, "name": "Ahri", "alias": "Ahri", "skins": [{"id": 103000, "name": "Ahri"}]},
-        ),
+        (CHAMPION_FILE_PATH, champion_file_answer()),
         (
             f"/lol-match-history/v1/products/lol/{SYNTHETIC_PLAYERS[1].puuid}/matches"
             "?begIndex=0&endIndex=20",
