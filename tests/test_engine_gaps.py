@@ -204,3 +204,48 @@ async def test_a_game_that_comes_back_keeps_its_players_records() -> None:
                 break
         assert engine.current_state.game_time_seconds == 640.0
         assert all(card.intel is not None for card in engine.current_state.players)
+
+
+async def test_a_new_game_first_seen_past_the_last_ones_clock_starts_every_tracker_over() -> None:
+    # A game remade at 1:15 (two recorded games ended so), then the overlay first sees the next
+    # game at 1:20: its clock did not start over, so no tracker noticed a new game by itself.
+    def game_with_zed_at(
+        game_time_seconds: float, zed_creep_score: int, players: tuple[PlayerSeed, ...]
+    ) -> JsonValue:
+        return game_at(
+            game_time_seconds,
+            tuple(
+                dataclasses.replace(seed, creep_score=zed_creep_score)
+                if seed.champion_name == "Zed"
+                else seed
+                for seed in players
+            ),
+        )
+
+    def zed_gold(engine: OverlayEngine) -> int:
+        zed_card = next(
+            card for card in engine.current_state.players if card.champion_name == "Zed"
+        )
+        assert zed_card.gold is not None
+        return zed_card.gold.total_gold
+
+    silence: list[JsonValue | None] = [None] * MISSES_BEFORE_NO_GAME
+    next_game = [
+        game_with_zed_at(80.0, 2, OTHER_GAMES_PLAYERS),
+        game_with_zed_at(140.0, 12, OTHER_GAMES_PLAYERS),
+    ]
+    after_a_remake = await engine_on(
+        ScriptedGame(
+            [
+                game_with_zed_at(40.0, 0, DEFAULT_PLAYERS),
+                game_with_zed_at(75.0, 30, DEFAULT_PLAYERS),
+                *silence,
+                *next_game,
+            ]
+        )
+    )
+    for _ in range(1 + len(silence) + len(next_game)):
+        await after_a_remake._take_one_answer()
+    only_the_next_game = await engine_on(ScriptedGame(list(next_game)))
+    await only_the_next_game._take_one_answer()
+    assert zed_gold(after_a_remake) == zed_gold(only_the_next_game)

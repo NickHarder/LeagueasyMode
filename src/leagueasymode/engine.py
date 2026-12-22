@@ -4,7 +4,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Self
 
 from pydantic import JsonValue, ValidationError
 
@@ -320,6 +320,41 @@ def _locations_by_key(
 
 
 @dataclass(frozen=True)
+class GameTrackers:
+    """What follows one game from answer to answer: made anew when a new game starts."""
+
+    gold: GoldTracker
+    experience: ExperienceTracker
+    backs: BackTracker
+    clues: ClueTracker
+    sightings: SightingTracker
+    jungle_path: JunglePathTracker
+    wards: WardTracker
+    you: YouTracker
+
+    @classmethod
+    def starting_over(cls, tuning: Tuning) -> Self:
+        """Return trackers that have seen no game.
+
+        Args:
+            tuning: The hand-set thresholds, as `tuning.json` sets them.
+
+        Returns:
+            The trackers.
+        """
+        return cls(
+            gold=GoldTracker(rules=tuning.gold),
+            experience=ExperienceTracker(rules=tuning.experience),
+            backs=BackTracker(rules=tuning.backs),
+            clues=ClueTracker(),
+            sightings=SightingTracker(),
+            jungle_path=JunglePathTracker(rules=tuning.jungle_path),
+            wards=WardTracker(),
+            you=YouTracker(rules=tuning.you),
+        )
+
+
+@dataclass(frozen=True)
 class GameSeen:
     """The game the engine last had an answer from: its clock then, and who played in it."""
 
@@ -444,15 +479,8 @@ class OverlayEngine:
         # The game last answered from, and how many polls in a row have had no answer since.
         self._game_seen: GameSeen | None = None
         self._unanswered_poll_count = 0
-        # Each starts over by itself when a new game's clock begins.
-        self._gold_tracker: Final = GoldTracker(rules=tuning.gold)
-        self._experience_tracker: Final = ExperienceTracker(rules=tuning.experience)
-        self._back_tracker: Final = BackTracker(rules=tuning.backs)
-        self._clue_tracker: Final = ClueTracker()
-        self._sighting_tracker: Final = SightingTracker()
-        self._jungle_tracker: Final = JunglePathTracker(rules=tuning.jungle_path)
-        self._ward_tracker: Final = WardTracker()
-        self._you_tracker: Final = YouTracker(rules=tuning.you)
+        # Made anew for each game (`_forget_the_last_game`).
+        self._trackers = GameTrackers.starting_over(tuning)
         self._preferences = preferences or OverlayPreferences()
         self._friends = friends or FriendsList()
         self.claude_take: Final = claude_take or ClaudeTake(ClaudeTakeSettings(), command=None)
@@ -645,14 +673,14 @@ class OverlayEngine:
             patch_stats=self._patch_stats,
             player_records=self._player_records,
             cooldown_timers=self._cooldown_timers,
-            gold_tracker=self._gold_tracker,
-            experience_tracker=self._experience_tracker,
-            back_tracker=self._back_tracker,
-            clue_tracker=self._clue_tracker,
-            sighting_tracker=self._sighting_tracker,
-            jungle_tracker=self._jungle_tracker,
-            ward_tracker=self._ward_tracker,
-            you_tracker=self._you_tracker,
+            gold_tracker=self._trackers.gold,
+            experience_tracker=self._trackers.experience,
+            back_tracker=self._trackers.backs,
+            clue_tracker=self._trackers.clues,
+            sighting_tracker=self._trackers.sightings,
+            jungle_tracker=self._trackers.jungle_path,
+            ward_tracker=self._trackers.wards,
+            you_tracker=self._trackers.you,
             minimap=self.minimap_layout,
             win_rules=self.model_weights.win_rules,
             fight_rules=self.model_weights.fight_rules,
@@ -717,11 +745,15 @@ class OverlayEngine:
         """Drop what belongs to one game, when an answer is a new game's.
 
         The last game's players are forgotten at once, so that none of them is shown as one of
-        this game's, and so are its marked cooldowns and the callouts made in it.
+        this game's, and so are its marked cooldowns and the callouts made in it. Every tracker
+        starts over: each does so by itself when the clock starts over, but not when a new game
+        is first seen later than the last was (after a remake, or a game left early), where a
+        player on the same champion would inherit the last game's gold, creeps and trips.
         """
         self._player_records = None
         self._cooldown_timers = []
         self._callouts.forget_the_game()
+        self._trackers = GameTrackers.starting_over(self.tuning)
 
     def _start_loading_the_games_data(self) -> None:
         """Load the patch's data and the players' records in the background.
