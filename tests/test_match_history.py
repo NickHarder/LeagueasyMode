@@ -17,6 +17,7 @@ from leagueasymode.match_history import (
     ListedGame,
     games_on_page,
 )
+from leagueasymode.player_intel import MATCH_HISTORY_PATH_TEMPLATE
 from leagueasymode.recording.writer import RecordingWriter
 from match_history_client import OWN_PUUID, PlayedGame, history_page, page_path, puuid_of_player
 
@@ -59,6 +60,14 @@ def test_each_player_has_games_of_their_own_and_the_file_names_nobody(tmp_path: 
     assert known_ids(file_path, OTHER_PUUID) == [SECOND.game_id]
     assert OWN_PUUID not in file_path.read_text()
     assert OTHER_PUUID not in file_path.read_text()
+
+
+def test_what_a_second_engine_wrote_meanwhile_is_kept(tmp_path: Path) -> None:
+    file_path = tmp_path / KNOWN_GAMES_NAME
+    one_engine, another_engine = (KnownGames.read(file_path, OWN_PUUID) for _ in range(2))
+    another_engine.remember(as_listed(FIRST))
+    one_engine.remember(as_listed(SECOND))
+    assert known_ids(file_path) == [FIRST.game_id, SECOND.game_id]
 
 
 def test_what_is_known_already_is_not_written_again(tmp_path: Path) -> None:
@@ -127,7 +136,9 @@ def recording_of(
     for puuid, games in lists_by_puuid.items():
         writer.write_snapshot(received_at_seconds=1.0, payload=all_game_data(11.0))
         listed: list[JsonValue] = [listed_game.listed() for listed_game in games]
-        writer.write_client_resource(1.5, page_path(0, player=puuid), history_page(listed))
+        # By the path the recorder asks for it, which must stay one that a list is looked for by.
+        list_path = MATCH_HISTORY_PATH_TEMPLATE.format(puuid=puuid)
+        writer.write_client_resource(1.5, list_path, history_page(listed))
     writer.write_snapshot(received_at_seconds=2.0, payload=all_game_data(12.0))
     return writer
 

@@ -303,7 +303,8 @@ class KnownGames:
     def save(self) -> None:
         """Write what is known of the player, unless the file says so already.
 
-        The file is read again first: it holds other players too, and a second engine may write it.
+        The file is read again first: it holds other players too, and a second engine may have
+        written it meanwhile. No game it holds of this player is lost.
 
         Raises:
             OSError: The file cannot be written.
@@ -311,6 +312,9 @@ class KnownGames:
         known_file = _read_known_games_file(self.file_path)
         player_key = _player_key(self.puuid)
         player_before = known_file.players.get(player_key, _KnownPlayer())
+        for game in map(_listed_game, player_before.games):
+            if game is not None:
+                self._games_by_id.setdefault(game.game_id, game)
         games_by_creation = sorted(self.games, key=lambda game: game.created_milliseconds)
         player_now = player_before.model_copy(
             update={
