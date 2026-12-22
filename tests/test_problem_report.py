@@ -20,6 +20,7 @@ from leagueasymode.problem_report import (
     player_identities,
     scrub,
 )
+from leagueasymode.recording.anonymize import anonymize_recording
 from local_servers import serve, unused_local_url
 from test_anonymize import identity_strings, write_source_recording
 
@@ -121,6 +122,32 @@ def test_a_report_made_while_the_engine_stops_goes_without_its_game(
     assert [path.name for path in report_directory.iterdir()] == ["report.json"]
     assert [record.getMessage() for record in caplog.records] == [
         "left the game out of the report: the engine was asked to stop"
+    ]
+
+
+def test_a_copy_lying_among_the_recordings_is_left_out_of_a_report_for_what_it_is(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    recordings = tmp_path / "recordings"
+    recordings.mkdir()
+    anonymize_recording(write_source_recording(tmp_path), recordings / "game-copy.jsonl")
+    report_directory = make_problem_report(
+        recordings_directory=recordings,
+        note="",
+        app_facts={},
+        status_report=StatusBoard(home_directory=tmp_path).report(),
+        engine_log=None,
+        identities=set(),
+        home_directory=tmp_path,
+        now=NOW,
+    )
+    assert [path.name for path in report_directory.iterdir()] == ["report.json"]
+    assert [(record.getMessage(), record.exc_info) for record in caplog.records] == [
+        (
+            "left the game out of the report: game-copy.jsonl.xz is already an anonymized copy;"
+            " anonymize the recording it was made from",
+            None,
+        )
     ]
 
 

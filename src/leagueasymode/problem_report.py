@@ -29,7 +29,11 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from leagueasymode.build_info import build_label
 from leagueasymode.crash_reports import CRASH_REPORTS_FOLDER
 from leagueasymode.engine_status import EngineStatus
-from leagueasymode.recording.anonymize import CopyStoppedError, anonymize_recording
+from leagueasymode.recording.anonymize import (
+    AlreadyAnonymizedError,
+    CopyStoppedError,
+    anonymize_recording,
+)
 from leagueasymode.recording.file_format import COMPRESSED_SUFFIX, PLAIN_SUFFIX
 
 REPORTS_FOLDER: Final = "reports"
@@ -231,6 +235,9 @@ def _copy_the_game_so_far(
             )
         except CopyStoppedError:
             logger.info("left the game out of the report: the engine was asked to stop")
+            return
+        except AlreadyAnonymizedError as error:
+            logger.warning("left the game out of the report: %s", error)
             return
         except Exception:
             logger.exception("left the game out of the report: it could not be read")

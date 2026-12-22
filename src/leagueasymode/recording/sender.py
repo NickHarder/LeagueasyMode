@@ -9,11 +9,12 @@ it starts and after each game, and the status page can ask for a round at any ti
 Only an anonymized copy is sent (`anonymize.py`), never the recording itself. Every name the
 anonymizer knows is replaced, but a name it could not remove no longer holds a game back (the owner,
 2026-10-29: "i dont care about player names being anonmized tbh"); the log says where it was left.
-A game that cannot be read is withheld, and not tried again until the app is updated. The copy
-goes to `games/<name>-anonymized.jsonl.xz` in the repository that `LEAGUEASYMODE_SEND_GAMES_TO`
-names, through GitHub's contents API; empty sends nothing. `sent-games.json` beside the recordings
-lists what was sent and what was withheld, so each game is sent once. The token is read from the
-Keychain for each round, and is never written anywhere, shown or logged.
+A game that cannot be read, or a copy lying among the recordings, is withheld, and not tried again
+until the app is updated. The copy goes to `games/<name>-anonymized.jsonl.xz` in the repository that
+`LEAGUEASYMODE_SEND_GAMES_TO` names, through GitHub's contents API; empty sends nothing.
+`sent-games.json` beside the recordings lists what was sent and what was withheld, so each game is
+sent once. The token is read from the Keychain for each round, and is never written anywhere, shown
+or logged.
 """
 
 import asyncio
@@ -37,7 +38,7 @@ from leagueasymode.atomic_write import write_whole
 from leagueasymode.crash_reports import CRASH_REPORTS_FOLDER
 from leagueasymode.engine_status import PartState, StatusBoard
 from leagueasymode.problem_report import REPORTS_FOLDER
-from leagueasymode.recording.anonymize import anonymize_recording
+from leagueasymode.recording.anonymize import AlreadyAnonymizedError, anonymize_recording
 from leagueasymode.recording.file_format import (
     COMPRESSED_SUFFIX,
     PLAIN_SUFFIX,
@@ -242,6 +243,10 @@ class SendRefusedError(Exception):
     """GitHub would not take a game; the round stops, and the next one tries again."""
 
 
+class WithheldError(Exception):
+    """No copy of a game can be made, so it is not sent; the message says why in a few words."""
+
+
 class GameSender:
     """Sends the finished recordings not yet sent, anonymized, one round at a time."""
 
@@ -321,15 +326,20 @@ class GameSender:
                 "waiting", f"No GitHub token in the Keychain: games stay on this Mac{unsent_text}"
             )
             return
-        sent_now: list[str] = []
-        withheld_now: list[str] = []
+        sent_count = 0
+        withheld_reasons: list[str] = []
         reports_now: list[str] = []
         try:
             for recording_path in unsent:
                 stem = recording_stem(recording_path)
-                is_sent = await self._send_one(recording_path, token)
-                (sent_now if is_sent else withheld_now).append(stem)
-                (sent_log.sent if is_sent else sent_log.withheld).append(stem)
+                try:
+                    await self._send_one(recording_path, token)
+                except WithheldError as reason:
+                    withheld_reasons.append(str(reason))
+                    sent_log.withheld.append(stem)
+                else:
+                    sent_count += 1
+                    sent_log.sent.append(stem)
                 await asyncio.to_thread(_write_sent_log, log_path, sent_log)
             for report_path in await asyncio.to_thread(self._unsent_crash_reports, sent_log):
                 report_bytes = await asyncio.to_thread(report_path.read_bytes)
@@ -348,7 +358,7 @@ class GameSender:
             self._note("problem", str(refusal))
             return
         self._note_round(
-            len(sent_now), len(withheld_now), len(sent_log.sent), report_count=len(reports_now)
+            sent_count, withheld_reasons, len(sent_log.sent), report_count=len(reports_now)
         )
 
     def _unsent_report_files(self, sent_log: SentLog) -> list[Path]:
@@ -387,27 +397,19 @@ class GameSender:
             path for path in reports_directory.glob("*.json") if path.name not in sent_names
         )
 
-    async def _send_one(self, recording_path: Path, token: str) -> bool:
-        """Send one game's anonymized copy.
+    async def _send_one(self, recording_path: Path, token: str) -> None:
+        """Send one game's anonymized copy, unless it is there already.
 
         Args:
             recording_path: The recording.
             token: The GitHub token.
 
-        Returns:
-            Whether it was sent, or was there already; False when it is withheld.
-
         Raises:
+            WithheldError: No copy of it can be made.
             SendRefusedError: GitHub, or the way to it, would not take it.
         """
-        copy_name = recording_stem(recording_path) + ANONYMIZED_SUFFIX + COMPRESSED_SUFFIX
-        try:
-            copy_bytes = await _anonymized_copy_of(recording_path)
-        except Exception:
-            logger.exception("withheld %s: it could not be read", recording_path.name)
-            return False
-        await self._put(f"{GAMES_FOLDER}/{copy_name}", copy_bytes, token)
-        return True
+        copy_bytes = await _copy_to_send(recording_path)
+        await self._put(_copy_path_in_repository(recording_path), copy_bytes, token)
 
     async def _put(self, repository_path: str, file_bytes: bytes, token: str) -> None:
         """Put a file in the repository, unless it is there already.
@@ -486,27 +488,36 @@ class GameSender:
         return f"GitHub answered {answer_status}: sending again later"
 
     def _note_round(
-        self, sent_count: int, withheld_count: int, total_sent: int, *, report_count: int = 0
+        self,
+        sent_count: int,
+        withheld_reasons: list[str],
+        total_sent: int,
+        *,
+        report_count: int = 0,
     ) -> None:
         """Say how a round went.
 
         Args:
             sent_count: Games sent this round.
-            withheld_count: Games withheld this round.
+            withheld_reasons: Why each game withheld this round was.
             total_sent: Games sent in all.
             report_count: Crash and problem report files sent this round.
         """
         reports_text = f"; {report_count} report files sent" if report_count else ""
-        if sent_count == 0 and withheld_count == 0:
+        if sent_count == 0 and not withheld_reasons:
             if report_count:
                 self._note("ok", f"No new games{reports_text}")
                 return
             self._note("ok", f"Nothing new to send; {total_sent} sent to {self.repository} in all")
             return
         game_word = "game" if sent_count == 1 else "games"
-        withheld_text = f"; {withheld_count} withheld: could not be read" if withheld_count else ""
+        withheld_text = (
+            f"; {len(withheld_reasons)} withheld: {', '.join(sorted(set(withheld_reasons)))}"
+            if withheld_reasons
+            else ""
+        )
         self._note(
-            "problem" if withheld_count else "ok",
+            "problem" if withheld_reasons else "ok",
             f"Sent {sent_count} {game_word} to {self.repository}; {total_sent} sent in all"
             + withheld_text
             + reports_text,
@@ -522,6 +533,40 @@ class GameSender:
         logger.info("sending games: %s", detail)
         if self.status is not None:
             self.status.set_part("sending", state, detail)
+
+
+def _copy_path_in_repository(recording_path: Path) -> str:
+    """Return where a game's anonymized copy goes in the repository.
+
+    Args:
+        recording_path: The recording.
+
+    Returns:
+        The path, `games/<name>-anonymized.jsonl.xz`.
+    """
+    return f"{GAMES_FOLDER}/{recording_stem(recording_path)}{ANONYMIZED_SUFFIX}{COMPRESSED_SUFFIX}"
+
+
+async def _copy_to_send(recording_path: Path) -> bytes:
+    """Make a game's anonymized copy, logging why when none can be made.
+
+    Args:
+        recording_path: The recording.
+
+    Returns:
+        The copy, compressed.
+
+    Raises:
+        WithheldError: No copy can be made of it: it is a copy already, or cannot be read.
+    """
+    try:
+        return await _anonymized_copy_of(recording_path)
+    except AlreadyAnonymizedError as error:
+        logger.warning("withheld: %s", error)
+        raise WithheldError("already an anonymized copy") from error
+    except Exception as error:
+        logger.exception("withheld %s: it could not be read", recording_path.name)
+        raise WithheldError("could not be read") from error
 
 
 async def _anonymized_copy_of(recording_path: Path) -> bytes:

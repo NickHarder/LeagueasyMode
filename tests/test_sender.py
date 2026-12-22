@@ -25,6 +25,7 @@ from leagueasymode.engine_status import StatusBoard
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.recording import anonymize
+from leagueasymode.recording.anonymize import anonymize_recording
 from leagueasymode.recording.file_format import RecordingLine
 from leagueasymode.recording.reader import iter_recording_lines
 from leagueasymode.recording.sender import (
@@ -370,6 +371,31 @@ async def test_files_that_cannot_be_read_are_skipped_and_the_rest_of_the_round_i
     assert "game-junk.jsonl left open could not be closed (RecordingFormatError" in caplog.text
     assert "withheld game-short.jsonl.xz" in caplog.text
     assert json.loads((recordings / SENT_LOG_NAME).read_text())["withheld"] == ["game-short"]
+
+
+async def test_a_copy_lying_among_the_recordings_is_withheld_for_what_it_is(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # It was logged as "could not be read", with a traceback, and shown so on the status page.
+    recordings = tmp_path / "recordings"
+    [raw_game] = write_games(recordings, ["game-raw"])
+    anonymize_recording(raw_game, recordings / "game-copy.jsonl")
+    github = FakeGitHub()
+    board = StatusBoard(home_directory=tmp_path)
+    with caplog.at_level("WARNING"):
+        await send_with(github, recordings, TOKEN, board)
+    assert set(github.puts) == {"games/game-raw-anonymized.jsonl.xz"}
+    assert [(record.getMessage(), record.exc_info) for record in caplog.records] == [
+        (
+            "withheld: game-copy.jsonl.xz is already an anonymized copy;"
+            " anonymize the recording it was made from",
+            None,
+        )
+    ]
+    assert sending_part(board) == (
+        "problem",
+        f"Sent 1 game to {REPOSITORY}; 1 sent in all; 1 withheld: already an anonymized copy",
+    )
 
 
 async def test_a_send_that_github_never_answers_does_not_keep_the_engine_from_stopping(
