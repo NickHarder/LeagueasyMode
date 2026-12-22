@@ -100,6 +100,30 @@ def test_a_report_holds_the_facts_the_log_and_the_game_so_far_without_a_name(
     assert not [identity for identity in identity_strings() if identity in every_text]
 
 
+def test_a_report_made_while_the_engine_stops_goes_without_its_game(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    recordings = tmp_path / "recordings"
+    recordings.mkdir()
+    write_source_recording(tmp_path).rename(recordings / "game-now.jsonl.xz")
+    with caplog.at_level("INFO"):
+        report_directory = make_problem_report(
+            recordings_directory=recordings,
+            note="",
+            app_facts={},
+            status_report=StatusBoard(home_directory=tmp_path).report(),
+            engine_log=None,
+            identities=set(),
+            home_directory=tmp_path,
+            now=NOW,
+            is_stop_requested=lambda: True,
+        )
+    assert [path.name for path in report_directory.iterdir()] == ["report.json"]
+    assert [record.getMessage() for record in caplog.records] == [
+        "left the game out of the report: the engine was asked to stop"
+    ]
+
+
 async def test_the_app_asks_for_a_report_and_nothing_else_can() -> None:
     asked: list[tuple[str, dict[str, str]]] = []
 

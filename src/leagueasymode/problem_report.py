@@ -20,7 +20,7 @@ the note and the logs; the game is anonymized or left out, never sent as it is.
 import datetime
 import logging
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Final
 
@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from leagueasymode.build_info import build_label
 from leagueasymode.crash_reports import CRASH_REPORTS_FOLDER
 from leagueasymode.engine_status import EngineStatus
-from leagueasymode.recording.anonymize import anonymize_recording
+from leagueasymode.recording.anonymize import CopyStoppedError, anonymize_recording
 from leagueasymode.recording.file_format import COMPRESSED_SUFFIX, PLAIN_SUFFIX
 
 REPORTS_FOLDER: Final = "reports"
@@ -117,6 +117,7 @@ def make_problem_report(
     identities: set[str],
     home_directory: Path,
     now: datetime.datetime,
+    is_stop_requested: Callable[[], bool] = lambda: False,
 ) -> Path:
     """Write a problem report into its own folder, ready to be sent.
 
@@ -129,6 +130,8 @@ def make_problem_report(
         identities: Every name seen in a game's answer this run.
         home_directory: The home folder, scrubbed from every text.
         now: The time.
+        is_stop_requested: Asked at each line of the game copied; a yes leaves the game out, so
+            that an engine asked to stop does not wait for the copy.
 
     Returns:
         The report's folder.
@@ -159,7 +162,7 @@ def make_problem_report(
                 (report_directory / copy_name).write_text(
                     scrub(_tail(log_path), identities, home_directory)
                 )
-    _copy_the_game_so_far(recordings_directory, report_directory)
+    _copy_the_game_so_far(recordings_directory, report_directory, is_stop_requested)
     return report_directory
 
 
@@ -200,12 +203,15 @@ def _tail(log_path: Path) -> str:
     return "".join(lines[-LOG_TAIL_LINES:])
 
 
-def _copy_the_game_so_far(recordings_directory: Path, report_directory: Path) -> None:
+def _copy_the_game_so_far(
+    recordings_directory: Path, report_directory: Path, is_stop_requested: Callable[[], bool]
+) -> None:
     """Put an anonymized copy of the newest recording into the report, if one can be made safely.
 
     Args:
         recordings_directory: The recordings' folder.
         report_directory: The report's folder.
+        is_stop_requested: Asked at each line; a yes leaves the game out.
     """
     recordings = [
         *recordings_directory.glob(f"*{PLAIN_SUFFIX}"),
@@ -218,8 +224,14 @@ def _copy_the_game_so_far(recordings_directory: Path, report_directory: Path) ->
     with tempfile.TemporaryDirectory(prefix="leagueasymode-report-") as temporary_directory:
         try:
             copy = anonymize_recording(
-                newest, Path(temporary_directory) / "game-so-far.jsonl", is_strict=False
+                newest,
+                Path(temporary_directory) / "game-so-far.jsonl",
+                is_strict=False,
+                is_stop_requested=is_stop_requested,
             )
+        except CopyStoppedError:
+            logger.info("left the game out of the report: the engine was asked to stop")
+            return
         except Exception:
             logger.exception("left the game out of the report: it could not be read")
             return

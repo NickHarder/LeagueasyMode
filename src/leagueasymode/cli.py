@@ -268,7 +268,7 @@ async def run_overlay(
                 friends_path=_friends_path(settings),
                 claude_take_path=_claude_take_path(settings),
                 send_games=game_sender.send_unsent,
-                make_report=_report_maker(engine, status, game_sender, settings),
+                make_report=_report_maker(engine, status, game_sender, settings, stop_requested),
             )
         )
         await runner.setup()
@@ -347,8 +347,9 @@ async def run_overlay(
 async def _send_until_stopped(game_sender: GameSender, stop_requested: asyncio.Event) -> None:
     """Send the games not yet sent, giving the round up when a stop is requested.
 
-    A round can wait two minutes for one answer of GitHub's; an engine asked to stop does not
-    wait for it. What the round had sent is in the sent log; the rest goes at the next start.
+    A round can wait two minutes for one answer of GitHub's, and a copy takes seconds to make; an
+    engine asked to stop waits for neither. What the round had sent is in the sent log; the rest
+    goes at the next start.
 
     Args:
         game_sender: Sends the games.
@@ -367,7 +368,11 @@ async def _send_until_stopped(game_sender: GameSender, stop_requested: asyncio.E
 
 
 def _report_maker(
-    engine: OverlayEngine, status: StatusBoard, game_sender: GameSender, settings: Settings
+    engine: OverlayEngine,
+    status: StatusBoard,
+    game_sender: GameSender,
+    settings: Settings,
+    stop_requested: asyncio.Event,
 ) -> Callable[[str, dict[str, str]], Awaitable[str]]:
     """Return what makes a problem report when the app asks, and sends it at once.
 
@@ -376,6 +381,7 @@ def _report_maker(
         status: The status board, whose report goes in.
         game_sender: Sends the report with the games.
         settings: Where the recordings, and so the reports, are.
+        stop_requested: Set to stop; a report being made then goes without its game.
 
     Returns:
         A function making a report from the player's note and the app's lines, returning its name.
@@ -394,6 +400,7 @@ def _report_maker(
                 identities=set(engine.seen_identities),
                 home_directory=Path.home(),
                 now=datetime.datetime.now(datetime.UTC),
+                is_stop_requested=stop_requested.is_set,
             )
         )
         sending_round: asyncio.Future[None] = asyncio.ensure_future(game_sender.send_unsent())

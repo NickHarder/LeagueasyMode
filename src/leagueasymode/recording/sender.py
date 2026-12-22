@@ -24,6 +24,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -400,16 +401,11 @@ class GameSender:
             SendRefusedError: GitHub, or the way to it, would not take it.
         """
         copy_name = recording_stem(recording_path) + ANONYMIZED_SUFFIX + COMPRESSED_SUFFIX
-        with tempfile.TemporaryDirectory(prefix="leagueasymode-send-") as temporary_directory:
-            plain_copy_path = Path(temporary_directory) / (copy_name.removesuffix(".xz"))
-            try:
-                copy_path = await asyncio.to_thread(
-                    anonymize_recording, recording_path, plain_copy_path, is_strict=False
-                )
-            except Exception:
-                logger.exception("withheld %s: it could not be read", recording_path.name)
-                return False
-            copy_bytes = await asyncio.to_thread(copy_path.read_bytes)
+        try:
+            copy_bytes = await _anonymized_copy_of(recording_path)
+        except Exception:
+            logger.exception("withheld %s: it could not be read", recording_path.name)
+            return False
         await self._put(f"{GAMES_FOLDER}/{copy_name}", copy_bytes, token)
         return True
 
@@ -526,6 +522,40 @@ class GameSender:
         logger.info("sending games: %s", detail)
         if self.status is not None:
             self.status.set_part("sending", state, detail)
+
+
+async def _anonymized_copy_of(recording_path: Path) -> bytes:
+    """Make a game's anonymized copy in a thread, and end that thread when the caller is cancelled.
+
+    Cancelling the wait for a thread leaves the thread running: an engine asked to stop lived on,
+    at full CPU, for the rest of a copy whose folder was already gone. So the copy is told, and
+    seen out, before the cancellation goes on; it ends at the line it is at.
+
+    Args:
+        recording_path: The recording.
+
+    Returns:
+        The copy, compressed.
+    """
+    is_given_up = threading.Event()
+    with tempfile.TemporaryDirectory(prefix="leagueasymode-send-") as temporary_directory:
+        plain_copy_path = Path(temporary_directory) / f"copy{PLAIN_SUFFIX}"
+
+        def copy_bytes() -> bytes:
+            return anonymize_recording(
+                recording_path,
+                plain_copy_path,
+                is_strict=False,
+                is_stop_requested=is_given_up.is_set,
+            ).read_bytes()
+
+        copying = asyncio.ensure_future(asyncio.to_thread(copy_bytes))
+        try:
+            return await asyncio.shield(copying)
+        except asyncio.CancelledError:
+            is_given_up.set()
+            await asyncio.gather(copying, return_exceptions=True)
+            raise
 
 
 async def _message_of(response: aiohttp.ClientResponse) -> str:

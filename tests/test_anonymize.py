@@ -1,5 +1,6 @@
 import cProfile
 import datetime
+import itertools
 import lzma
 from pathlib import Path
 from typing import Final
@@ -23,6 +24,7 @@ from game_payloads import (
 from leagueasymode.recording.anonymize import (
     NUMBER_LEAK,
     AlreadyAnonymizedError,
+    CopyStoppedError,
     IdentityLeakError,
     IdentityMap,
     anonymize_recording,
@@ -532,3 +534,24 @@ def test_a_long_number_is_replaced_where_it_stands_whole(text: str, expected_tex
     is_replaced = text != expected_text
     assert identity_map.leaks_in(text) == [NUMBER_LEAK] * is_replaced
     assert identity_map.leaks_in(expected_text) == []
+
+
+def test_a_stop_ends_the_copy_at_whatever_line_it_is(tmp_path: Path) -> None:
+    source_path = write_raw_recording(tmp_path)
+    line_count = len(list(iter_recording_lines(source_path)))
+    questions_asked = 0
+    for questions_before_stop in itertools.count():
+        questions = itertools.count()
+        try:
+            anonymize_recording(
+                source_path,
+                tmp_path / "copy.jsonl",
+                is_stop_requested=lambda: next(questions) >= questions_before_stop,  # noqa: B023  called before the loop goes on
+            )
+        except CopyStoppedError:
+            assert [path.name for path in tmp_path.iterdir()] == ["game.jsonl.xz"]
+        else:
+            questions_asked = questions_before_stop
+            break
+    # Asked at each line of the pass that writes the copy, and of each pass before it.
+    assert questions_asked >= 4 * line_count
