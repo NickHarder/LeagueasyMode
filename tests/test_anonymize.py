@@ -24,7 +24,9 @@ from leagueasymode.recording.file_format import ClientResource
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
 from leagueasymode.recording.writer import RecordingWriter
 from synthetic_recordings import (
+    SYNTHETIC_PLAYERS,
     integer_zero_pointers,
+    leaves_of,
     recording_payloads,
     values_under,
     write_raw_recording,
@@ -265,3 +267,63 @@ def test_a_number_that_equals_an_id_is_replaced_only_where_ids_are_written(tmp_p
     assert copied_answer["summonerId"] != 3
     assert copied_answer["nested"] == {"gameId": copied_answer["summonerId"]}
     assert values_under(copy_path, "level") == values_under(source_path, "level")
+
+
+def test_a_champions_name_is_not_taken_for_a_players(tmp_path: Path) -> None:
+    # Review A2 and A6: the game hides the other players behind their champion's name, so each
+    # champion got a `Player N` pseudonym that then replaced its alias in the champion summary,
+    # the default skin's name and an item's required champion.
+    source_path = write_raw_recording(tmp_path)
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    game_content_keys = [
+        "alias",
+        "skinName",
+        "rawSkinName",
+        "requiredChampion",
+        "championName",
+        "KillerName",
+        "VictimName",
+        "Assisters",
+        "Acer",
+        "Recipient",
+    ]
+    for key in game_content_keys:
+        assert values_under(source_path, key), key
+        assert values_under(copy_path, key) == values_under(source_path, key), key
+    last_snapshot = list(iter_game_frames(copy_path))[-1].payload
+    assert [name for _, name in leaves_of(last_snapshot) if name == "Jarvan IV"]
+    copied_names = {
+        pointer.rpartition("/")[2]: name
+        for pointer, name in leaves_of(last_snapshot)
+        if "/activePlayer/" in pointer
+    }
+    assert copied_names["summonerName"] == "Jarvan IV"
+    assert copied_names["riotId"] == "Player 1#ANON"
+
+
+def test_the_players_names_are_still_replaced_beside_the_champions(tmp_path: Path) -> None:
+    source_path = write_raw_recording(tmp_path)
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    copy_text = recording_text(copy_path)
+    for player in SYNTHETIC_PLAYERS:
+        assert player.puuid not in copy_text
+    for game_name in ["Quiet Otter", "Maple Syrup", "Tall Glass"]:
+        assert game_name not in copy_text, game_name
+    # A player called like a champion another plays: replaced where a player's name is written.
+    game_names = values_under(copy_path, "gameName")
+    assert "Ahri" in values_under(source_path, "gameName")
+    assert all(name == "" or str(name).startswith("Player ") for name in game_names)
+    assert set(values_under(copy_path, "tagLine")) == {"ANON"}
+
+
+def test_a_tag_line_is_replaced_only_where_a_tag_line_is_written(tmp_path: Path) -> None:
+    # In one sent game a champion's alias equalled a player's tag line and became `ANON`.
+    tagged: JsonValue = {"gameName": "Loud Heron", "tagLine": "Belveth", "puuid": "raw-puuid-x-9"}
+    source_path = write_raw_recording(tmp_path, extra_resources=[("/lol-test/v1/tag", tagged)])
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    assert values_under(copy_path, "alias") == values_under(source_path, "alias")
+    assert recording_payloads(copy_path)[-1][1] == {
+        "gameName": "Player 5",
+        "tagLine": "ANON",
+        "puuid": "anonymous-puuid-5",
+    }
