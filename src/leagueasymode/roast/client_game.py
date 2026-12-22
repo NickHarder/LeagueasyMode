@@ -8,7 +8,8 @@ answer it came from. A field the answer does not hold gives no exhibit and no li
 The details' shape is the client's older one: stats nested under each participant, who each player
 is in a list of its own, and a team's result as "Win" or "Fail". All 45 recorded games with an
 answer have it so. They hold no control wards placed, no pings and no time dead, so those exhibits
-never come from the client.
+never come from them. The client's end-of-game stats hold all three, and the quick case takes the
+time dead from there (`end_of_game.py`).
 """
 
 from typing import Final

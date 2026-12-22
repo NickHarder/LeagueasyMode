@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T17:16:18Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T17:17:56Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -374,8 +374,9 @@ command's default unless the owner types one in.
 A quick case (phase 11.7, `roast/end_of_game.py`) comes before the timeline: as soon as the
 recorder has the client's end-of-game stats (`/lol-end-of-game/v1/eog-stats-block`), it hands them
 on, and the engine keeps a case built from them beside the summary, marked quick: the same players
-and scoreboard exhibits as the details give (kills, deaths, assists, vision score, damage, time
-dead, the shares and the game's length), each citing its path in the stats, and no lane verdict.
+and scoreboard exhibits as the details give (kills, deaths, assists, vision score, damage, the
+shares and the game's length) and the time each spent dead, which the details do not hold, each
+citing its path in the stats, and no lane verdict.
 The post-game window says it is quick and asks again every 15 seconds; the full case replaces it
 when the details and the timeline come, and when they never do, the quick case of that game stays.
 In the 44 recorded matches that hold the stats, the quick case's kills, deaths, assists, vision score
