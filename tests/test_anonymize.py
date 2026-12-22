@@ -450,3 +450,16 @@ def test_a_copy_of_a_game_with_no_client_answers_is_recognised(tmp_path: Path) -
 @pytest.mark.parametrize("fixture_path", sorted(FIXTURES_DIRECTORY.glob("*.jsonl.xz")), ids=str)
 def test_a_copy_made_before_copies_were_recognised_is_recognised(fixture_path: Path) -> None:
     assert is_anonymized_copy(fixture_path)
+
+
+def test_a_leftover_of_an_interrupted_run_is_replaced_not_appended_to(tmp_path: Path) -> None:
+    # Review I10: the writer appends, so a copy.jsonl left by a killed run got the new copy
+    # written after it: a file with two headers that no reader takes, and no error.
+    source_path = write_raw_recording(tmp_path)
+    clean_text = recording_text(anonymize_recording(source_path, tmp_path / "clean.jsonl"))
+    leftover_path = tmp_path / "copy.jsonl"
+    leftover_path.write_text(clean_text[: len(clean_text) // 2], encoding="utf-8")
+    copy_path = anonymize_recording(source_path, leftover_path)
+    assert recording_text(copy_path) == clean_text
+    assert len(list(iter_game_frames(copy_path))) == 3
+    assert not leftover_path.exists()

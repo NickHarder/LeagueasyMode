@@ -303,7 +303,8 @@ def anonymize_recording(
     Args:
         source_path: The recording to copy.
         destination_plain_path: Where the copy is written while it is open; it ends in `.jsonl`
-            and is compressed to `.jsonl.xz` when complete.
+            and is compressed to `.jsonl.xz` when complete. A file already there, as a run that
+            was interrupted leaves one, is replaced whole.
         is_strict: Whether an identity left in the copy stops it. When not, the copy keeps it and
             the log says where it is, never what it is.
 
@@ -325,6 +326,9 @@ def anonymize_recording(
             " anonymize the recording it was made from"
         )
     identity_map = collect_identities(source_path)
+    # The writer appends. What an interrupted run left at the destination is not part of this
+    # copy, so it is removed, not continued.
+    destination_plain_path.unlink(missing_ok=True)
     writer = RecordingWriter(destination_plain_path)
     try:
         _write_anonymized_lines(source_path, writer, identity_map, is_strict=is_strict)
