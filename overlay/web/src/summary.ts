@@ -287,8 +287,15 @@ function headerElement(summary: GameSummary): HTMLElement {
   const hero = htmlElement("h1", "summary-result", resultText);
   hero.dataset["result"] = summary.result ?? "unknown";
   const detail = [summary.champion_name, formatClock(summary.duration_seconds)].filter((part): part is string => part !== null);
-  header.append(hero, htmlElement("p", "summary-detail", detail.join(" · ")));
+  header.append(hero, htmlElement("p", "summary-detail", detail.join(" · ")), trendsLinkElement());
   return header;
+}
+
+/** Return the link to the trends over every recorded game, a page of its own. */
+function trendsLinkElement(): HTMLElement {
+  const link = htmlElement("a", "page-link", "All your games");
+  link.href = "/trends.html";
+  return link;
 }
 
 function swingsElement(summary: GameSummary): HTMLElement {
@@ -400,6 +407,7 @@ function renderNoGame(root: HTMLElement): void {
       "summary-detail",
       "Play a game with LeagueasyMode running; this window fills in once the match timeline arrives, a minute or two after the game.",
     ),
+    trendsLinkElement(),
   );
 }
 

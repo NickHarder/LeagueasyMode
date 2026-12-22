@@ -78,6 +78,15 @@ def default_last_game_summary_path() -> Path:
     return default_application_directory() / "last-game.json"
 
 
+def default_game_trends_path() -> Path:
+    """Return where every recorded game's numbers are kept when no setting says otherwise.
+
+    Returns:
+        `game-trends.jsonl` in the application's directory (`default_application_directory`).
+    """
+    return default_application_directory() / "game-trends.jsonl"
+
+
 def default_claude_take_path() -> Path:
     """Return where Claude's take's settings are kept when no setting says otherwise.
 
@@ -198,6 +207,9 @@ class Settings(BaseSettings):
     # The last game's summary, which `leagueasymode run` writes after each game it records and the
     # post-game window shows; empty for the default (`default_last_game_summary_path`).
     last_game_summary: Path | None = None
+    # Every recorded game's numbers, which the trends page has read from the recordings, each once;
+    # empty for the default (`default_game_trends_path`).
+    game_trends: Path | None = None
     # What the player chose to see, which the settings page changes; empty for the default
     # (`default_preferences_path`).
     preferences: Path | None = None

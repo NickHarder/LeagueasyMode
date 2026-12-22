@@ -36,6 +36,7 @@ from leagueasymode.config import (
     default_accuracy_history_path,
     default_claude_take_path,
     default_friends_path,
+    default_game_trends_path,
     default_last_game_summary_path,
     default_layout_path,
     default_model_weights_path,
@@ -59,6 +60,7 @@ from leagueasymode.finished_games import recordings_in
 from leagueasymode.friends import load_friends
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.game_summary import game_summary
+from leagueasymode.game_trends import TrendsKeeper
 from leagueasymode.league_client import (
     DEFAULT_LOCKFILE_PATHS,
     GAMEFLOW_SESSION_PATH,
@@ -268,6 +270,11 @@ async def run_overlay(
                 engine,
                 summary_path=summary_path,
                 history_path=history_path,
+                trends_keeper=await asyncio.to_thread(
+                    TrendsKeeper,
+                    settings.game_trends or default_game_trends_path(),
+                    settings.recordings_directory or default_recordings_directory(),
+                ),
                 preferences_path=preferences_path,
                 layout_path=layout_path,
                 friends_path=_friends_path(settings),

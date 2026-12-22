@@ -93,6 +93,7 @@ def test_no_test_writes_to_the_players_own_files() -> None:
     for file_path in (
         settings.accuracy_history,
         settings.last_game_summary,
+        settings.game_trends,
         settings.model_weights,
         settings.preferences,
         settings.layout,

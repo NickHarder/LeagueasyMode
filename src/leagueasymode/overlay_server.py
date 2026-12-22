@@ -27,6 +27,7 @@ from pydantic import (
 from leagueasymode.accuracy_history import read_accuracy_history
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.friends import FriendsList, save_friends
+from leagueasymode.game_trends import TrendsKeeper, trends_of
 from leagueasymode.overlay_state import (
     MovableWidget,
     OverlayLayout,
@@ -136,6 +137,9 @@ WEB_ASSETS: Final = {
     "/summary.js": ("summary.js", "text/javascript"),
     "/summary_state.js": ("summary_state.js", "text/javascript"),
     "/summary.css": ("summary.css", "text/css"),
+    "/trends.html": ("trends.html", "text/html"),
+    "/trends.js": ("trends.js", "text/javascript"),
+    "/trends_state.js": ("trends_state.js", "text/javascript"),
     "/case_file.js": ("case_file.js", "text/javascript"),
     "/case_state.js": ("case_state.js", "text/javascript"),
     "/settings.html": ("settings.html", "text/html"),
@@ -154,6 +158,7 @@ def create_overlay_application(
     *,
     summary_path: Path | None = None,
     history_path: Path | None = None,
+    trends_keeper: TrendsKeeper | None = None,
     preferences_path: Path | None = None,
     layout_path: Path | None = None,
     friends_path: Path | None = None,
@@ -168,6 +173,8 @@ def create_overlay_application(
         summary_path: The last game's summary, served at `/summary`; None to serve none. Its
             case is built at `/case` from the file beside it (`roast_path_beside`).
         history_path: The accuracy history, served at `/history`; None to serve none.
+        trends_keeper: The trends over every recorded game, served at `/trends`; None to serve
+            them empty.
         preferences_path: Where a change of preferences is kept; None to keep it for this run.
         layout_path: Where a move of the widgets is kept; None to keep it for this run.
         friends_path: Where a change of the friends list is kept; None to keep it for this run.
@@ -249,6 +256,7 @@ def create_overlay_application(
     application.router.add_get("/summary", summary)
     _add_the_last_games_case(application, engine, summary_path)
     application.router.add_get("/history", history)
+    _add_trends(application, engine, trends_keeper)
     application.router.add_get("/state", state)
     application.router.add_get("/events", events)
     application.router.add_post("/marks", mark)
@@ -308,6 +316,37 @@ def _add_game_sending(
         return web.json_response({"message": "sending"}, status=202)
 
     application.router.add_post("/games/send", send_games_now)
+
+
+def _add_trends(
+    application: web.Application, engine: OverlayEngine, trends_keeper: TrendsKeeper | None
+) -> None:
+    """Serve the trends over every recorded game (`/trends`), which the trends page asks for.
+
+    Asking has the recordings not yet read read in the background, but never during a game.
+
+    Args:
+        application: The overlay's web application.
+        engine: The engine, for whether a game is on.
+        trends_keeper: Reads and keeps the games; None to serve no game.
+    """
+
+    async def trends(_request: web.Request) -> web.Response:
+        current_trends = (
+            await trends_keeper.current_trends(
+                is_game_running=lambda: engine.current_state.is_game_running
+            )
+            if trends_keeper is not None
+            else trends_of([], unread_count=0, is_waiting=False)
+        )
+        return web.json_response(text=current_trends.model_dump_json())
+
+    async def stop_reading(_application: web.Application) -> None:
+        if trends_keeper is not None:
+            await trends_keeper.stop()
+
+    application.router.add_get("/trends", trends)
+    application.on_shutdown.append(stop_reading)
 
 
 def _add_the_last_games_case(
