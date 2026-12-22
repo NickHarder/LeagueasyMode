@@ -37,6 +37,10 @@ Leave it running and play. It waits for a game, records it, and after the game s
 timeline the League client provides. Recordings go to `~/Library/Application Support/LeagueasyMode/recordings/`
 and stay on your Mac; `uv run leagueasymode anonymize <recording>` makes a copy with every player's
 name replaced, which is the only kind that goes into this repository.
+`uv run leagueasymode doctor <recording or folder>` says what is in a recording and whether it is
+damaged; `uv run leagueasymode resend` lists the games whose sent copies would be made again from the
+recordings on this Mac, and does it with `--confirm`
+([docs/references/recordings.md](docs/references/recordings.md)).
 
 ## Develop
 

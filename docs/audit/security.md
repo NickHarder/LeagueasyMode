@@ -4,7 +4,7 @@ title: "Security"
 description: What the overlay's local server, its TLS to League, its GitHub token, its anonymization, its auto-update, its Claude call and its web view expose, each probe run against the code as it stands.
 tags: [audit, security]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T06:50:10Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:38:30Z }
 ---
 
 # Security audit
@@ -25,7 +25,7 @@ three findings follow.
 | 1 | Local overlay server: bind, Host check, CSRF, CORS | **Holds.** See below. |
 | 2 | TLS to the game (2999) and the League client | **Holds.** Riot's root is pinned, and verification is never turned off. |
 | 3 | GitHub token never logged or written; no secret in the history | **Holds.** |
-| 4 | Anonymization of sent games fails closed | **Holds** for games. Problem reports fail open (SEC-02). |
+| 4 | Anonymization of sent games fails closed | **Holds** for `leagueasymode anonymize`. Games sent to the owner's private repository, and problem reports, keep a name that was missed (the owner, 2026-10-29); what a report's logs may still hold is in SEC-02. |
 | 5 | Auto-update checks the archive before installing | Integrity only, not authenticity (SEC-01). |
 | 6 | `claude` CLI call: what is sent, injection | **Holds.** |
 | 7 | WKWebView: native bridges, remote pages | **Holds.** |

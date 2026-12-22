@@ -6,6 +6,37 @@ skill has the format.
 
 ## 2026-12-22
 
+- The overnight work on the review of the same day, asked for by the owner ("Start overnight work"):
+  70 of its 84 findings fixed, 7 partly, 1 deferred, 6 left for the owner. Where each stands, with its
+  commits, is a table in `docs/audit/review-2026-12-22.md`; what follows is why, area by area.
+- The recorded games (A1 to A10): zero is no longer an identity, a champion's name in the game's own
+  answers is no longer a player's, and the chat token is blanked. What was sent before stays
+  damaged, so `resend` makes each copy again from its raw recording, and `doctor` says which copies
+  are damaged. The two public fixtures and the pinned scores still come from damaged copies, until
+  the owner has sent the games again. The next item, trips to base and control wards are no longer
+  scored: the client's timeline holds no purchase and no ward, and `score` says so.
+- The Rift (E1 to E11): the seasonal Smite and Teleport are known by name, so a jungler is one again;
+  the Voidgrubs go after three; Swiftplay shows no objective timer, since no source here gives its
+  rules; six unanswered polls end a game, not one; objective callouts say the time really left; an
+  inhibitor's announced respawn is used; a player keeps their own champion while they look like
+  another (Viego, Gnar, Neeko, Sylas). `objectives` holds the rules against recorded kills.
+- Recording and sending (I1 to I12, M10): the engine ends when the app does, two engines never write
+  one recording, an error or a full disk closes a recording instead of losing it, a leftover is
+  finished without writing to it, a refusal by GitHub is said as it is, and a mistake in a setting
+  no longer stops the overlay. A setting that may have meant "send nothing" sends nothing.
+- The overlay page (W1 to W13): nothing lies over anything else or outside the window in the busiest
+  state, at the cost of lines and pills left out by priority; the overlay goes gray when the engine
+  has gone; a refused mark looks refused; the camp timers can be read. What a player sees changed,
+  so the owner is asked to approve it, with pictures, in the pull request.
+- New, each off until turned on in Settings: "Records in this mode", for ARAM: Mayhem above all, and
+  "Count the ultimates learned". New outside the game: a trends page over every recorded game.
+- The Mac app (M2 to M9): it waits for the game's end before an update, starts the engine again after
+  a crash with growing pauses, asks for a second press before it sends a problem report, and no
+  longer comes to the front of a game. CI starts the real app, loads its page and quits it. How an
+  update is signed and trusted, and a rollback, were left to the owner.
+- Tests: every other answer of the two public games is replayed and compared, a pushed state is
+  drawn in the browser, the page's types are held against the engine's, and the rules of the Rift
+  are held over whole games. The dependencies are audited weekly.
 - Seven findings of a second review of the engine fixed. A side of more than five without
   positions, which Arena may send, no longer stops every answer. A player's record is known for one
   game and asked for again at the next, where it had stood still from the first game after the app
@@ -16,11 +47,6 @@ skill has the format.
   stops the last one's lookups, and a client that lists no game is asked again. A reconnect is not
   followed by minutes of old callouts, a player first seen in another form gets their champion back,
   and an unknown name in `preferences.json` or `layout.json` costs that name alone.
-- A whole-project review, asked for by the owner: eight critics and six verifiers, 73 claims checked.
-  Its findings and their order are in `docs/audit/review-2026-12-22.md`. The gravest: the anonymized
-  copies of the recorded games, the two fixtures included, have every 0 replaced by a pseudonym
-  number and most champion aliases by "Player N", so no score computed from them can be trusted.
-  No code changed.
 - At most three `claude` programs run at once for Claude's take, and `/case` and `/closing-line`
   refuse a page of another site (the review's S1): a new style asked for a whole game's lines at
   once, and with the setting on any site that knew the port could start one a line. The refusal
@@ -38,6 +64,11 @@ skill has the format.
   what a review of the two commands changed: resend keeps apart the repositories it sent to and
   names the folder it looked in, a full disk no longer withholds a game, a game still being recorded
   is copied as it stood at the start, and an id under a key like `id` stops a public copy.
+- A whole-project review, asked for by the owner: eight critics and six verifiers, 73 claims checked.
+  Its findings and their order are in `docs/audit/review-2026-12-22.md`. The gravest: the anonymized
+  copies of the recorded games, the two fixtures included, have every 0 replaced by a pseudonym
+  number and most champion aliases by "Player N", so no score computed from them can be trusted.
+  No code changed.
 
 ## 2026-11-04
 

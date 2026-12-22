@@ -4,7 +4,7 @@ title: "Compliance"
 description: Where LeagueasyMode stands against Riot's third-party policies, what personal data of other players it keeps and sends, what reaches a model provider, and what a user can see of it.
 tags: [audit, compliance]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-29T06:42:58Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:38:30Z }
 sources:
   - id: riot-general-policies
     resource: https://developer.riotgames.com/policies/general
@@ -106,6 +106,7 @@ tests/test_claude_take.py tests/test_sender.py` → `44 passed in 2.50s`.
 - **Location:** `src/leagueasymode/problem_report.py:37-41`, `:71-107`
 - **Reproduction:** `uv run python -c "...scrub('GET /lol-ranked/v1/ranked-stats/puuid-gank-0000 for Gank Plz and Jo', player_identities({...}), Path('/Users/x'))"` → `GET /lol-ranked/v1/ranked-stats/puuid-gank-0000 for [player] and Jo`
 - **Impact on the project:** The note and the log tails are scrubbed of summoner names and Riot IDs from `allPlayers` and of the home folder.[^problem-report] PUUIDs, names under 3 characters, friends' Riot IDs and names seen only in client answers stay. At the default `INFO` level the engine logs no client path (`league_client.py:273` logs at `debug`, error type only), so a PUUID reaches the log only through an exception message (`crash_reports.py:143` logs `exc_info`) or a note the player types. Crash reports themselves carry no message (`crash_reports.py:84-101`). The game in the report goes through the anonymizer, so CMP-05 applies to it too.
+- **Status, 2026-12-22:** narrower. A name of one or two letters is replaced where it stands in quotes or before a Riot ID's tag, and the previous run's log goes without its errors' messages. PUUIDs, a short name written bare and names only the League client gave may still stay in this run's log.
 - **Mitigation:** Low cost: add the PUUIDs of the run to the scrubbed identities. Deferred to the next slice touching reports.
 
 ## What goes to a model provider
