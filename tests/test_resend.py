@@ -127,6 +127,7 @@ async def test_without_confirm_the_games_are_listed_and_nothing_is_sent(
     github = RepositoryOnGitHub({copy_path("game-1"): OLD_COPY})
     assert await run_resend(monkeypatch, recordings, github) == 0
     assert capsys.readouterr().out.splitlines() == [
+        f"The recordings in {recordings}:",
         "game-1: would be anonymized again, and its copy replaced",
         "game-2: would be anonymized again, and its copy replaced",
         "game-new: not sent yet, would be anonymized and sent",
@@ -205,9 +206,10 @@ async def test_a_stopped_round_goes_on_where_it_was(
         "2 of 2 games up to date in owner/games.",
     ]
     assert OLD_COPY not in later.files.values()
-    for arguments in ([], ["--confirm"]):
+    for arguments, first_lines in (([], [f"The recordings in {recordings}:"]), (["--confirm"], [])):
         assert (await run_resend(monkeypatch, recordings, later, *arguments)) == 0
         assert capsys.readouterr().out.splitlines() == [
+            *first_lines,
             "3 games already sent again: left alone",
             "Nothing to send again.",
         ]
@@ -323,6 +325,37 @@ def test_without_a_repository_or_a_token_one_line_says_so(
     assert printed.err == f"leagueasymode: {problem}\n"
     assert printed.out == ""
     assert not (recordings / RESENT_LOG_NAME).exists()
+
+
+@pytest.mark.parametrize("arguments", [[], ["--confirm"]], ids=["preview", "confirm"])
+@pytest.mark.parametrize("is_folder_there", [False, True])
+async def test_a_folder_without_a_recording_is_refused_by_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+    *,
+    is_folder_there: bool,
+) -> None:
+    # "Nothing to send again." and a success, with the folder never named: an owner whose app keeps
+    # its recordings elsewhere would believe that there was nothing to repair.
+    recordings = tmp_path / "recordings"
+    if is_folder_there:
+        recordings.mkdir()
+        write_sent_log(recordings, ["game-1"])
+        # Still being written, and a copy: neither is a recording to send again.
+        (recordings / "game-2.jsonl").write_text("{}\n")
+        (recordings / "game-1-anonymized.jsonl.xz").write_bytes(b"")
+    github = RepositoryOnGitHub({copy_path("game-1"): OLD_COPY})
+    assert await run_resend(monkeypatch, recordings, github, *arguments) == 1
+    printed = capsys.readouterr()
+    problem = "no finished recording in" if is_folder_there else "there is no recordings folder"
+    assert printed.err == (
+        f"leagueasymode: {problem} {recordings}:"
+        " LEAGUEASYMODE_RECORDINGS_DIRECTORY says where the recordings are\n"
+    )
+    assert printed.out == ""
+    assert github.requests == []
 
 
 async def test_a_refused_token_is_said_and_never_shown(

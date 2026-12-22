@@ -62,6 +62,8 @@ class ResentLog(BaseModel):
 class ResendPlan:
     """What sending again would do, found on this machine alone."""
 
+    # Where the recordings were looked for.
+    recordings_directory: Path
     # The raw recordings here not yet sent again, oldest name first.
     games_to_send: tuple[Path, ...]
     # Of all games, those sent before, by recording name.
@@ -71,7 +73,7 @@ class ResendPlan:
     without_a_recording: tuple[str, ...]
 
     def preview_lines(self, repository: str) -> list[str]:
-        """Return what would be done, a line a game.
+        """Return what would be done, a line a game, after one on where the games were looked for.
 
         Args:
             repository: Where the games would go.
@@ -91,7 +93,13 @@ class ResendPlan:
             if self.games_to_send
             else NOTHING_TO_SEND_LINE
         )
-        return [*self.left_alone_lines(), *game_lines, *self.lost_lines(), closing_line]
+        return [
+            f"The recordings in {self.recordings_directory}:",
+            *self.left_alone_lines(),
+            *game_lines,
+            *self.lost_lines(),
+            closing_line,
+        ]
 
     def left_alone_lines(self) -> list[str]:
         """Return the line on the games already sent again, or none."""
@@ -106,6 +114,30 @@ class ResendPlan:
             " its copy stays as it is"
             for stem in self.without_a_recording
         ]
+
+
+def missing_recordings_text(recordings_directory: Path) -> str | None:
+    """Return why a folder holds no game to send again, sent again already or not.
+
+    Nothing to do in the wrong folder looks like nothing to do at all, so this is a refusal.
+
+    Args:
+        recordings_directory: The recordings' folder.
+
+    Returns:
+        The reason, naming the folder; None when it holds a finished recording.
+    """
+    if finished_recordings(recordings_directory):
+        return None
+    problem = (
+        "no finished recording in"
+        if recordings_directory.is_dir()
+        else "there is no recordings folder"
+    )
+    return (
+        f"{problem} {recordings_directory}:"
+        " LEAGUEASYMODE_RECORDINGS_DIRECTORY says where the recordings are"
+    )
 
 
 def plan_resend(recordings_directory: Path, repository: str) -> ResendPlan:
@@ -124,6 +156,7 @@ def plan_resend(recordings_directory: Path, repository: str) -> ResendPlan:
     games_to_send = tuple(path for path in recordings if recording_stem(path) not in sent_again)
     stems_here = {recording_stem(path) for path in recordings}
     return ResendPlan(
+        recordings_directory=recordings_directory,
         games_to_send=games_to_send,
         sent_before=frozenset(sent_before),
         already_sent_again_count=len(recordings) - len(games_to_send),
