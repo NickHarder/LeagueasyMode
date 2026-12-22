@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T08:14:33Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T13:46:44Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -260,10 +260,17 @@ It needs a GitHub token that may write to that repository, once:
 1. Create the repository, private, at <https://github.com/new>, named `LeagueasyMode-recordings`.
 2. Make a fine-grained token at <https://github.com/settings/personal-access-tokens/new>:
    repository access "Only select repositories", that repository alone; permissions, Contents
-   "Read and write"; nothing else.
+   "Read and write"; nothing else. Choose under "Expiration" how long it lasts, up to a year or
+   without an end, and note the day.
 3. Keep it in the Keychain: in Terminal, `security add-generic-password -s LeagueasyMode-GitHub -a
    recordings -w`, which asks for the token twice and keeps it out of the shell's history.
 4. Restart the app: the games already recorded go first.
+
+When the token ends, GitHub refuses every game: they stay on the Mac, and only the status page
+("Status" in the menu) says so, as "GitHub refused the token (401)". A problem report does not arrive
+either, for it goes the same way. Make a new token as in step 2 and put it in the old one's place with
+`security add-generic-password -U -s LeagueasyMode-GitHub -a recordings -w`; the next round sends
+every game that waited.
 
 A recording the engine stopped in the middle of, which stays plain without its end, is compressed
 when the engine starts again and sent like the others; the reader skips its last line if a crash

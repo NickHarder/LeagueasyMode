@@ -6,6 +6,12 @@ skill has the format.
 
 ## 2026-12-22
 
+- The owner approved the night's look and wording as built, and said they had played after 2026-11-15,
+  when the last game arrived. So recording or sending stopped, five weeks unseen. Not known yet
+  which; the likeliest cause is a GitHub token that ended, for the setup steps never spoke of its
+  expiry. Tried with a stand-in for GitHub: with a refused token the build on the Mac and the new
+  one both keep the games, say so on the status page alone, and send them all once the token is
+  renewed. The steps now name the expiry and how to put a new token in place.
 - A second look at the repairs below, by reviewers who had not written them, before the pull request.
   One repair was taken back: a lock by which only one of two engines on a folder recorded. An engine
   run against a replay held it, and the app then did not record the real game. A game recorded twice

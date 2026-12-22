@@ -51,14 +51,16 @@ In `AGENTS.md`, this project's own included: every session reads that file.
 1. **Repair the recorded games** once this branch's build runs: on the Mac, `uv run leagueasymode
    resend`, read the list, then `uv run leagueasymode resend --confirm`. The two public fixtures and
    `expected-scores.json` can then be made again from raw recordings.
-2. **Look at the draft pull request**: what changed in wording and look is listed in it with
-   pictures, and merging it installs itself on the Mac.
+2. **Merge the draft pull request**, or say that it may be: its look and wording were approved on
+   2026-12-22, and merging it installs itself on the Mac.
 3. **Say whether players may be looked up again each game.** A rank and a record stood still from
    the first game after the app started. Asking again departs from two approved plans (phase 3,
    decision 3; phase 9, decision 2), left as they are; `3be4884` undoes it. About 70 requests a game,
    as settled below; 40 from a client that refuses, about 90 from one that answers the second time.
-4. **Say why no game has come since 2026-11-15**: none played, or did recording or sending stop?
-   "Report a problem…" from the menu tells.
+4. **Find what stopped the games.** The owner played after 2026-11-15 and no game came, so recording
+   or sending stopped. Likeliest: the GitHub token ended (the first game went on 2026-10-28, and the
+   instructions named no expiry). "Sending games" on the status page says so; a problem report cannot,
+   since it needs the same token. Games recorded meanwhile are kept, and go once it is renewed.
 5. **Who may build an update** (M1, S7, M2 in the review): sign it with a key held off GitHub, or
    leave it; and whether a build that does not start should be rolled back.
 6. **Say which mode is the main one.** ARAM: Mayhem is taken as such (38 of 47 games). The Rift's
