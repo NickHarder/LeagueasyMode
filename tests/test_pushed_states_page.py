@@ -21,6 +21,7 @@ from leagueasymode.overlay_state import (
 )
 from pushed_states import (
     LONGEST_CALLOUT_TEXT,
+    aram_state,
     draw_in_a_wide_font,
     everyday_state,
     hold_details,
@@ -582,3 +583,82 @@ async def test_the_callouts_take_the_windows_width_again_once_the_overview_is_go
         assert one_line is not None and beside_the_overview is not None
         assert beside_the_overview["height"] > one_line["height"]
         assert await callout.bounding_box() == one_line
+
+
+# Each row of the overview's record, games on the champion and tags, your team's rows first.
+OVERVIEW_RECORDS: Final = """() =>
+    [...document.querySelectorAll('#overview .overview-row')].map((row) => [
+        row.querySelector('.overview-record').textContent,
+        row.querySelector('.overview-champion-record').textContent,
+        ...[...row.querySelectorAll('.overview-tag')].map((tag) => tag.textContent),
+    ])
+"""
+
+
+async def test_in_aram_the_overviews_record_is_of_its_queue_once_turned_on(tmp_path: Path) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        await hold_details(page, is_held=True)
+        await push_state(page, aram_state())
+        await expect(page.locator("#overview .overview-row")).to_have_count(10)
+        # Off, the default, the record is of the Rift as before: empty for who did not play it.
+        rift_records = [["2\u20133", ""], ["", ""], ["2\u20133", ""], ["", ""], ["2\u20133", ""]]
+        assert await page.evaluate(OVERVIEW_RECORDS) == rift_records * 2
+        await push_state(page, aram_state(OverlayPreferences(show_queue_records=True)))
+        assert await page.evaluate(OVERVIEW_RECORDS) == [
+            ["12\u20139", "1 game 100%", "Won 4"],
+            ["9\u201310", ""],
+            ["11\u20139", "3 games 67%", "Main"],
+            ["1\u20132", ""],
+            ["", ""],
+            ["6\u201314", "1 game 0%", "Lost 5"],
+            ["10\u20137", ""],
+            ["14\u20137", "2 games 50%", "Won 3"],
+            ["8\u20138", ""],
+            ["7\u20135", "1 game 0%"],
+        ]
+        # The rest of the row stays, and so do the enemies' own rows.
+        await expect(page.locator("#overview .overview-rank").first).to_have_text("G2")
+        await hold_details(page, is_held=False)
+        await expect(page.locator("#overview")).to_be_hidden()
+
+
+async def test_on_the_rift_the_queues_records_setting_changes_nothing(tmp_path: Path) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        await hold_details(page, is_held=True)
+        rift_html = []
+        for is_turned_on in (False, True):
+            preferences = OverlayPreferences(show_queue_records=is_turned_on)
+            state = worst_case_state().model_copy(update={"preferences": preferences})
+            await push_state(page, state)
+            await expect(page.locator("#overview .overview-row")).to_have_count(10)
+            rift_html.append(await page.locator("#overview").inner_html())
+        assert rift_html[0] == rift_html[1]
+
+
+async def test_the_overview_counts_the_ultimates_each_team_has_learned_once_turned_on(
+    tmp_path: Path,
+) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        headings = page.locator("#overview .overview-team .overview-heading")
+        await hold_details(page, is_held=True)
+        await push_state(page, aram_state())
+        await expect(headings).to_have_text(["Your team", "Enemy team"])
+        box_without = (await widget_boxes(page))["overview"]
+        state = aram_state(OverlayPreferences(show_ultimate_count=True))
+        await push_state(page, state)
+        await expect(headings).to_have_text(
+            ["Your team \u00b7 4 ults learned", "Enemy team \u00b7 2 ults learned"]
+        )
+        # The count takes the heading's own line, so the overview covers no more of the game.
+        assert (await widget_boxes(page))["overview"] == box_without
+        # At level 5 but for one of your team's.
+        early_cards = [
+            card.model_copy(update={"has_learned_ultimate": card.is_you}) for card in state.players
+        ]
+        await push_state(page, state.model_copy(update={"players": early_cards}))
+        await expect(headings).to_have_text(
+            ["Your team \u00b7 1 ult learned", "Enemy team \u00b7 0 ults learned"]
+        )
+        # Only while the key is held, as all of the overview.
+        await hold_details(page, is_held=False)
+        await expect(page.locator("#overview")).to_be_hidden()

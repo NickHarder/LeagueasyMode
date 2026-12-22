@@ -268,12 +268,18 @@ def champion_summary() -> JsonValue:
     return champions
 
 
-def gameflow_session(phase: str = "InProgress") -> JsonValue:
+# The client's queue ids: solo queue, and the two ARAM queues of the recorded games' histories.
+RANKED_SOLO_QUEUE_ID: Final = 420
+ARAM_QUEUE_ID: Final = 450
+ARAM_MAYHEM_QUEUE_ID: Final = 2400
+
+
+def gameflow_session(phase: str = "InProgress", queue_id: int = RANKED_SOLO_QUEUE_ID) -> JsonValue:
     return {
         "phase": phase,
         "gameData": {
             "gameId": GAME_ID,
-            "queue": {"id": 420, "description": "Ranked Solo/Duo"},
+            "queue": {"id": queue_id},
             "teamOne": [
                 {
                     "summonerName": seed.riot_id,
@@ -334,6 +340,7 @@ class PastGame:
     item_ids: tuple[int, ...] = ()
     creep_score: int = 0
     team_id: int = 100
+    queue_id: int = RANKED_SOLO_QUEUE_ID
 
 
 def match_history(
@@ -352,7 +359,7 @@ def match_history(
                     "gameDuration": past_game.duration_seconds,
                     "gameMode": "CLASSIC",
                     "mapId": past_game.map_id,
-                    "queueId": 420,
+                    "queueId": past_game.queue_id,
                     "participantIdentities": [
                         {"participantId": 1, "player": {"puuid": puuid, "accountId": 9000001}}
                     ],
@@ -502,6 +509,17 @@ def inhibitor_respawned_event(
         "EventName": "InhibRespawned",
         "EventTime": event_time,
         "InhibRespawned": inhibitor_name,
+    }
+
+
+def inhibitor_respawning_soon_event(
+    event_id: int, event_time: float, inhibitor_name: str
+) -> dict[str, JsonValue]:
+    return {
+        "EventID": event_id,
+        "EventName": "InhibRespawningSoon",
+        "EventTime": event_time,
+        "InhibRespawningSoon": inhibitor_name,
     }
 
 

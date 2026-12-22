@@ -1425,23 +1425,39 @@ function overviewTags(intel: PlayerIntel): string[] {
   return tags;
 }
 
-/** Return a player's row in the overview. */
-function overviewRowElement(card: PlayerCard): HTMLElement {
+/**
+ * Return how many of a team have learned their ultimate, "3 ults learned". "Learned", since their
+ * level says no more: whether one is ready is not known.
+ */
+function learnedUltimatesText(cards: readonly PlayerCard[]): string {
+  const learnedCount = cards.filter((card) => card.has_learned_ultimate).length;
+  return `${String(learnedCount)} ${learnedCount === 1 ? "ult" : "ults"} learned`;
+}
+
+/**
+ * Return a player's row in the overview. With `isQueueRecordShown`, the record, the games on the
+ * champion and the tags are of this game's queue, for a player whose record there is known.
+ */
+function overviewRowElement(card: PlayerCard, isQueueRecordShown: boolean): HTMLElement {
   const row = document.createElement("div");
   row.className = "overview-row";
   row.dataset["champion"] = card.champion_name;
   row.dataset["side"] = card.side;
-  const intel = card.intel;
+  const queueRecord = isQueueRecordShown ? card.queue_record : null;
+  const intel = card.intel === null || queueRecord === null ? card.intel : { ...card.intel, ...queueRecord };
   const recordText =
     intel === null || intel.recent_game_count === 0
       ? ""
       : `${String(intel.recent_win_count)}\u2013${String(intel.recent_game_count - intel.recent_win_count)}`;
+  // In a queue's record one game on the champion is the usual count, and none is not news: ARAM
+  // deals the champions, and two in three players of the recorded ones had not had theirs lately.
+  const gamesWord = queueRecord?.champion_game_count === 1 ? "game" : "games";
   const championRecordText =
     intel === null
       ? ""
       : intel.champion_game_count > 0
-        ? `${String(intel.champion_game_count)} games ${String(Math.round((intel.champion_win_count / intel.champion_game_count) * PERCENT))}%`
-        : intel.recent_game_count >= GAMES_TO_CALL_A_CHAMPION_NEW
+        ? `${String(intel.champion_game_count)} ${gamesWord} ${String(Math.round((intel.champion_win_count / intel.champion_game_count) * PERCENT))}%`
+        : queueRecord === null && intel.recent_game_count >= GAMES_TO_CALL_A_CHAMPION_NEW
           ? "new on champ"
           : "";
   const cells: [string, string][] = [
@@ -1496,14 +1512,18 @@ function renderOverview(): void {
   }
   const allyCards = teamCards(state, "ally");
   const enemyCards = teamCards(state, "enemy");
+  const isQueueRecordShown = !state.is_summoners_rift && state.preferences.show_queue_records;
   const teamElement = (side: PlayerCard["side"], cards: PlayerCard[]): HTMLElement => {
     const column = document.createElement("div");
     column.className = "overview-team";
     column.dataset["side"] = side;
     const heading = document.createElement("div");
     heading.className = "overview-heading";
-    heading.textContent = side === "ally" ? "Your team" : "Enemy team";
-    column.append(heading, ...cards.map(overviewRowElement));
+    const teamName = side === "ally" ? "Your team" : "Enemy team";
+    heading.textContent = state.preferences.show_ultimate_count
+      ? `${teamName} \u00b7 ${learnedUltimatesText(cards)}`
+      : teamName;
+    column.append(heading, ...cards.map((card) => overviewRowElement(card, isQueueRecordShown)));
     return column;
   };
   const lanes = document.createElement("div");

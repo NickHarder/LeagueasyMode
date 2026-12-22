@@ -6,6 +6,9 @@ that a player who fills every role is not called off-role; the same games say wh
 champion is their main or the only one they play. A likely jungler's usual start, and
 where they usually are at 4:00, are the sides most of their recent jungle games found them on
 (`jungle_starts.py`).
+
+Off the Rift their games on it say little of this one, so `queue_record_of` counts instead their
+recent games in the queue being played, as ARAM: Mayhem's.
 """
 
 from collections import Counter
@@ -14,7 +17,7 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict
 
 from leagueasymode.jungle_starts import four_minute_half, start_half
-from leagueasymode.overlay_state import PlayerIntel
+from leagueasymode.overlay_state import PlayerIntel, QueueRecord
 from leagueasymode.player_intel import PlayerRecord
 
 
@@ -91,8 +94,7 @@ def player_intel(
         is_main_champion=_is_main_champion(
             [game.champion_id for game in games], champion_id, rules
         ),
-        is_one_trick=len(games) >= rules.one_trick_min_games
-        and len(champion_games) >= rules.one_trick_min_share * len(games),
+        is_one_trick=_is_one_trick(len(games), len(champion_games), rules),
         ten_minute_creep_score=(
             sum(game.creep_score for game in early_games) / len(early_games)
             if early_games
@@ -102,6 +104,52 @@ def player_intel(
             sum(game.gold for game in early_games) / len(early_games) if early_games else None
         ),
         ten_minute_games=len(early_games),
+    )
+
+
+def queue_record_of(
+    record: PlayerRecord, champion_id: int, queue_id: int, rules: IntelRules = INTEL_RULES
+) -> QueueRecord:
+    """Return what a player's recent games in one queue off the Rift say.
+
+    Args:
+        record: The player's recent games.
+        champion_id: The client's id of the champion they play this game.
+        queue_id: The client's id of this game's queue.
+        rules: The hand-set thresholds.
+
+    Returns:
+        The record; no games when none of the recent ones was in that queue.
+    """
+    games = [game for game in record.games_off_the_rift if game.queue_id == queue_id]
+    champion_games = [game for game in games if game.champion_id == champion_id]
+    return QueueRecord(
+        recent_game_count=len(games),
+        recent_win_count=sum(1 for game in games if game.is_win),
+        streak=_streak([game.is_win for game in games]),
+        champion_game_count=len(champion_games),
+        champion_win_count=sum(1 for game in champion_games if game.is_win),
+        is_main_champion=_is_main_champion(
+            [game.champion_id for game in games], champion_id, rules
+        ),
+        is_one_trick=_is_one_trick(len(games), len(champion_games), rules),
+    )
+
+
+def _is_one_trick(game_count: int, champion_game_count: int, rules: IntelRules) -> bool:
+    """Return whether most of many recent games were on one champion.
+
+    Args:
+        game_count: How many recent games there are.
+        champion_game_count: How many of them were on the champion.
+        rules: The hand-set thresholds.
+
+    Returns:
+        Whether they play that champion and little else.
+    """
+    return (
+        game_count >= rules.one_trick_min_games
+        and champion_game_count >= rules.one_trick_min_share * game_count
     )
 
 

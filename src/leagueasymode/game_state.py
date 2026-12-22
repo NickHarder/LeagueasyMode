@@ -68,6 +68,7 @@ class GameEvent(RiotPayloadModel):
     turret_killed_name: str | None = Field(default=None, alias="TurretKilled")
     inhibitor_killed_name: str | None = Field(default=None, alias="InhibKilled")
     inhibitor_respawned_name: str | None = Field(default=None, alias="InhibRespawned")
+    inhibitor_respawning_soon_name: str | None = Field(default=None, alias="InhibRespawningSoon")
 
 
 class EventList(RiotPayloadModel):

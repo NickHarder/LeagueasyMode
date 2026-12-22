@@ -83,6 +83,7 @@ READ_EVENT_NAMES: Final = frozenset(
         "HordeKill",
         "InhibKilled",
         "InhibRespawned",
+        "InhibRespawningSoon",
         "TurretKilled",
     }
 )

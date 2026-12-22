@@ -13,6 +13,7 @@ from game_payloads import (
     herald_kill_event,
     inhibitor_killed_event,
     inhibitor_respawned_event,
+    inhibitor_respawning_soon_event,
     voidgrub_kill_event,
 )
 from leagueasymode.engine import compute_overlay_state
@@ -203,6 +204,44 @@ def test_a_respawned_inhibitor_is_no_longer_shown() -> None:
     respawned = inhibitor_respawned_event(2, 2100.0, "Inhib_TOrder_L1_P1_1_0")
     assert inhibitor_timers(snapshot_at(2101.0, inhibitor_kill, respawned)) == []
     assert inhibitor_timers(snapshot_at(2101.0, inhibitor_kill)) == []
+
+
+def test_an_inhibitor_announced_to_be_back_soon_is_timed_from_the_announcement() -> None:
+    # The feed's word is the game's own: where it and the 5:00 of the rule disagree, it wins. How
+    # long before the respawn it comes was seen on the Howling Abyss only, so it is provisional.
+    name = "Inhib_TOrder_L1_P1_1_0"
+    kill = inhibitor_killed_event(1, 1800.0, name, ENEMY_JUNGLER)
+    early = inhibitor_respawning_soon_event(2, 2060.0, name)
+    late = inhibitor_respawning_soon_event(2, 2095.0, name)
+    (sooner,) = inhibitor_timers(snapshot_at(2061.0, kill, early))
+    assert sooner.respawns_at_game_time_seconds == 2075.0
+    assert not sooner.is_rule_verified
+    # Past the rule's 2100 s, an inhibitor announced for later is still down.
+    (later,) = inhibitor_timers(snapshot_at(2105.0, kill, late))
+    assert later.respawns_at_game_time_seconds == 2110.0
+
+
+def test_an_announcement_at_the_rules_time_leaves_the_timer_as_it_was() -> None:
+    name = "Inhib_TOrder_L1_P1_1_0"
+    kill = inhibitor_killed_event(1, 1800.0, name, ENEMY_JUNGLER)
+    soon = inhibitor_respawning_soon_event(2, 2085.08, name)
+    assert inhibitor_timers(snapshot_at(2086.0, kill, soon)) == inhibitor_timers(
+        snapshot_at(2086.0, kill)
+    )
+
+
+def test_an_announcement_counts_for_its_own_inhibitor_and_its_latest_fall_only() -> None:
+    name = "Inhib_TOrder_L1_P1_1_0"
+    events = [
+        inhibitor_killed_event(1, 1500.0, name, ENEMY_JUNGLER),
+        inhibitor_respawning_soon_event(2, 1770.0, name),
+        inhibitor_respawned_event(3, 1785.0, name),
+        inhibitor_killed_event(4, 1800.0, name, ENEMY_JUNGLER),
+        inhibitor_respawning_soon_event(5, 1810.0, "Inhib_TOrder_L2_P1_1_0"),
+    ]
+    (timer,) = inhibitor_timers(snapshot_at(1820.0, *events))
+    assert (timer.lane, timer.respawns_at_game_time_seconds) == ("mid", 2100.0)
+    assert timer.is_rule_verified
 
 
 def test_an_inhibitor_name_never_seen_is_ignored() -> None:

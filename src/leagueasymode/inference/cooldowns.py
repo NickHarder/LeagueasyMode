@@ -11,7 +11,12 @@ be back a little sooner than shown.
 from typing import Final, Literal
 
 from leagueasymode.data_dragon import ItemHaste, PatchStats
-from leagueasymode.game_state import GameSnapshot, ScoreboardPlayer, SummonerSpell
+from leagueasymode.game_state import (
+    GameSnapshot,
+    ScoreboardPlayer,
+    SummonerSpell,
+    champion_alias_of,
+)
 from leagueasymode.inference.roles import assign_roles
 from leagueasymode.overlay_state import CooldownTimer
 
@@ -27,6 +32,14 @@ ULTIMATE_POINT_LEVELS: Final = (6, 11, 16)
 # Elise, Nidalee), which rank up at 6, 11 and 16 too.
 USUAL_ULTIMATE_RANKS: Final = 3
 EARLY_ULTIMATE_RANKS: Final = 4
+# The level at which a player has their ultimate, by the champion's alias in lower case; at 6 for
+# any champion not named. Kept by hand and not read from the patch's files, so that it is known
+# from the first second and without them. Elise, Jayce, Karma and Nidalee start the game with
+# theirs, which switches their form or strengthens another ability.
+FIRST_ULTIMATE_LEVELS: Final = {"elise": 1, "jayce": 1, "karma": 1, "nidalee": 1}
+USUAL_FIRST_ULTIMATE_LEVEL: Final = ULTIMATE_POINT_LEVELS[0]
+# Udyr's four abilities are all basic ones, learned from level 1 and ranked alike.
+CHAMPIONS_WITHOUT_AN_ULTIMATE: Final = frozenset({"udyr"})
 ULTIMATE_LABEL: Final = "R"
 ULTIMATE_NAME: Final = "ultimate"
 # The widget's short label for each summoner spell; any other is its name's first three letters.
@@ -208,6 +221,24 @@ def player_ultimate_rank(player: ScoreboardPlayer, patch_stats: PatchStats | Non
     if not cooldowns_by_rank:
         return None
     return ultimate_rank(player.level, len(cooldowns_by_rank))
+
+
+def has_learned_ultimate(raw_champion_name: str, level: int) -> bool:
+    """Return whether a champion has learned their ultimate by a level.
+
+    Whether it is ready is another matter, which the game does not say.
+
+    Args:
+        raw_champion_name: The scoreboard's raw name for the champion.
+        level: The champion's level.
+
+    Returns:
+        Whether the level gives them their ultimate; always False for a champion without one.
+    """
+    alias = champion_alias_of(raw_champion_name).lower()
+    if alias in CHAMPIONS_WITHOUT_AN_ULTIMATE:
+        return False
+    return level >= FIRST_ULTIMATE_LEVELS.get(alias, USUAL_FIRST_ULTIMATE_LEVEL)
 
 
 def marked_spell_names(enemy: ScoreboardPlayer) -> list[str]:
