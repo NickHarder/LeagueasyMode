@@ -151,6 +151,7 @@ def position_estimate(
     move_speed: float,
     game_time_seconds: float,
     ally_team: str,
+    seen_at_seconds: float | None = None,
     four_minute_sides: FourMinuteSides | None = None,
     rules: PositionRules = POSITION_RULES,
 ) -> PositionEstimate | None:
@@ -163,6 +164,8 @@ def position_estimate(
         move_speed: Their move speed, in game units a second.
         game_time_seconds: The game's clock.
         ally_team: The team of the player on this machine, to put regions in their words.
+        seen_at_seconds: When the other team last saw them (`sightings.py`), which names no place
+            but ends the time they were unseen; None when unknown.
         four_minute_sides: Where their past jungle games found them at 4:00; None when unknown.
         rules: How far a champion may have gone.
 
@@ -217,7 +220,7 @@ def position_estimate(
             if home_regions
             else 0.0
         ),
-        unseen_seconds=since_seconds if last_clue is not None else None,
+        unseen_seconds=_unseen_seconds(last_clue, seen_at_seconds, game_time_seconds),
         reach_top_seconds=_reach_seconds(start_points, "top", move_speed, ahead_seconds),
         reach_mid_seconds=_reach_seconds(start_points, "mid", move_speed, ahead_seconds),
         reach_bot_seconds=_reach_seconds(start_points, "bot", move_speed, ahead_seconds),
@@ -316,6 +319,27 @@ def reach_seconds_of(estimate: PositionEstimate, lane: str) -> float | None:
         "mid": estimate.reach_mid_seconds,
         "bot": estimate.reach_bot_seconds,
     }.get(lane)
+
+
+def _unseen_seconds(
+    clue: PositionClue | None, seen_at_seconds: float | None, game_time_seconds: float
+) -> float | None:
+    """Return how long a player has been unseen: since their latest clue or sighting.
+
+    Args:
+        clue: Their latest clue; None without one.
+        seen_at_seconds: When the other team last saw them; None when unknown.
+        game_time_seconds: The game's clock.
+
+    Returns:
+        The seconds since the later of the two; None with neither.
+    """
+    known_at_seconds = [
+        seconds
+        for seconds in (clue.game_time_seconds if clue is not None else None, seen_at_seconds)
+        if seconds is not None
+    ]
+    return max(0.0, game_time_seconds - max(known_at_seconds)) if known_at_seconds else None
 
 
 def _start_points(team: str, clue: PositionClue | None) -> list[str]:

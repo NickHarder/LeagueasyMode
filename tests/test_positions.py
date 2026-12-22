@@ -15,6 +15,7 @@ from leagueasymode.inference.positions import (
     position_estimate,
 )
 from leagueasymode.inference.rift_map import RIFT_MAP, region_center
+from leagueasymode.inference.sightings import SightingTracker
 from leagueasymode.jungle_starts import MAP_HALF_BY_REGION, FourMinuteSides
 from leagueasymode.overlay_state import (
     OverlayPreferences,
@@ -229,6 +230,58 @@ def test_the_overlay_shows_where_each_player_likely_is() -> None:
     assert zed.location is not None
     assert [card.champion_name for card in state.players if card.is_you] == ["Ahri"]
     assert compute_overlay_state(all_game_data(600.0)).players[0].location is None
+
+
+def test_a_player_is_unseen_since_they_were_last_seen_not_since_their_last_place() -> None:
+    clue = at_point("chaos_mid_outer_turret", 600.0)
+
+    def unseen_seconds(clues: list[PositionClue], seen_at_seconds: float | None) -> float | None:
+        zed = position_estimate(
+            scoreboard_player("Zed"),
+            "MIDDLE",
+            clues,
+            move_speed=MOVE_SPEED,
+            game_time_seconds=912.0,
+            ally_team="ORDER",
+            seen_at_seconds=seen_at_seconds,
+        )
+        assert zed is not None
+        return zed.unseen_seconds
+
+    assert unseen_seconds([clue], 900.0) == 12.0
+    # A place found since the last sighting, such as a respawn, is the later of the two.
+    assert unseen_seconds([clue], 500.0) == 312.0
+    assert unseen_seconds([clue], None) == 312.0
+    assert unseen_seconds([], 900.0) == 12.0
+
+
+def test_an_enemy_seen_farming_late_is_not_missing_since_their_last_respawn() -> None:
+    # Zed respawns at 10:00. At 15:00 his creep score rises: with the lanes open that names no
+    # place, but your team sees him.
+    clue_tracker, sighting_tracker, callouts = ClueTracker(), SightingTracker(), CalloutTracker()
+
+    def zed_at(game_time_seconds: float, *, is_dead: bool, creep_score: int) -> OverlayState:
+        players = tuple(
+            dataclasses.replace(seed, is_dead=is_dead, creep_score=creep_score)
+            if seed.champion_name == "Zed"
+            else seed
+            for seed in DEFAULT_PLAYERS
+        )
+        return compute_overlay_state(
+            all_game_data(game_time_seconds, players=players),
+            clue_tracker=clue_tracker,
+            sighting_tracker=sighting_tracker,
+        )
+
+    zed_at(599.0, is_dead=True, creep_score=60)
+    zed_at(600.0, is_dead=False, creep_score=60)
+    callouts.update(zed_at(899.0, is_dead=False, creep_score=60))
+    zed_at(900.0, is_dead=False, creep_score=70)
+    soon_after = zed_at(912.0, is_dead=False, creep_score=70)
+    zed = next(card for card in soon_after.players if card.champion_name == "Zed")
+    assert zed.location is not None
+    assert (zed.location.unseen_seconds, zed.seen_seconds_ago) == (12.0, 12.0)
+    assert [callout for callout in callouts.update(soon_after) if callout.kind == "missing"] == []
 
 
 def you_in_mid() -> PlayerCard:

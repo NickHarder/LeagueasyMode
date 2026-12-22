@@ -311,7 +311,8 @@ class PositionEstimate(BaseModel):
     regions: list[RegionChance]
     # The chance they are away from where they play: their lane, or their jungle.
     away_chance: float
-    # Since their latest clue; None without one.
+    # Since their latest clue, or your team's last sighting of them when that is later; None with
+    # neither.
     unseen_seconds: float | None
     # The soonest they could be in the middle of each lane; 0 when they could be there now.
     reach_top_seconds: float
