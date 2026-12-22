@@ -134,6 +134,21 @@ interface Pill {
   readonly isUp: boolean;
 }
 
+// When the strip is wider than the window, pills are left out until it fits, the highest rank
+// here first and, within a rank, the last in the strip first. What asks for an action now (a
+// numbers window, a monster up or close, its contest) goes last; what a player can read off the
+// map (turrets down, an inhibitor's timer) goes first.
+const PILL_DROP_RANKS: Readonly<Record<Pill["kind"], number>> = {
+  numbers: 0,
+  objective: 1,
+  contest: 2,
+  buff: 3,
+  inhibitor: 4,
+  structures: 5,
+};
+// The strip keeps this far from each edge of the window, in pixels.
+const STRIP_EDGE_GAP_PIXELS = 8;
+
 /** A state from the engine, and when it arrived on this page's clock. */
 interface ReceivedState {
   readonly state: OverlayState;
@@ -402,7 +417,39 @@ function renderObjectivePills(nowMilliseconds: number): void {
     pillRow.replaceChildren();
     return;
   }
-  pillRow.replaceChildren(...stripPills(received.state, gameTimeSeconds).map(pillElement));
+  const pills = stripPills(received.state, gameTimeSeconds);
+  const pillElements = pills.map(pillElement);
+  pillRow.replaceChildren(...pillElements);
+  dropPillsUntilTheStripFits(pills, pillElements);
+}
+
+/** Return how wide the objective strip is drawn: the dragon widget and the pills beside it. */
+function stripWidthPixels(): number {
+  const boxes = [requireElement("dragon-widget"), requireElement("objective-pills")]
+    .map((element) => element.getBoundingClientRect())
+    .filter((box) => box.width > 0);
+  if (boxes.length === 0) {
+    return 0;
+  }
+  return Math.max(...boxes.map((box) => box.right)) - Math.min(...boxes.map((box) => box.left));
+}
+
+/**
+ * Leave pills out of the strip, the least urgent first, until it is no wider than the window. A
+ * busy late game holds more than a 1280-point window has room for, and a strip that runs past
+ * both edges loses its first and last pills, whichever they are.
+ */
+function dropPillsUntilTheStripFits(pills: readonly Pill[], pillElements: readonly HTMLElement[]): void {
+  const widestPixels = window.innerWidth - 2 * STRIP_EDGE_GAP_PIXELS;
+  const dropOrder = pills
+    .map((pill, pillIndex) => ({ dropRank: PILL_DROP_RANKS[pill.kind], pillIndex }))
+    .sort((first, second) => second.dropRank - first.dropRank || second.pillIndex - first.pillIndex);
+  for (const { pillIndex } of dropOrder) {
+    if (stripWidthPixels() <= widestPixels) {
+      return;
+    }
+    pillElements[pillIndex]?.remove();
+  }
 }
 
 /** Return gold in thousands with one decimal: 3400 is "3.4k". */

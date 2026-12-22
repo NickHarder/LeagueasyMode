@@ -90,6 +90,30 @@ CAMP_PLACES: Final = (
     ("their red", 7100.0, 10900.0),
     ("their krugs", 6400.0, 12100.0),
 )
+# What each widget covers, as [left, top, right, bottom], by its id; the two strips that span the
+# window's width by what they hold, which is all of them that shows. A widget not showing is left out.
+WIDGET_BOXES: Final = """() => {
+    const boxes = {};
+    for (const id of ['objective-strip', 'callouts', 'enemy-strip', 'you-panel', 'overview', 'minimap']) {
+        const element = document.getElementById(id);
+        const spansTheWidth = id === 'objective-strip' || id === 'callouts';
+        const parts = spansTheWidth
+            ? [...element.querySelectorAll('.widget, .pill, .callout')]
+            : [element];
+        const shown = parts
+            .map((part) => part.getBoundingClientRect())
+            .filter((box) => box.width > 0 && box.height > 0);
+        if (shown.length > 0) {
+            boxes[id] = [
+                Math.min(...shown.map((box) => box.left)),
+                Math.min(...shown.map((box) => box.top)),
+                Math.max(...shown.map((box) => box.right)),
+                Math.max(...shown.map((box) => box.bottom)),
+            ];
+        }
+    }
+    return boxes;
+}"""
 
 
 @contextlib.asynccontextmanager
@@ -124,6 +148,11 @@ async def push_state(page: Page, state: OverlayState) -> None:
 
 async def push_sign_of_life(page: Page) -> None:
     await page.evaluate("window.pushEvent('alive', '1')")
+
+
+async def widget_boxes(page: Page) -> dict[str, list[float]]:
+    boxes: dict[str, list[float]] = await page.evaluate(WIDGET_BOXES)
+    return boxes
 
 
 async def hold_details(page: Page, *, is_held: bool) -> None:
