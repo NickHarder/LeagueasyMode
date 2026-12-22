@@ -203,8 +203,9 @@ class GoldRules(BaseModel):
     # The scoreboard gives an enemy's items as last seen: in 25% of 655 enemy player-minutes of the
     # recorded games the timeline had over 300 gold more of them. So of what an enemy seems to hold
     # beyond this much, this share is taken to be spent, give or take that share (one standard
-    # deviation). Each of the five games left out, the others' numbers brought the error of what
-    # an enemy holds from 319 to 557 gold down to 274 to 499.
+    # deviation). Each of the five games left out, the others' best share, 0.25 to 0.3, brought the
+    # error of what an enemy holds from 353 to 567 gold down to 306 to 511. How sure the share is
+    # was set on the five games themselves.
     surely_held_gold: float = 500.0
     unseen_spending_share: float = 0.25
     unseen_spending_spread_share: float = 0.55
@@ -227,10 +228,14 @@ class GoldRules(BaseModel):
     quest_boots_gold: float = 1100.0
     quest_boots_from_seconds: float = 690.0
     # The band, as wide as the spreads above make it, is widened by about the 80th percentile of
-    # the error over the band on the 1,179 player-minutes of the owner's five full Rift
-    # recordings, three standard and two Swiftplay. Each left out in turn, the others' 1.00 to
-    # 1.08 held the gold earned in it 76, 75, 84, 79 and 86% of the time. One number does for both
-    # modes, and for early and late: the spread that grows with the clock is what tells them apart.
+    # the error over the band in the owner's five full Rift recordings, three standard and two
+    # Swiftplay. Each left out in turn, the others' 0.97 to 1.03 held the gold earned in it 73, 72,
+    # 81, 86 and 85% of the time. That is five games and 45 players, not the 1,179 player-minutes
+    # they make: a player's error is much the same a minute later (a correlation of 0.79). And only
+    # the numbers said to be were left out so. What is left after a trip and Swiftplay's raise of
+    # the prices were read off these same five games, so how often the band holds in the next one is
+    # not known yet. One number does for both modes, and for early and late: the spread that grows
+    # with the clock is what tells them apart.
     band_width_scale: float = 1.06
 
 

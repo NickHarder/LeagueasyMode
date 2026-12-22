@@ -76,9 +76,11 @@ class ExperienceRules(BaseModel):
     # just after a level-up as late in a level.
     lump_experience_per_level: float = 11.0
     # The band, as wide as the lumps make it, is widened by this much: the 80th percentile of the
-    # error over the band on the 1,220 player-minutes below level 18 of the owner's five full Rift
-    # recordings, three standard and two Swiftplay. Each left out in turn, the others' 1.23 to
-    # 1.33 held the truth in it 79, 83, 86, 70 and 80% of the time. It is above 1 because the past
+    # error over the band below level 18 in the owner's five full Rift recordings, three standard
+    # and two Swiftplay. Each left out in turn, the others' 1.23 to 1.33 held the truth in it 79,
+    # 83, 86, 70 and 80% of the time. That is five games and 50 players, not the 1,220
+    # player-minutes they make, for a player's error lasts from one minute to the next. The rates,
+    # the pace and the lumps above come from the past games instead. It is above 1 because the past
     # games' timelines give a minute's experience as one figure, its lumps smoothed out, and since
     # the scoreboard shows the level of an enemy nobody sees late.
     band_width_scale: float = 1.3
