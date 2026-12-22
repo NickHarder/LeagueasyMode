@@ -64,6 +64,47 @@ def test_the_soul_type_shows_once_the_rift_has_changed() -> None:
     assert dragon_timer(snapshot_at(1300.0, terrain="Infernal")).soul_type == "Infernal"
 
 
+def test_the_soul_type_is_the_third_dragons_when_the_game_leaves_the_terrain_at_default() -> None:
+    # mapTerrain is "Default" in every answer of all the recorded games, the 5 full Rift games
+    # included. Their dragons, in the order they died: the third's element is every later one's.
+    recorded_dragon_types = (
+        (("Water", "Earth", "Chemtech", "Chemtech", "Chemtech"), "Chemtech"),
+        (("Air", "Earth", "Water", "Water"), "Ocean"),
+        (("Water", "Earth", "Air"), "Cloud"),
+    )
+    for dragon_types, soul_type in recorded_dragon_types:
+        kills = [
+            (400.0 + 400 * index, ENEMY_JUNGLER if index % 2 else ALLY_JUNGLER, dragon_type)
+            for index, dragon_type in enumerate(dragon_types)
+        ]
+        assert dragon_timer(snapshot_at(1250.0, *kills[:2])).soul_type is None
+        assert dragon_timer(snapshot_at(1250.0, *kills[:3])).soul_type == soul_type
+        assert dragon_timer(snapshot_at(3000.0, *kills)).soul_type == soul_type
+    # The elements the page has a colour for, and an Elder Dragon, which has none.
+    by_dragon_type = {
+        "Fire": "Infernal",
+        "Water": "Ocean",
+        "Earth": "Mountain",
+        "Air": "Cloud",
+        "Hextech": "Hextech",
+        "Chemtech": "Chemtech",
+    }
+    for dragon_type, soul_type in by_dragon_type.items():
+        three_kills = [(400.0 + 400 * index, ALLY_JUNGLER, dragon_type) for index in range(3)]
+        assert dragon_timer(snapshot_at(1250.0, *three_kills)).soul_type == soul_type
+    with_an_elder = [
+        (400.0, ALLY_JUNGLER, "Fire"),
+        (800.0, ALLY_JUNGLER, "Air"),
+        (1200.0, ENEMY_JUNGLER, "Elder"),
+    ]
+    assert dragon_timer(snapshot_at(1250.0, *with_an_elder)).soul_type is None
+    # What the game says of the terrain, when it says anything, stands.
+    said = snapshot_at(
+        1250.0, *with_an_elder[:2], (1200.0, ALLY_JUNGLER, "Water"), terrain="Hextech"
+    )
+    assert dragon_timer(said).soul_type == "Hextech"
+
+
 def test_the_fourth_dragon_of_a_team_brings_the_elder_six_minutes_later() -> None:
     kills = [(400.0 + 400 * index, ENEMY_JUNGLER, "Water") for index in range(4)]
     timer = dragon_timer(snapshot_at(1700.0, *kills))

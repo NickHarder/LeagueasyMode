@@ -27,6 +27,20 @@ INHIBITOR_KILLED_EVENT: Final = "InhibKilled"
 INHIBITOR_RESPAWNED_EVENT: Final = "InhibRespawned"
 ELDER_DRAGON_TYPE: Final = "Elder"
 DEFAULT_MAP_TERRAIN: Final = "Default"
+# The rift's element, as the game's terrain names it, by the feed's type of an elemental dragon.
+# From the third dragon on every dragon is of the rift's element, which is the soul's: in the 5
+# recorded full Rift games the terrain stayed "Default" throughout, while the dragons died as
+# Water, Earth, then Chemtech three times; Air, Earth, then Water twice.
+TERRAIN_BY_DRAGON_TYPE: Final = {
+    "Fire": "Infernal",
+    "Water": "Ocean",
+    "Earth": "Mountain",
+    "Air": "Cloud",
+    "Hextech": "Hextech",
+    "Chemtech": "Chemtech",
+}
+# The dragon whose element is the rift's and the soul's: the third to spawn.
+RIFT_ELEMENT_DRAGON_NUMBER: Final = 3
 BARON_BUFF_SECONDS: Final = 180.0
 ELDER_BUFF_SECONDS: Final = 150.0
 INHIBITOR_RESPAWN_SECONDS: Final = 300.0
@@ -66,7 +80,8 @@ def dragon_timer(snapshot: GameSnapshot, rules: DragonRules = DRAGON_RULES) -> D
         rules: The spawn rules.
 
     Returns:
-        The timer of the next dragon, which is the Elder Dragon once a team has the soul.
+        The timer of the next dragon, which is the Elder Dragon once a team has the soul. The
+        soul's element is the terrain's when the game names one, else the third dragon's.
     """
     game_time_seconds = snapshot.game_data.game_time_seconds
     dragon_kills = sorted(
@@ -74,11 +89,8 @@ def dragon_timer(snapshot: GameSnapshot, rules: DragonRules = DRAGON_RULES) -> D
         key=lambda event: event.event_time_seconds,
     )
     ally_team = snapshot.ally_team()
-    elemental_kill_teams = [
-        snapshot.team_of(event.killer_name)
-        for event in dragon_kills
-        if event.dragon_type != ELDER_DRAGON_TYPE
-    ]
+    elemental_kills = [event for event in dragon_kills if event.dragon_type != ELDER_DRAGON_TYPE]
+    elemental_kill_teams = [snapshot.team_of(event.killer_name) for event in elemental_kills]
     ally_dragon_count = sum(1 for team in elemental_kill_teams if team == ally_team)
     enemy_dragon_count = sum(
         1 for team in elemental_kill_teams if team is not None and team != ally_team
@@ -86,15 +98,40 @@ def dragon_timer(snapshot: GameSnapshot, rules: DragonRules = DRAGON_RULES) -> D
     soul_holder = _soul_holder(ally_dragon_count, enemy_dragon_count, rules)
     spawns_at_seconds = _next_spawn_seconds(dragon_kills, soul_holder is not None, rules)
     terrain = snapshot.game_data.map_terrain
+    soul_type = (
+        terrain if terrain and terrain != DEFAULT_MAP_TERRAIN else _soul_type_of(elemental_kills)
+    )
     return DragonTimer(
         objective="elder_dragon" if soul_holder is not None else "dragon",
         status=_status(game_time_seconds, spawns_at_seconds, has_any_kill=bool(dragon_kills)),
         spawns_at_game_time_seconds=spawns_at_seconds,
         ally_dragon_count=ally_dragon_count,
         enemy_dragon_count=enemy_dragon_count,
-        soul_type=terrain if terrain and terrain != DEFAULT_MAP_TERRAIN else None,
+        soul_type=soul_type,
         soul_holder=soul_holder,
     )
+
+
+def _soul_type_of(elemental_kills: list[GameEvent]) -> str | None:
+    """Return the soul's element, read from the dragons that have died.
+
+    The game's `mapTerrain` should name it and, in every recorded game, says "Default" all game
+    long. The third dragon is of the rift's element, and so is every later one.
+
+    Args:
+        elemental_kills: Every elemental dragon's kill so far, oldest first.
+
+    Returns:
+        The element as the terrain would name it ("Infernal", "Ocean"); the feed's own word for
+        a type not known here; None until the third dragon has died, or when its kill names no
+        type.
+    """
+    if len(elemental_kills) < RIFT_ELEMENT_DRAGON_NUMBER:
+        return None
+    dragon_type = elemental_kills[RIFT_ELEMENT_DRAGON_NUMBER - 1].dragon_type
+    if not dragon_type:
+        return None
+    return TERRAIN_BY_DRAGON_TYPE.get(dragon_type, dragon_type)
 
 
 def _soul_holder(

@@ -248,7 +248,9 @@ class GameData(RiotPayloadModel):
     game_mode: str = Field(default="", alias="gameMode")
     game_time_seconds: float = Field(alias="gameTime")
     map_number: int = Field(default=0, alias="mapNumber")
-    # "Default" until the second dragon; then the soul's element ("Infernal", "Ocean", ...).
+    # Meant to be "Default" until the second dragon, then the soul's element ("Infernal",
+    # "Ocean", ...); in every recorded game it stayed "Default", so the dragons' own types are
+    # read too (`objectives.dragon_timer`).
     map_terrain: str = Field(default="Default", alias="mapTerrain")
 
     @property
