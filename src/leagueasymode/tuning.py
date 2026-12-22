@@ -77,13 +77,15 @@ def load_tuning(tuning_path: Path) -> tuple[Tuning, str | None]:
         problem as `place.in.file: problem`, the places of the file where it went wrong.
     """
     try:
-        file_text = tuning_path.read_text()
+        # As bytes: a file saved in another encoding is then a problem of the file, said like
+        # any other, where decoding it here would stop the engine at its start.
+        file_bytes = tuning_path.read_bytes()
     except FileNotFoundError:
         return Tuning(), None
     except OSError as error:
         return Tuning(), f"the file: {type(error).__name__}"
     try:
-        return Tuning.model_validate_json(file_text), None
+        return Tuning.model_validate_json(file_bytes), None
     except ValidationError as error:
         problems = [
             f"{'.'.join(str(place) for place in problem['loc']) or 'the file'}: {problem['type']}"

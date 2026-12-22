@@ -71,10 +71,11 @@ def load_friends(friends_path: Path) -> FriendsList:
         friends_path: The friends file.
 
     Returns:
-        The list; empty when the file is missing or cannot be read.
+        The list; empty when the file is missing or cannot be read, as one that is cut or is
+        not UTF-8.
     """
     try:
-        return FriendsList.model_validate_json(friends_path.read_text())
+        return FriendsList.model_validate_json(friends_path.read_bytes())
     except FileNotFoundError:
         return FriendsList()
     except (OSError, ValidationError):

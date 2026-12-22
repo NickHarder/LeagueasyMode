@@ -29,9 +29,11 @@ def load_preferences(preferences_path: Path) -> OverlayPreferences:
 
     Returns:
         The preferences; the defaults, everything showing, when the file is missing or unreadable.
+        The file's bytes are parsed as they are, so one that is not UTF-8 is unreadable like a
+        cut one, not an error of its own.
     """
     try:
-        return OverlayPreferences.model_validate_json(preferences_path.read_text())
+        return OverlayPreferences.model_validate_json(preferences_path.read_bytes())
     except FileNotFoundError:
         return OverlayPreferences()
     except (OSError, ValidationError):
@@ -59,7 +61,7 @@ def load_layout(layout_path: Path) -> OverlayLayout:
         The layout; every widget in its usual place when the file is missing or unreadable.
     """
     try:
-        return OverlayLayout.model_validate_json(layout_path.read_text())
+        return OverlayLayout.model_validate_json(layout_path.read_bytes())
     except FileNotFoundError:
         return OverlayLayout()
     except (OSError, ValidationError):
