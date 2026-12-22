@@ -8,6 +8,8 @@ then in 5, in 15, and every 30 minutes until one goes through; after one that fo
 while games wait, the token is looked for again every 30 minutes. A round started for any other
 reason counts, and starts the pauses anew. A round that left nothing to send, or only games that
 another build may be able to send, is followed by none; nor is one that found sending turned off.
+A Mac that wakes up has no network for a moment: the pauses start anew then too, with a minute, and
+no round is spent at once on a network that is not back.
 
 A round makes a copy of each game, which takes seconds of one core: none is started here while a
 game is running, but as soon as it is over.
@@ -36,11 +38,13 @@ class RetryTimings:
             second, and so on; the last one stands for every round after it.
         without_a_token_seconds: The pause after a round that found no token.
         look_interval_seconds: How often to look at how the last round ended, and at the clock.
+        sleep_gap_seconds: Two looks further apart than this had the Mac asleep between them.
     """
 
     after_refusals_seconds: tuple[float, ...] = (60.0, 300.0, 900.0, 1800.0)
     without_a_token_seconds: float = 1800.0
     look_interval_seconds: float = 5.0
+    sleep_gap_seconds: float = 120.0
 
 
 RETRY_TIMINGS: Final = RetryTimings()
@@ -50,8 +54,8 @@ def seconds_awake_or_asleep() -> float:
     """Return a clock that only goes forward, and on a Mac goes on while the Mac sleeps.
 
     The event loop's own clock stands still in a sleeping Mac: a pause of 30 minutes begun before
-    the night would have most of them left in the morning. This one is `mach_continuous_time`
-    there, by Apple's own `clock_gettime`.
+    the night would have most of them left in the morning, and nothing would tell of the night. This
+    one is `mach_continuous_time` there, by Apple's own `clock_gettime`.
 
     Returns:
         Seconds since some moment before the engine started.
@@ -83,21 +87,35 @@ async def retry_failed_rounds(
     """
     followed_round = None
     round_started_here = None
+    round_put_off_after = None
     refusals_in_a_row = 0
     due_at_seconds = 0.0
     said_when = ""
+    last_look_at_seconds = math.inf
     while not await _is_stopped_within(timings.look_interval_seconds, stop_requested):
         now_seconds = clock()
+        has_slept = now_seconds - last_look_at_seconds > timings.sleep_gap_seconds
+        last_look_at_seconds = now_seconds
         last_round = game_sender.last_round
         if last_round is None or last_round.waits_for is None:
             continue
-        if last_round is not followed_round:
+        # Not for a token, which is looked for in the Keychain; and once only after each round, or
+        # a Mac that never wakes for more than a moment would never send.
+        is_put_off = (
+            has_slept
+            and last_round.waits_for == "another try"
+            and last_round is not round_put_off_after
+        )
+        if is_put_off:
+            round_put_off_after = last_round
+        if last_round is not followed_round or is_put_off:
             followed_round = last_round
             if last_round.waits_for == "a token":
                 refusals_in_a_row = 0
                 pause_seconds = timings.without_a_token_seconds
             else:
-                refusals_in_a_row = refusals_in_a_row + 1 if last_round is round_started_here else 1
+                is_one_more_refusal = last_round is round_started_here and not has_slept
+                refusals_in_a_row = refusals_in_a_row + 1 if is_one_more_refusal else 1
                 pause_seconds = _pause_after(refusals_in_a_row, timings)
             due_at_seconds = now_seconds + pause_seconds
             said_when = ""
@@ -115,6 +133,8 @@ async def retry_failed_rounds(
         if when == "now" and not game_sender.is_sending:
             await send_round()
             round_started_here = game_sender.last_round
+            # The round may have taken minutes, and the Mac was awake for it.
+            last_look_at_seconds = math.inf
 
 
 async def _is_stopped_within(seconds: float, stop_requested: asyncio.Event) -> bool:

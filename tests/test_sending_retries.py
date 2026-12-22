@@ -198,7 +198,7 @@ async def test_the_status_page_says_when_the_next_round_is(tmp_path: Path) -> No
     said: list[tuple[str, str]] = []
     async with retrying(github, recordings) as retries:
         await retries.round_from_elsewhere()
-        for minutes in (0, 1, 1, 3.5):
+        for minutes in (0, 1, 1, 1.5, 2):
             await retries.clock.pass_minutes(minutes)
             said.append(sending_part(retries.board))
         [sending] = [part for part in retries.board.report().parts if part.key == "sending"]
@@ -207,8 +207,55 @@ async def test_the_status_page_says_when_the_next_round_is(tmp_path: Path) -> No
         assert sending in retries.board.report().parts
     assert said == [
         ("problem", f"GitHub answered 503: trying again in {wait}")
-        for wait in ("1 minute", "5 minutes", "4 minutes", "1 minute")
+        for wait in ("1 minute", "5 minutes", "4 minutes", "3 minutes", "1 minute")
     ]
+
+
+async def test_a_mac_that_wakes_up_has_a_minute_to_find_its_network_again(tmp_path: Path) -> None:
+    # A round at the moment of waking finds no network yet, and the next was half an hour away.
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-1"])
+    github = GitHubThatRefuses(HandClock(), refusal_count=5)
+    async with retrying(github, recordings) as retries:
+        await retries.round_from_elsewhere()
+        for _ in range(25):
+            await retries.clock.pass_minutes(1)
+        await retries.clock.pass_minutes(8 * 60)
+        assert github.asked_at_minutes == [0, 1, 6, 21]
+        assert sending_part(retries.board)[1] == "GitHub answered 503: trying again in 1 minute"
+        for _ in range(6):
+            await retries.clock.pass_minutes(1)
+    assert github.asked_at_minutes == [0, 1, 6, 21, 506, 511]
+    assert set(github.taken) == {copy_name("game-1")}
+
+
+async def test_a_mac_that_only_wakes_for_moments_still_sends_its_games(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-1"])
+    github = GitHubThatRefuses(HandClock(), refusal_count=1)
+    async with retrying(github, recordings) as retries:
+        await retries.round_from_elsewhere()
+        for _ in range(4):
+            await retries.clock.pass_minutes(15)
+    # The first waking puts the round off by a minute; the second finds it due.
+    assert github.asked_at_minutes == [0, 30]
+    assert set(github.taken) == {copy_name("game-1")}
+
+
+async def test_a_round_that_takes_minutes_is_not_taken_for_a_sleep(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-1"])
+    github = GitHubThatRefuses(HandClock(), refusal_count=1000)
+    async with retrying(github, recordings) as retries:
+        await retries.round_from_elsewhere()
+        github.is_asked.clear()
+        github.may_answer.clear()
+        retries.clock.now_seconds += 60
+        await asyncio.wait_for(github.is_asked.wait(), timeout=20)
+        retries.clock.now_seconds += 10 * 60
+        github.may_answer.set()
+        await retries.clock.pass_minutes(0)
+        assert sending_part(retries.board)[1] == "GitHub answered 503: trying again in 5 minutes"
 
 
 async def test_a_refused_token_is_tried_again_and_its_line_stays_as_it_is(tmp_path: Path) -> None:
