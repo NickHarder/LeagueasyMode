@@ -689,9 +689,11 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
   font-size: 11px;
 }
 
+/* The rank's column holds the longest rank there is, a Grandmaster's with four digits of league
+   points ("GM 1012"), which ran into the record beside it at 5ch. */
 .overview-row {
   display: grid;
-  grid-template-columns: 3ch 7em 2ch 5ch 4ch 4.5ch;
+  grid-template-columns: 3ch 7em 2ch 7.5ch 4ch 4.5ch;
   grid-template-areas:
     "role champion level rank record gold"
     ". tags tags tags tags tags";

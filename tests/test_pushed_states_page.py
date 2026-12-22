@@ -376,3 +376,27 @@ async def test_after_a_game_with_no_case_the_card_asks_ever_less_often(tmp_path:
             await page.clock.run_for(5000)
             await asyncio.sleep(0.01)
         await expect(page.locator("#roast-card .roast-card-line")).to_have_count(3)
+
+
+# For each row of the overview: how far its rank's letters run past the start of the record
+# beside it, in points; negative when they end before it.
+RANK_OVERRUNS: Final = """() => [...document.querySelectorAll('#overview .overview-row')].map((row) => {
+    const letters = document.createRange();
+    letters.selectNodeContents(row.querySelector('.overview-rank'));
+    const record = row.querySelector('.overview-record').getBoundingClientRect();
+    return letters.getBoundingClientRect().right - record.left;
+})"""
+
+
+@pytest.mark.parametrize(("width", "height"), [(1280, 720), (1920, 1080)])
+async def test_a_grandmasters_four_digit_rank_fits_its_column_in_the_overview(
+    tmp_path: Path, width: int, height: int
+) -> None:
+    # The review of 2026-12-22, W6: "GM 1012" ran 9 points into the record beside it.
+    async with open_pushed_page(tmp_path, width, height) as (page, _engine):
+        await hold_details(page, is_held=True)
+        await push_state(page, worst_case_state())
+        await expect(page.locator("#overview .overview-rank").first).to_have_text("GM 1012")
+        overruns = await page.evaluate(RANK_OVERRUNS)
+        assert len(overruns) == 10
+        assert max(overruns) <= 0
