@@ -17,8 +17,8 @@ else's. Everyone else's is estimated in two parts.
   weighed against the model's estimate as a Kalman filter weighs one.
 
 What a player holds is what they earned less what they own. An enemy's items are shown as last
-seen, so a share of what an enemy seems to hold is taken to be spent already, and what they hold
-has a wider band than what they earned.
+seen, so part of what they earned beyond a trip that was seen, and a share of what an enemy seems to
+hold, are taken to be spent already, and what they hold has a wider band than what they earned.
 
 Swiftplay has an economy of its own (`SwiftplayGoldRules`): more gold at the start, every price
 raised with the clock, and gold for players who are behind.
@@ -200,12 +200,16 @@ class GoldRules(BaseModel):
     leftover_standard_deviation_gold: float = 200.0
     enemy_leftover_mean_gold: float = 550.0
     enemy_leftover_standard_deviation_gold: float = 470.0
+    # What an enemy still holds of that when their trip is seen, for part of what they earned since
+    # is spent on items not seen yet: 309 on average in the 20 recorded minutes that began within
+    # 15 seconds of one, and 283 to 333 by the other two games for each of the three.
+    enemy_held_after_trip_gold: float = 300.0
     # The scoreboard gives an enemy's items as last seen: in 25% of 655 enemy player-minutes of the
     # recorded games the timeline had over 300 gold more of them. So of what an enemy seems to hold
     # beyond this much, this share is taken to be spent, give or take that share (one standard
-    # deviation). Each of the five games left out, the others' best share, 0.25 to 0.3, brought the
-    # error of what an enemy holds from 353 to 567 gold down to 306 to 511. How sure the share is
-    # was set on the five games themselves.
+    # deviation). It brings the error of what an enemy holds in the five games from 319 to 561 gold
+    # down to 281 to 504, and each game left out, the others' best share, a fifth, to 283 to 504.
+    # How sure the share is was set on the five games themselves.
     surely_held_gold: float = 500.0
     unseen_spending_share: float = 0.25
     unseen_spending_spread_share: float = 0.55
@@ -331,6 +335,8 @@ class SwiftplayGoldRules(GoldRules):
     leftover_standard_deviation_gold: float = 410.0
     enemy_leftover_mean_gold: float = 700.0
     enemy_leftover_standard_deviation_gold: float = 450.0
+    # All of it: 769 on average in 22 such minutes.
+    enemy_held_after_trip_gold: float = 700.0
 
 
 GOLD_RULES: Final = GoldRules()
@@ -441,6 +447,9 @@ class _PlayerGold:
     # What was bought and is no longer owned (drunk, placed, grown up, or lost on a sale), less
     # what is owned and was never paid for, as a rune's boots are.
     spent_beyond_inventory_gold: float = 0.0
+    # What an enemy has likely spent since their trips on items not seen yet, as far as the trips
+    # moved the estimate of what they earned.
+    unseen_spending_gold: float = 0.0
     # The inventory's worth before the shopping trip under way, if one is.
     shopping_trip_start_worth: float | None = None
     last_purchase_seconds: float = 0.0
@@ -1110,7 +1119,7 @@ def _estimate(
         else 0.0
     )
     standard_deviation = math.sqrt(measured_variance + unshown_creep_gold**2)
-    seemingly_held_gold = floored_gold - owned_gold
+    seemingly_held_gold = max(0.0, floored_gold - owned_gold - state.unseen_spending_gold)
     doubtful_gold = max(0.0, seemingly_held_gold - rules.surely_held_gold) if is_enemy else 0.0
     unspent_standard_deviation = math.hypot(
         standard_deviation, rules.unseen_spending_spread_share * doubtful_gold
@@ -1181,6 +1190,9 @@ def _after_a_shopping_trip(
     measured_gold = state.inventory_worth + state.spent_beyond_inventory_gold + leftover_mean_gold
     measurement_variance = leftover_standard_deviation_gold**2
     gain = variance / (variance + measurement_variance)
+    if is_enemy:
+        spent_since_gold = leftover_mean_gold - rules.enemy_held_after_trip_gold
+        state.unseen_spending_gold += gain * (spent_since_gold - state.unseen_spending_gold)
     return mean_gold + gain * (measured_gold - mean_gold), (1.0 - gain) * variance
 
 

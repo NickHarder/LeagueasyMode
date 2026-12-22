@@ -606,6 +606,32 @@ def test_an_enemys_shopping_trip_leaves_them_more_than_a_teammates() -> None:
     assert after[GAREN].band_gold < after[DARIUS].band_gold
 
 
+def test_part_of_what_an_enemy_earned_beyond_a_seen_trip_is_already_spent() -> None:
+    # In the minutes that began just after an enemy's trip was seen, they had earned 523 more than
+    # the items shown cost, and held 309 of it. Swiftplay's enemies held about all of it.
+    def gold_after_a_trip(rules: GoldRules) -> tuple[GoldEstimate, float]:
+        tracker = GoldTracker(rules)
+        with_edge = players_with(Darius={"items": (INFINITY_EDGE,), "creep_score": 200})
+        without_edge = players_with(Darius={"creep_score": 200})
+        tracker.update(snapshot_at(1195.0, players=without_edge), CATALOG)
+        tracker.update(snapshot_at(1200.0, players=with_edge), CATALOG)
+        after = tracker.update(snapshot_at(1206.0, players=with_edge), CATALOG)[DARIUS]
+        model_spread = 0.3 * (1206.0 - 150.0)
+        gain = model_spread**2 / (model_spread**2 + rules.enemy_leftover_standard_deviation_gold**2)
+        return after, gain
+
+    all_in_hand = UP_TO_DATE_ITEMS.model_copy(
+        update={"enemy_held_after_trip_gold": UP_TO_DATE_ITEMS.enemy_leftover_mean_gold}
+    )
+    earned, _ = gold_after_a_trip(all_in_hand)
+    held, gain = gold_after_a_trip(UP_TO_DATE_ITEMS)
+    assert earned.unspent_gold == earned.total_gold - 3400
+    assert held.total_gold == earned.total_gold
+    assert earned.unspent_gold - held.unspent_gold == pytest.approx(gain * (550 - 300), abs=1)
+    swiftplay_rules = SwiftplayGoldRules()
+    assert swiftplay_rules.enemy_held_after_trip_gold == swiftplay_rules.enemy_leftover_mean_gold
+
+
 def test_the_item_catalogs_arrival_is_not_a_shopping_trip() -> None:
     # The overlay starts mid-game. Darius holds an Infinity Edge, 725 by the scoreboard (its
     # combine cost) and 3,400 by the catalog, which arrives one answer in.
