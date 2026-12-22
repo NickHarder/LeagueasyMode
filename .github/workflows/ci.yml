@@ -3,9 +3,10 @@
 # Every pull request runs every check, whatever it changed: a green run is the proof, with no path
 # filter to second-guess. The checks do not wait for one another. No job is allowed to fail.
 #
-# Runs for pull requests, version tags, manual runs and each push to main, where a green run is
-# published as a prerelease the app installs ("Install update"); never for a push to another branch,
-# whose checks run on the laptop first, through `make gate`.
+# Runs for pull requests, manual runs and each push to main, where a green run is published as a
+# prerelease the app installs ("Install update"); never for a push to another branch, whose checks
+# run on the laptop first, through `make gate`. A version tag starts release.yml, which runs all of
+# this for the tagged commit before it publishes.
 #
 # Every action is named by its commit, with the version beside it. A tag can be moved to other code
 # by whoever owns the action, and a commit cannot. To move to a newer version, change both.
@@ -15,8 +16,8 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
+  workflow_call:
 
 # A new push to a pull request cancels the run it supersedes.
 concurrency:
@@ -52,10 +53,10 @@ jobs:
       - run: scripts/okf_bundle.py check docs --repository .
 
 
-  # Secrets in the commits this pull request adds (scripts/secrets_scan.sh). Push, tag and manual runs
-  # have no new commits to scan: every commit reached the default branch through a pull request.
+  # Secrets in the commits this pull request adds, or, on main and for a release, in the whole
+  # history (scripts/secrets_scan.sh): a few seconds, and nothing is published without it. Never
+  # skipped, since a skipped job skips every job that needs it.
   gitleaks:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -67,9 +68,9 @@ jobs:
       - run: |
           scripts/install_tools.sh gitleaks
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - run: scripts/secrets_scan.sh "origin/$BASE_REF..HEAD"
+      - run: scripts/secrets_scan.sh "$SCANNED_COMMITS"
         env:
-          BASE_REF: ${{ github.base_ref }}
+          SCANNED_COMMITS: ${{ github.event_name == 'pull_request' && format('origin/{0}..HEAD', github.base_ref) || 'HEAD' }}
 
   ruff:
     runs-on: ubuntu-latest
@@ -138,21 +139,10 @@ jobs:
       - run: uv sync --frozen
       - run: uv run pytest -q
 
-  # Known vulnerabilities in the locked dependencies. No path filter: new advisories land without
-  # any commit here.
-  pip-audit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
-        with:
-          enable-cache: false
-      - run: uv export --frozen --no-emit-project --format requirements-txt -q -o "$RUNNER_TEMP/requirements.txt"
-      - run: uvx pip-audit==2.10.1 -r "$RUNNER_TEMP/requirements.txt" --disable-pip --require-hashes --progress-spinner off
+  # Known vulnerabilities in the locked dependencies, which a schedule of its own also looks for
+  # every week.
+  dependency-audit:
+    uses: ./.github/workflows/dependency-audit.yml
 
   # The widgets: the compiled JavaScript in the package is what the TypeScript compiles to, and the
   # overlay page renders in Chromium against a replayed game (tests marked `browser`).
@@ -209,7 +199,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Each push to main whose checks pass is published as a prerelease, tagged build-<run number>,
+  # Each push to main whose checks all pass is published as a prerelease, tagged build-<run number>,
   # with the zipped app and its SHA-256, which the app's update check finds and "Install update"
   # puts in place (OverlayCore's BuildUpdateCheck). The run number is the one every CI build
   # carries, so a pull request's test build and main's builds are ordered alike. The app is built
@@ -218,7 +208,8 @@ jobs:
   # Full releases stay the owner's, from a version tag (release.yml).
   prerelease:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [skills, okf-bundle, ruff, mypy, python-rules, pytest, pip-audit, widgets, macos-overlay]
+    # Every other job of this file; tests/test_workflows.py fails when one is left out.
+    needs: [skills, okf-bundle, gitleaks, ruff, mypy, python-rules, pytest, dependency-audit, widgets, macos-overlay, macos-app]
     runs-on: macos-15
     timeout-minutes: 30
     permissions:

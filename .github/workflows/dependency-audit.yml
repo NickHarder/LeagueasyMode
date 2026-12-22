@@ -1,0 +1,39 @@
+# Known vulnerabilities in the dependencies the lock files pin: the engine's, and the widgets'.
+#
+# New advisories land without any commit here, so this runs every week, and CI runs it with its
+# other checks. It is a workflow of its own so that nothing else runs on the schedule: in ci.yml the
+# weekly run would share main's concurrency group, and cancel a build of main under way.
+#
+# Every action is named by its commit, with the version beside it, as in ci.yml.
+name: Dependency audit
+
+on:
+  schedule:
+    # Mondays, 06:23 UTC.
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+        with:
+          enable-cache: false
+      - run: uv export --frozen --no-emit-project --format requirements-txt -q -o "$RUNNER_TEMP/requirements.txt"
+      - run: uvx pip-audit==2.10.1 -r "$RUNNER_TEMP/requirements.txt" --disable-pip --require-hashes --progress-spinner off
+
+  # From the lock file alone: nothing is installed.
+  npm-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: npm audit --package-lock-only
+        working-directory: overlay/web
