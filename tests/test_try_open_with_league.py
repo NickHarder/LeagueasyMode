@@ -1,7 +1,7 @@
 """CI's try of "Open with League" (`try_open_with_league.sh`), run against stand-ins.
 
 Only a Mac can say whether the real switch works. What the script accepts and refuses, and that it
-leaves nothing behind either way, can be checked anywhere: here the look is the real one, and the
+leaves nothing behind either way, can be checked on Linux: here the look is the real one, and the
 app, `launchctl` and `open` are small programs that do as much as the script sees of them.
 """
 
@@ -10,6 +10,7 @@ import contextlib
 import os
 import shutil
 import signal
+import sys
 from pathlib import Path
 from typing import Final
 
@@ -19,6 +20,14 @@ from leagueasymode.config import REPOSITORY_ROOT
 
 TRY_SCRIPT: Final = REPOSITORY_ROOT / "overlay/macos/scripts/try_open_with_league.sh"
 LOOK_SCRIPT: Final = REPOSITORY_ROOT / "overlay/macos/Resources/open_with_league.sh"
+
+# A Mac's pgrep and pkill have no `-s`, by which these tests keep to what they started, and know a
+# program by its first argument, which is "sh" for a stand-in that is a shell script. There, CI's
+# `macos-app` job runs the script itself, with real programs.
+pytestmark = pytest.mark.skipif(
+    sys.platform == "darwin",
+    reason="a Mac's pgrep cannot find the stand-ins; CI's Mac runs the script itself",
+)
 
 # The app: turns its switch on and off as asked, or starts, and when it is asked to quit leaves its
 # note. Its agent's file holds the program and its arguments, one a line.
