@@ -42,6 +42,9 @@ DEFAULT_KEPT_ANSWER_COUNT: Final = 80
 DEFAULT_SHARED_FOR_SECONDS: Final = 180.0
 # The game the client is in: its id and each team's players.
 GAMEFLOW_SESSION_PATH: Final = "/lol-gameflow/v1/session"
+# A PUUID in a path: 78 letters, digits, hyphens and underscores, or a UUID's 36. No word of a path
+# that is asked for is nearly as long.
+PUUID_PATTERN: Final = re.compile(r"[\w-]{30,}")
 
 logger = logging.getLogger(__name__)
 
@@ -317,19 +320,37 @@ class LeagueClient:
                 self.is_gone = False
                 self.last_status = response.status
                 if response.status != 200:
-                    logger.debug("League client answered %d for %s", response.status, path)
+                    logger.debug(
+                        "League client answered %d for %s", response.status, path_for_log(path)
+                    )
                     return None
                 response_bytes = await response.read()
         except (aiohttp.ClientError, TimeoutError, ssl.SSLError) as error:
-            logger.debug("League client did not answer %s: %s", path, type(error).__name__)
+            logger.debug(
+                "League client did not answer %s: %s", path_for_log(path), type(error).__name__
+            )
             self.is_gone = isinstance(error, aiohttp.ClientConnectorError)
             self.last_status = None
             return None
         try:
             return JSON_VALUE_ADAPTER.validate_json(response_bytes)
         except ValidationError:
-            logger.warning("League client answered %s with something that is not JSON", path)
+            logger.warning(
+                "League client answered %s with something that is not JSON", path_for_log(path)
+            )
             return None
+
+
+def path_for_log(path: str) -> str:
+    """Return a resource's path as the log may hold it, whose end a problem report carries.
+
+    Args:
+        path: The path.
+
+    Returns:
+        The path, `<player>` in the place of a PUUID.
+    """
+    return PUUID_PATTERN.sub("<player>", path)
 
 
 def game_id_of(session: JsonValue | None) -> int | None:

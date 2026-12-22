@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T21:09:43Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T21:10:33Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -197,7 +197,8 @@ recordings.[^writer]
   at most the latest 80 are kept, so that past timelines do not pile up over a long session). After the game: the end-of-game stats, then the match timeline
   every 15 seconds for up to 10 minutes, and the game's details once the timeline has come. The
   scoring finds this game's timeline and details by the session's game id, never a past game's. A path
-  the client does not have is skipped. Without the client, the game is recorded alone.
+  the client does not have is skipped; where the engine's log names a path, a player's PUUID in it is
+  `<player>`. Without the client, the game is recorded alone.
 
 Both are HTTPS. The connection trusts Riot's "LoL Game Engineering Certificate Authority" root and
 nothing else, and does not check the host name, since both listen only on 127.0.0.1.[^riot-tls]
