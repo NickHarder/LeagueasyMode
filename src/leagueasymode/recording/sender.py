@@ -20,7 +20,6 @@ import asyncio
 import base64
 import json
 import logging
-import lzma
 import ssl
 import subprocess
 import sys
@@ -43,7 +42,11 @@ from leagueasymode.recording.file_format import (
     PLAIN_SUFFIX,
     RecordingFormatError,
 )
-from leagueasymode.recording.writer import claimed_leftover, close_unfinished_recording
+from leagueasymode.recording.writer import (
+    claimed_leftover,
+    close_unfinished_recording,
+    compress_recording,
+)
 
 GITHUB_API_BASE_URL: Final = "https://api.github.com"
 # The owner's private repository for the games (2026-10-28).
@@ -132,6 +135,11 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
     way. A recording a live engine holds, this one or another, is left alone
     (`writer.claimed_leftover`): a second engine on the same folder cuts no game in two.
 
+    The compressed file gets its name only when it is complete (`writer.compress_recording`), so
+    a stop in the middle leaves the plain file and nothing under the recording's name. A
+    compressed file found beside its plain file is made again from it: the plain file holds
+    all there is, and the other may be one cut short before this was so.
+
     Args:
         directory: The recordings' folder.
 
@@ -142,17 +150,11 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
         return []
     finished = []
     for plain_path in sorted(directory.glob(f"*{PLAIN_SUFFIX}")):
-        compressed_path = plain_path.with_name(plain_path.name + ".xz")
-        if compressed_path.exists():
-            continue
         with claimed_leftover(plain_path) as is_claimed:
             if not is_claimed:
                 logger.info("left %s alone: a running engine is writing it", plain_path.name)
                 continue
-            with lzma.open(compressed_path, "wb") as compressed_file:
-                compressed_file.write(plain_path.read_bytes())
-            plain_path.unlink()
-        finished.append(compressed_path)
+            finished.append(compress_recording(plain_path))
         logger.info("finished %s, which a stop of the engine had left open", plain_path.name)
     return finished
 

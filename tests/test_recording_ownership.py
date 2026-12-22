@@ -1,6 +1,7 @@
 """A recording belongs to the engine writing it: no other engine may finish it meanwhile."""
 
 import datetime
+import lzma
 import os
 import signal
 import subprocess
@@ -157,3 +158,55 @@ def test_a_recording_stays_its_writers_until_it_is_compressed(
     compressed_path = recording_writer.close()
     assert finished_meanwhile == [[]]
     assert isinstance(list(iter_recording_lines(compressed_path))[-1], RecordingEnded)
+
+
+def write_leftover(directory: Path, snapshot_count: int = 5) -> Path:
+    """A plain recording an engine left when it was stopped in the middle of a game."""
+    plain_path = directory / RECORDING_NAME
+    recording_writer = RecordingWriter(plain_path, keyframe_interval_seconds=60.0)
+    recording_writer.write_started(STARTED_AT, "test", 0.5)
+    for index in range(snapshot_count):
+        recording_writer.write_snapshot(index * 0.5, {"gameData": {"gameTime": index * 0.5}})
+    recording_writer.abandon()
+    return plain_path
+
+
+def test_a_stop_while_a_leftover_is_compressed_leaves_no_half_recording_under_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plain_path = write_leftover(tmp_path)
+    real_open = lzma.open
+
+    def open_a_file_that_fails_part_way(*arguments: object, **options: object) -> object:
+        compressed_file = real_open(*arguments, **options)  # type: ignore[call-overload]  # passed on as given
+
+        def write_then_fail(_chunk: bytes) -> int:
+            compressed_file.flush()
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(compressed_file, "write", write_then_fail)
+        return compressed_file
+
+    monkeypatch.setattr(lzma, "open", open_a_file_that_fails_part_way)
+    with pytest.raises(OSError, match="No space left"):
+        finish_interrupted_recordings(tmp_path)
+    monkeypatch.undo()
+    assert plain_path.exists()
+    assert not plain_path.with_name(RECORDING_NAME + ".xz").exists()
+    finished = finish_interrupted_recordings(tmp_path)
+    assert snapshot_count_of(finished[0]) == 5
+    assert sorted(path.name for path in tmp_path.iterdir()) == [RECORDING_NAME + ".xz"]
+
+
+def test_a_half_compressed_recording_beside_its_plain_file_is_made_again_from_it(
+    tmp_path: Path,
+) -> None:
+    # What a kill during the compression left before recordings were compressed under another
+    # name first: a cut .xz under the final name, and the whole plain file.
+    plain_path = write_leftover(tmp_path)
+    compressed_path = plain_path.with_name(RECORDING_NAME + ".xz")
+    whole_compressed_bytes = lzma.compress(plain_path.read_bytes())
+    compressed_path.write_bytes(whole_compressed_bytes[: len(whole_compressed_bytes) // 2])
+    assert finish_interrupted_recordings(tmp_path) == [compressed_path]
+    assert not plain_path.exists()
+    assert snapshot_count_of(compressed_path) == 5
