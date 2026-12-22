@@ -621,6 +621,40 @@ async def test_the_callouts_keep_their_width_while_the_overview_is_wholly_below_
         assert boxes["callouts"][3] <= boxes["overview"][1]
 
 
+@pytest.mark.parametrize("height", [692, 720])
+@pytest.mark.parametrize("y_share", [0, 0.2, 0.4])
+async def test_large_callouts_beside_the_overview_do_not_wrap_off_the_screen(
+    tmp_path: Path, height: int, y_share: float
+) -> None:
+    # At 160% and a little left of their usual place, the callouts had 184 points beside the
+    # overview: one column higher than the window, whose top ran off the screen.
+    busiest = worst_case_state()
+    state = busiest.model_copy(
+        update={
+            "callouts": [
+                callout.model_copy(update={"text": LONGEST_CALLOUT_TEXT})
+                for callout in busiest.callouts
+            ],
+            "layout": OverlayLayout(
+                offsets={"callouts": WidgetOffset(x_share=-0.1, y_share=y_share)},
+                scales={"callouts": 1.6},
+            ),
+        }
+    )
+    async with open_pushed_page(tmp_path, 1280, height) as (page, _engine):
+        await page.emulate_media(reduced_motion="reduce")
+        await hold_details(page, is_held=True)
+        drawn = []
+        for _ in range(3):
+            await push_state(page, state)
+            drawn.append((await widget_boxes(page))["callouts"])
+        left, top, right, bottom = drawn[0]
+        # They are moved into the window by whole points.
+        assert left > -1 and top > -1
+        assert right < 1281 and bottom < height + 1
+        assert drawn == [drawn[0]] * 3
+
+
 async def test_the_callouts_keep_their_width_at_the_right_edge_beside_the_overview(
     tmp_path: Path,
 ) -> None:

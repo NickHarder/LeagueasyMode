@@ -38,7 +38,7 @@ from leagueasymode.inference.wards import WardTracker
 from leagueasymode.inference.you import YouTracker
 from leagueasymode.league_client import LeagueClient
 from leagueasymode.overlay_state import OverlayState, RankedStanding
-from leagueasymode.patch_data import CatalogItem, ItemCatalog
+from leagueasymode.patch_data import ITEMS_PATH, CatalogItem, ItemCatalog
 from leagueasymode.player_intel import (
     GamePlayerRecord,
     PlayerRecord,
@@ -190,8 +190,13 @@ async def test_in_one_for_all_the_players_are_asked_about_once_and_nobody_has_a_
         session_request_count += request.path == "/lol-gameflow/v1/session"
         return await handler(request)
 
+    async def items_route(_request: web.Request) -> web.Response:
+        return web.json_response([{"id": 1036, "name": "Long Sword", "priceTotal": 350}])
+
     client_application = fake_league_client([], set(), players=one_for_all)
     client_application.middlewares.append(count_the_sessions)
+    # With the items given too, there is nothing left to ask again for.
+    client_application.router.add_get(ITEMS_PATH, items_route)
     async with serve(client_application) as client_url, aiohttp.ClientSession() as session:
 
         async def connect_to_client() -> LeagueClient:

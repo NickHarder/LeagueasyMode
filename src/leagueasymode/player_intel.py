@@ -5,7 +5,8 @@ any of them: their ranked stats and their recent match history. It asks Riot wit
 so no developer key is involved. To stay gentle on the client and on Riot, each player is asked
 about once a game, one request at a time with a pause between. A player met again in a later game
 is asked about again, since that game's result, at the least, is new. A player the client will not
-answer for is left out of this game and asked again at the next.
+answer for is left out; when it answers for nobody, each is asked about once more, and then not
+again until the next game.
 
 The shapes read here are the client's as other tools describe them; the recorder keeps each answer
 so the first recorded game confirms them.
@@ -46,9 +47,11 @@ PLAYER_LOOKUP_PATH_PREFIXES: Final = (
     GAME_TIMELINE_PATH_PREFIX,
 )
 DEFAULT_PAUSE_SECONDS: Final = 0.25
-# The wait before a client that gave no record of any player is asked again: long enough that one
-# that refuses all twenty questions about ten players is asked less often than one that answers.
+# The wait before a client that gave no record of any player is asked again.
 DEFAULT_RETRY_SECONDS: Final = 20.0
+# How many times a player is asked about in one game, at most. The client passes these questions on
+# to Riot: one that refuses them all is asked 40, fewer than the 70 or so of a game it answers.
+MOST_TRIES_PER_PLAYER: Final = 2
 # Solo queue first: its rank is the one a player is known by.
 RANKED_QUEUES: Final[tuple[tuple[str, Literal["solo", "flex"]], ...]] = (
     ("RANKED_SOLO_5x5", "solo"),
@@ -538,6 +541,7 @@ async def load_player_records(
     cache: dict[str, PlayerRecord],
     pause_seconds: float = DEFAULT_PAUSE_SECONDS,
     rules: LookupRules = LOOKUP_RULES,
+    refusal_counts: Counter[str] | None = None,
 ) -> PlayerRecords:
     """Return the record of each player in the game in progress, asking only for those not known.
 
@@ -546,6 +550,9 @@ async def load_player_records(
         cache: Records already known, by PUUID, as of this game; new ones are added to it.
         pause_seconds: The pause after each request.
         rules: What the lookups read.
+        refusal_counts: How many times this game the client has not answered for each player, by
+            PUUID, which is added to; one at `MOST_TRIES_PER_PLAYER` is not asked about. None to
+            ask about everyone.
 
     Returns:
         Each player's record by team and champion, but for those on a champion their team has
@@ -556,12 +563,15 @@ async def load_player_records(
         return {}
     players = _players_in_game(session_payload, await client.get_json(CHAMPION_SUMMARY_PATH))
     queue_id = _queue_id_of(session_payload)
+    refusals: Counter[str] = refusal_counts if refusal_counts is not None else Counter()
     records: PlayerRecords = {}
     for key, player in players:
-        record = cache.get(player.puuid) or await _look_up(
-            client, player.puuid, pause_seconds, rules
-        )
+        known_record = cache.get(player.puuid)
+        if known_record is None and refusals[player.puuid] >= MOST_TRIES_PER_PLAYER:
+            continue
+        record = known_record or await _look_up(client, player.puuid, pause_seconds, rules)
         if record is None:
+            refusals[player.puuid] += 1
             continue
         cache[player.puuid] = record
         records[key] = GamePlayerRecord(player.champion_id, record, queue_id)
@@ -710,7 +720,7 @@ async def _look_up(
     history_payload = await client.get_json(MATCH_HISTORY_PATH_TEMPLATE.format(puuid=puuid))
     await asyncio.sleep(pause_seconds)
     if ranked_payload is None and history_payload is None:
-        logger.info("the League client did not answer for one player; asking again next game")
+        logger.info("the League client did not answer for one player")
         return None
     timeline_payloads: dict[str, JsonValue | None] = {}
     for timeline_path in timeline_paths(recent_games_of(history_payload, puuid), rules):

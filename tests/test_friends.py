@@ -1,12 +1,14 @@
 """The friends list (phase 11.5): kept, changed from the settings page, and marked in a game."""
 
 import dataclasses
+import json
+import logging
 from pathlib import Path
 from typing import Final
 
 import aiohttp
 import pytest
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 
 from game_payloads import DEFAULT_PLAYERS, all_game_data
 from leagueasymode.engine import OverlayEngine, compute_overlay_state
@@ -46,6 +48,49 @@ def test_the_list_is_kept_between_runs(tmp_path: Path) -> None:
     assert load_friends(friends_path) == FriendsList(riot_ids=("Zed Main#NA1",))
     friends_path.write_text("not json")
     assert load_friends(friends_path) == FriendsList()
+
+
+@pytest.mark.parametrize(
+    "file_document",
+    [
+        {"riot_ids": ["Zed Main#NA1", "Lux Enjoyer#EUW"], "nicknames": {"Zed Main#NA1": "Z"}},
+        {"riot_ids": ["Zed Main#NA1", "ab#TOOLONG", " Lux Enjoyer#EUW ", 7]},
+    ],
+    ids=["a name a newer build wrote", "a Riot ID this build refuses"],
+)
+async def test_what_this_build_does_not_take_costs_no_other_friend(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, file_document: JsonValue
+) -> None:
+    friends_path = tmp_path / "friends.json"
+    friends_path.write_text(json.dumps(file_document))
+    with caplog.at_level(logging.WARNING):
+        friends = load_friends(friends_path)
+    assert friends == FriendsList(riot_ids=("Zed Main#NA1", "Lux Enjoyer#EUW"))
+    assert "left out" in caplog.text
+    # The log goes into problem reports, and a friend's name does not.
+    assert "Zed" not in caplog.text and "TOOLONG" not in caplog.text
+    # One more friend, added on the settings page, joins them in the file.
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None),
+            poll_interval_seconds=1,
+            friends=friends,
+        )
+        application = create_overlay_application(engine, friends_path=friends_path)
+        async with (
+            serve(application) as overlay_url,
+            session.put(
+                overlay_url + "/friends",
+                json={"riot_ids": [*friends.riot_ids, "Jinx Fan#EUNE"]},
+                headers=FRIENDS_HEADERS,
+            ) as saved_response,
+        ):
+            assert saved_response.status == 200
+    assert load_friends(friends_path).riot_ids == (
+        "Zed Main#NA1",
+        "Lux Enjoyer#EUW",
+        "Jinx Fan#EUNE",
+    )
 
 
 def test_the_overlay_marks_the_friends_in_the_game() -> None:

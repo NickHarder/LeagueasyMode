@@ -513,7 +513,9 @@ function shareRows(firstBox: DOMRect, secondBox: DOMRect): boolean {
  * or below it stay as wide as their text. The room is measured, for how wide both are depends on
  * the font the computer has. It is measured from the callouts' kept place and at their full width,
  * for where they are shown and how high they are depend on their width: a width worked out from
- * those changes with each drawing. Called as the widgets are drawn.
+ * those changes with each drawing. Callouts that would wrap into a column higher than the window,
+ * as large ones do in little room, stay as wide as their text: over the overview they can be read,
+ * past the window's top they cannot. Called as the widgets are drawn.
  */
 export function keepCalloutsBesideOverview(): void {
   const callouts = document.getElementById(WIDGET_ELEMENT_IDS.callouts);
@@ -542,6 +544,10 @@ export function keepCalloutsBesideOverview(): void {
   // In the callouts' own points, which their size on the overlay then scales.
   const widest = Math.floor(room / (currentScales.callouts ?? USUAL_SCALE));
   callouts.style.setProperty("--callout-max-width", `${String(widest)}px`);
+  const wrappedBox = unshiftedBox("callouts");
+  if (wrappedBox !== null && wrappedBox.height > window.innerHeight) {
+    callouts.style.removeProperty("--callout-max-width");
+  }
 }
 
 /** Put every widget back; the minimap layer's fit and the opacity, which are no widget's place, stay. */

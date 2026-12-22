@@ -11,6 +11,7 @@ import datetime
 from pathlib import Path
 from typing import Final
 
+import pytest
 from pydantic import JsonValue
 
 from data_dragon_fixtures import fixture_patch_stats
@@ -207,6 +208,30 @@ def test_a_named_player_first_seen_mid_game_as_themselves_stays_so_through_their
     for start_seconds, form in ((610.0, "Garen"), (640.0, "Ahri"), (670.0, "Garen")):
         shown.extend((start_seconds + step, form) for step in (0.0, 12.0, 24.0))
         shown.append((start_seconds + 25.0, "Viego"))
+    assert {alias for _, alias in aliases_shown(shown)} == {"Viego"}
+
+
+@pytest.mark.parametrize("disguise", ["Caitlyn", "Red_Minion_Wizard"])
+def test_a_named_neeko_first_seen_mid_game_as_herself_stays_so_in_a_long_disguise(
+    disguise: str,
+) -> None:
+    # As her teammate Caitlyn, or as a minion, for as long as nothing breaks it.
+    shown = [
+        (600.0, "Neeko"),
+        *((610.0 + step, disguise) for step in range(0, 90, 2)),
+        (700.0, "Neeko"),
+    ]
+    assert {alias for _, alias in aliases_shown(shown)} == {"Neeko"}
+
+
+def test_time_in_which_the_game_did_not_answer_does_not_make_a_form_a_champion() -> None:
+    # Two short possessions of one champion, before and after the game was silent for 45 seconds.
+    shown = [
+        (600.0, "Viego"),
+        *((620.0 + step, "Garen") for step in range(5)),
+        *((670.0 + step, "Garen") for step in range(5)),
+        (675.0, "Viego"),
+    ]
     assert {alias for _, alias in aliases_shown(shown)} == {"Viego"}
 
 

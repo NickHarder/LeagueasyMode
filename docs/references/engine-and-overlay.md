@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T08:14:33Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T08:53:37Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -68,6 +68,8 @@ sources:
     resource: ../../src/leagueasymode/game_summary.py
   - id: preferences
     resource: ../../src/leagueasymode/preferences.py
+  - id: choices-file
+    resource: ../../src/leagueasymode/choices_file.py
   - id: overlay-state
     resource: ../../src/leagueasymode/overlay_state.py
   - id: overlay-server
@@ -152,7 +154,7 @@ game API ─▶ GameApiClient ─▶ GameSnapshot ─▶ estimators ─▶ Overl
 | Early leads in lane (phase 9.4) | exact average of past games: restates their recent games' timelines | each player's creep score (minions and monsters) and total gold at 10:00 in the timelines of their newest five games (the frame nearest 10:00, within 0:30), averaged over those in this game's position, or over all of them while the position is a guess. The row adds "10:00 76 CS 3.4k". Until 10:00 the You panel names the enemy in your role with their numbers, beside your creep score a minute times ten: "Zed at 10:00 ~76 CS 3.4k · you ~72"; not when your role or theirs is a guess[^player-intel] |
 | Marked cooldowns (phase 3.2) | estimate | the player marks an enemy's spell from the macOS app (an enemy in role order, then Flash, their other summoner spell, or their ultimate); the timer starts at the game time of the mark and lasts the patch's cooldown, the ultimate's at the rank the enemy's level gives (6, 11, 16), times 100 / (100 + haste), with the ability and summoner spell haste their items' descriptions state. Runes and other haste are not known, so a spell may be back sooner. A callout says when it is back; a new game clears them[^cooldowns] |
 | Ultimate rank | exact from the level, for an ultimate ranked the usual way | each enemy's row shows their ultimate's rank beside their name: "R1" to "R3" from level 6, 11 and 16, "no R" before 6; an ultimate with four ranks (Karma, Jayce, Elise, Nidalee) is learned at 1 and ranks up at 6, 11 and 16. How many ranks it has is the patch's files'; one ranked another way, like a basic ability, shows none. A marked ultimate's timer takes the same rank (`inference/cooldowns.py`). "Count the ultimates learned" in Settings, off unless turned on, adds to each team's heading in the Tab overview how many have theirs ("Your team · 4 ults learned"): learned, not ready, which is not known |
-| Suggestions (phase 3.3) | a rule over the facts above; first-draft wording | callouts that name an action, made once when their facts line up, never from the first state seen: an objective up or spawning within 0:30 while more enemies than allies are dead for at least 0:20 ("Baron up, 2 enemies down for 0:40: take it"); their jungler dead for at least 0:20 ("take Dragon" when one is up or within a minute, else "invade or push"); a Flash or ultimate just marked ("punish it", "fight now"); a Baron or Elder buff just taken, by who holds it ("group and push", "group and defend", "force a fight", "avoid fights"). Text only[^suggestions] |
+| Suggestions (phase 3.3) | a rule over the facts above; first-draft wording | callouts that name an action, made once when their facts line up, never from the first state seen, and from the first after a silence only for a Baron or Elder buff with 2:00 or more left: an objective up or spawning within 0:30 while more enemies than allies are dead for at least 0:20 ("Baron up, 2 enemies down for 0:40: take it"); their jungler dead for at least 0:20 ("take Dragon" when one is up or within a minute, else "invade or push"); a Flash or ultimate just marked ("punish it", "fight now"); a Baron or Elder buff just taken, by who holds it ("group and push", "group and defend", "force a fight", "avoid fights"). Text only[^suggestions] |
 | Hidden gold (estimator 3, phase 3.5) | exact for the player on this machine (`activePlayer.currentGold`); an estimate with a band for the others | an income model: 500 to start; passive gold of 2.1 a second from 1:30, 2.3 from 15:00, 2.6 from 25:00 (patch 26.16); each creep at the rate of when it died, about 18.5 gold a lane creep before 15:00, 20.1 to 25:00 and 23.9 after (melee 19, ranged 14, cannons by wave), 22 a point of a jungler's (one with Smite) creep score, unconfirmed; a kill 300 gold up to level 6 and 10 more a level to 420, plus a bounty of a third of the victim's kill and assist gold since their last death less 100 (up to 700, unconfirmed), and half the base shared by the assisters (patch 25.9); turrets 50/25/25 to each of the destroying team and 250/425/375 shared by the champions the feed credits (outer, inner, inhibitor), an inhibitor 50 shared, Baron 300 each, all unconfirmed; the support item's quest at 0.75 gold a second within its stage (World Atlas below 400, Runic Compass below 1200), pinned when it reaches the next. A filter corrects it: total gold is a normal estimate carried forward by that income and widened by how unsure each kind is (12% of creep gold, 25% of kill gold, 30% of objective and quest gold, and 0.15 gold a second unseen, turret plates among it); it is never below what the inventory cost plus what was drunk, placed or lost on a sale (30%); a shopping trip of at least 300 gold, over once nothing is bought for 5 seconds, is a measurement of the inventory's cost plus 300 ± 175 left in hand, weighed against the model as a Kalman filter weighs one. Gold per creep is tuned for your kind (lane or jungle) by the gold your own creeps must have paid, weighed 1 per 1000 of it against the model's 1, between 0.75 and 1.33. The band is meant to hold the truth 4 times in 5: 1.28 standard deviations, widened 1.7 times (`band_width_scale`), the 80th percentile of the error over the band on the owner's three Rift recordings of 2026-10-29 (35 player-minutes; it held 63% before, 83% after), provisional on so few games; each team's total is the sum, its band the bands in quadrature. A clock that runs back starts a new game[^gold] |
 | Hidden experience (estimator 4, phase 3.6) | an estimate for every player, yours included: the game gives levels, not experience | a level takes 280 experience at 2 and 100 more at each level after (18,360 by 18). A level-up seen pins a player's experience at what the level takes; between level-ups it grows at their own rate while they are alive, never leaving the level the scoreboard gives. Each level-up seen after another measures a rate (the experience between them over the time alive between them), weighed 0.6 against the rate before. Until one is seen, a prior by role from 1:30: 8.5 a second for a solo laner, 6 for a duo laner, 8 for a jungler, a first guess. A player first seen above level 1 is at the prior's estimate when it falls inside their level, else halfway through it, with the spread of a value anywhere in the level. The band adds 30% of the prior's growth (20% of a measured rate's), widened 2.55 times (`band_width_scale`), the 80th percentile of the error over the band on the owner's three Rift recordings of 2026-10-29 (56 player-minutes; it held 43% before, 73% after), provisional on so few games; a power level's time (6, 11, 16) starts when a dead player respawns. Kill experience and time in base are in the measured rate, on average. A callout "Zed hits 6 in ~0:15" comes when an enemy is estimated within 0:20 of 6, 11 or 16 and that time is sure to within 0:20[^experience] |
 | Build path (estimator 5, phase 3.8) | estimate | every finished Summoner's Rift item in the store a player does not own is a candidate, unless it is boots, for another champion, or made by an ally. Each scores 3 × the share of its price the components held already pay (walking its recipe down: a component held counts at its price, one not held is looked into), plus 2 × the share of the player's recent games on this champion that ended with it (half the share over their other games when they have none on it), plus 1 × how many of its stat categories suit the champion's main class (0.7) and second (0.3), from Data Dragon's tags; the weights and the class's categories are a first guess. The best is the next item, its likelihood its share of exp(3 × score) over all. What is left to pay is its price less the components held toward it; the gold estimate gives the chance they hold that much now and, at their income so far, when they will. A callout says when an enemy becomes likely (75%) to afford it ("Caitlyn can likely buy Infinity Edge"): their next trip to base brings it[^build-path] |
@@ -230,19 +232,23 @@ and champion, and asks the client for each player's ranked stats
 (`/lol-match-history/v1/products/lol/<puuid>/matches`), then the timelines
 (`/lol-match-history/v1/game-timelines/<gameId>`) of each player's newest five games and, for a
 likely jungler, of up to five of their recent jungle games, the same games for the most part. That
-is about 70 requests a game at most. The client asks Riot with its own session, so no developer key
-is involved; at the usual pause of a quarter of a second, even a developer key's limits (20 a
-second, 100 in two minutes) would hold. Each player is asked about once a game, one request at a
-time; one met again in a later game is asked about again, since their rank, record and streak have
-moved since. While a game is recorded too, that costs the client no request: the recorder asks about
-every player of every game, and the two share the answers for three minutes. A player the client
-does not answer for is asked again at the next game. The answers are matched to the scoreboard by
+is about 70 requests a game from a client that answers. The client asks Riot with its own session,
+so no developer key is involved; at the usual pause of a quarter of a second, those 70 would fit even
+a developer key's limits (20 a second, 100 in two minutes). Each player is asked about once a game,
+one request at a time; one met again in a later game is asked about again, since their rank, record
+and streak have moved since. While a game is recorded too, that costs the client no request: the
+recorder asks about every player of every game, and the two share the answers for three minutes. A
+player the client does not answer for goes without; when it answers for nobody, each is asked about
+once more after 20 seconds, and then not again in that game. So a client that refuses every question
+is asked 40 about the players, and one that answers the second time about 90; the recorder adds 20,
+since an answer that did not come is not shared. The answers are matched to the scoreboard by
 team and champion, through the champion summary's aliases. The last game's players are forgotten as
 soon as a new game starts, and lookups still running for them are stopped, so that the new game's
-start at once. While the client gives no record at all, as when it lists no game yet, it is found
-and asked again every 20 seconds for as long as the game answers; the records a game has already
-stay on screen meanwhile, as after a reconnect. The shapes read are the client's as other tools
-describe them, and the recorded games hold real answers in them, for the other players
+start at once. While the client is not found or lists no game yet, it is asked again which game it
+is in every 20 seconds, for as long as the game answers, and so it is for the patch's items while
+it has not given them, so that one that comes late gives both; the records a game has already stay
+on screen meanwhile, as after a reconnect. The shapes read are the client's as other tools describe
+them, and the recorded games hold real answers in them, for the other players
 too.[^player-intel]
 
 # The local server
@@ -289,7 +295,8 @@ elsewhere cannot send; the engine sends it with its next state, so the overlay c
 and keeps it in `preferences.json` in the application's directory (`LEAGUEASYMODE_PREFERENCES`
 moves it). A file that cannot be read leaves everything showing; a name this build does not know, as
 after going back to an older one, or a value it refuses costs that preference alone, with a line in
-the log.[^preferences]
+the log.[^preferences] What was left out so stays in the file when a change is saved, so that a newer
+build finds it again; the same holds for the layout, the friends list and Claude's take below.[^choices-file]
 
 Where the player moved the widgets (the macOS app's "Edit layout") travels the same way: each
 movable widget's offset from its usual place, as shares of the overlay's width and height, sent
@@ -303,7 +310,8 @@ with the layout it kept, which the sliders then show.
 The owner's friends list (phase 11.5) is kept apart from both: their Riot IDs, written on the
 settings page one a line and saved with `PUT /friends` (header `X-LeagueasyMode-Request:
 friends`), are kept in `friends.json` (`LEAGUEASYMODE_FRIENDS` moves it), at most 50, each checked
-as name#tag. They never travel with the state: each player card carries only `is_friend`, matched
+as name#tag. One in the file that is refused, or a field this build does not know, costs no other
+friend.[^choices-file] They never travel with the state: each player card carries only `is_friend`, matched
 against the scoreboard's Riot ID in any case, and an enemy who is a friend has a ★ on the enemy
 strip. After the game the case's players are marked the same way, from the Riot IDs in the game's
 details, and the post-game window's chips show the ★.
@@ -339,7 +347,8 @@ Claude's take (phase 11.8, `roast/claude_take.py`) rewords the lines ⌃⌥C cop
 closing line, each moment and each team call) with the `claude` command on the Mac, in print mode,
 with the owner's own login and the style set on the settings page (`claude-take.json`,
 `LEAGUEASYMODE_CLAUDE_TAKE`; the command is looked for on PATH and where it is usually installed,
-or named by `LEAGUEASYMODE_CLAUDE_COMMAND`). It is off until turned on. Every number and champion's
+or named by `LEAGUEASYMODE_CLAUDE_COMMAND`). It is off until turned on, and while its file holds a
+value this build refuses; a field it does not know costs that field alone. Every number and champion's
 name in the line becomes a slot before it is sent, so only the wording and the style leave the Mac;
 the answer must keep each slot once, add no digit and no capitalised name mid-sentence, be one line
 within the chat limit, and pass the safety floor and the moderation list (LDNOOBW's English list,
@@ -387,7 +396,8 @@ fifteen parts, each the rules of the code it tunes, with the hand-set value as t
   0:30, an objective a minute away, scouting before 1:30, a jungler's habit at 70% of at least two
   games, the 4:00 habit from 2:45 to 3:30);
 - `suggestions`: how long one shows, and its windows (an objective within 0:30, a window of at
-  least 0:20, an objective within a minute while their jungler is down);
+  least 0:20, an objective within a minute while their jungler is down, a Baron or Elder buff with
+  2:00 left after a silence of the game);
 - `intel`: what makes a usual position (60% of five games), a main (three games) and a one-trick
   (70% of eight);
 - `lookups`: how many of each player's newest games have their timelines read for 10:00 (five),
@@ -583,6 +593,7 @@ Chromium against a replay (Chromium from `uv run playwright install chromium`, o
 [^problem-report]: `src/leagueasymode/problem_report.py`
 [^game-summary]: `src/leagueasymode/game_summary.py`
 [^preferences]: `src/leagueasymode/preferences.py`
+[^choices-file]: `src/leagueasymode/choices_file.py`
 [^engine-status]: `src/leagueasymode/engine_status.py`
 [^tuning]: `src/leagueasymode/tuning.py`
 [^jungle-starts]: `src/leagueasymode/jungle_starts.py`

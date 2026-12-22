@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Final, Self
@@ -70,6 +71,7 @@ from leagueasymode.player_forms import (
 from leagueasymode.player_intel import (
     DEFAULT_PAUSE_SECONDS,
     DEFAULT_RETRY_SECONDS,
+    MOST_TRIES_PER_PLAYER,
     PlayerRecord,
     PlayerRecords,
     jungle_starts_of,
@@ -498,6 +500,8 @@ class OverlayEngine:
         self._player_records: PlayerRecords | None = None
         # Every player looked up in this game, by PUUID, so that none is asked about twice in it.
         self._record_cache: Final[dict[str, PlayerRecord]] = {}
+        # How many times this game the client has not answered for each player, by PUUID.
+        self._refusal_counts: Final[Counter[str]] = Counter()
         self._game_data_task: asyncio.Task[None] | None = None
         # The last answer of the game, which a mark is read against.
         self._last_snapshot: GameSnapshot | None = None
@@ -796,6 +800,7 @@ class OverlayEngine:
             self._game_data_task = None
         self._player_records = None
         self._record_cache.clear()
+        self._refusal_counts.clear()
         self._cooldown_timers = []
         self._callouts.forget_the_game()
         self._moments.forget_the_game()
@@ -844,9 +849,12 @@ class OverlayEngine:
             else None
         )
         self._note_the_client(client, item_count, game_version)
+        has_items = item_count is not None
         await asyncio.gather(
             self._load_safely(lambda: self._load_the_patch_stats(game_version)),
-            self._load_safely(lambda: self._load_the_player_records(client)),
+            self._load_safely(
+                lambda: self._ask_the_client_until_it_answers(client, has_items=has_items)
+            ),
         )
 
     async def _load_the_patch_stats(self, game_version: str | None) -> None:
@@ -882,25 +890,63 @@ class OverlayEngine:
             f"{len(patch_stats.items_by_id)} items{growth_text}",
         )
 
-    async def _load_the_player_records(self, client: LeagueClient | None) -> None:
-        """Ask the League client about each player in the game, until it has answered about one.
+    async def _ask_the_client_until_it_answers(
+        self, client: LeagueClient | None, *, has_items: bool
+    ) -> None:
+        """Ask the League client about each player in the game, and for the items it has not given.
 
         One question it leaves unanswered, that of the game it is in, leaves every player without
-        a record. So it is found and asked again after a wait, for as long as the game answers.
+        a record. So it is found and asked again after a wait, for as long as the game answers:
+        which game it is in, and for the items, so that a client that comes late gives both. One
+        that says who plays and answers for none of them is asked about each once more only, since
+        those questions go on to Riot.
 
         Args:
             client: The League client, or None when it is not running.
+            has_items: Whether it has answered for this game's item catalog.
         """
         if self.connect_to_client is None:
             self.status.set_part("players", "off", "Not looked up in this run")
             return
         await self._ask_about_the_players(client)
-        # In One for All it answers about everyone, and no record can be given to anyone.
-        while not self._player_records and not self._record_cache:
+        is_asking_for_items = not has_items
+        is_asking_about_players = self._is_worth_asking_about_the_players_again()
+        while is_asking_for_items or is_asking_about_players:
             await asyncio.sleep(self.intel_retry_seconds)
             if not self._current_state.is_game_running:
                 return
-            await self._ask_about_the_players(await self.connect_to_client())
+            found_client = await self.connect_to_client()
+            if is_asking_for_items and found_client is not None:
+                is_asking_for_items = not await self._load_the_late_items(found_client)
+            if is_asking_about_players:
+                await self._ask_about_the_players(found_client)
+                is_asking_about_players = self._is_worth_asking_about_the_players_again()
+
+    def _is_worth_asking_about_the_players_again(self) -> bool:
+        """Return whether the client may still answer about a player, when it has about none.
+
+        In One for All it answers about everyone, and no record can be given to anyone: that is
+        an answer too, and the end of asking.
+
+        Returns:
+            Whether it may.
+        """
+        return (
+            not self._player_records
+            and not self._record_cache
+            and not self._has_given_up_on_the_players()
+        )
+
+    def _has_given_up_on_the_players(self) -> bool:
+        """Return whether the client has left each player it listed unanswered too often.
+
+        Returns:
+            Whether nobody is left to ask about in this game; False while it has listed nobody.
+        """
+        return bool(self._refusal_counts) and all(
+            refusal_count >= MOST_TRIES_PER_PLAYER
+            for refusal_count in self._refusal_counts.values()
+        )
 
     async def _ask_about_the_players(self, client: LeagueClient | None) -> None:
         """Ask the League client about each player in the game once, and keep what it knows.
@@ -913,7 +959,11 @@ class OverlayEngine:
         """
         player_records = (
             await load_player_records(
-                client, self._record_cache, self.intel_pause_seconds, self.tuning.lookups
+                client,
+                self._record_cache,
+                self.intel_pause_seconds,
+                self.tuning.lookups,
+                self._refusal_counts,
             )
             if client is not None
             else {}
@@ -939,13 +989,33 @@ class OverlayEngine:
                 "champion with a teammate, and the League client does not say who is who",
             )
         elif not self._player_records:
-            self.status.set_part(
-                "players",
-                "problem",
-                "Not looked up: the League client was not found"
-                if client is None
-                else "Not looked up yet: the League client gave no record of this game's players",
-            )
+            if client is None:
+                problem_text = "Not looked up: the League client was not found"
+            elif self._has_given_up_on_the_players():
+                problem_text = (
+                    "Not looked up: the League client answered no question about the players"
+                )
+            else:
+                problem_text = (
+                    "Not looked up yet: the League client gave no record of this game's players"
+                )
+            self.status.set_part("players", "problem", problem_text)
+
+    async def _load_the_late_items(self, client: LeagueClient) -> bool:
+        """Ask again for the item catalog a client had not given when the game started.
+
+        Args:
+            client: The League client.
+
+        Returns:
+            Whether it has answered now.
+        """
+        item_count = await self._load_the_item_catalog(client)
+        if item_count is None:
+            return False
+        game_version = game_version_of(await client.get_json(GAME_VERSION_PATH))
+        self._note_the_client(client, item_count, game_version)
+        return True
 
     async def _load_the_item_catalog(self, client: LeagueClient) -> int | None:
         """Ask the League client for the item catalog, and keep it when it has items.
@@ -954,12 +1024,14 @@ class OverlayEngine:
             client: The League client.
 
         Returns:
-            How many items it has, or None when the client gave none.
+            How many items it has, none when it cannot be read; None when the client gave none.
         """
         items_payload = await client.get_json(ITEMS_PATH)
-        catalog = ItemCatalog.from_client_items(items_payload) if items_payload else None
-        if catalog is None or not catalog.items_by_id:
+        if not items_payload:
             return None
+        catalog = ItemCatalog.from_client_items(items_payload)
+        if not catalog.items_by_id:
+            return 0
         self._item_catalog = catalog
         logger.info("loaded the item catalog: %d items", len(catalog.items_by_id))
         return len(catalog.items_by_id)
@@ -971,7 +1043,8 @@ class OverlayEngine:
 
         Args:
             client: The client, or None when it was not found.
-            item_count: How many items its catalog has, or None when it gave none.
+            item_count: How many items its catalog has; none when it cannot be read, None when
+                the client gave none.
             game_version: The game's version it gave, or None.
         """
         if self.connect_to_client is None:
@@ -982,7 +1055,7 @@ class OverlayEngine:
                 "problem",
                 "Not found when the game started: no lockfile, and no LeagueClientUx process",
             )
-        elif item_count is None:
+        elif not item_count:
             self.status.set_part(
                 "client",
                 "problem",
