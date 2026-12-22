@@ -1,7 +1,10 @@
 import asyncio
+import json
+import logging
 from pathlib import Path
 
 import aiohttp
+import pytest
 from aiohttp import web
 from pydantic import JsonValue
 
@@ -55,6 +58,37 @@ def test_a_preference_added_later_takes_its_default(tmp_path: Path) -> None:
     preferences = load_preferences(preferences_path)
     assert not preferences.show_win_chance
     assert preferences.show_minimap
+
+
+def test_a_name_this_build_does_not_know_costs_that_name_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A file kept by a newer build, after going back to this one.
+    preferences_path = tmp_path / "preferences.json"
+    chosen = OverlayPreferences(show_experimental_estimates=True, show_win_chance=False)
+    preferences_path.write_text(json.dumps({**chosen.model_dump(), "show_wards_in_3d": True}))
+    with caplog.at_level(logging.WARNING):
+        assert load_preferences(preferences_path) == chosen
+    assert "show_wards_in_3d" in caplog.text
+
+
+def test_a_refused_preference_takes_its_default_and_the_rest_stand(tmp_path: Path) -> None:
+    preferences_path = tmp_path / "preferences.json"
+    preferences_path.write_text(
+        '{"show_minimap": "maybe", "show_win_chance": false, "speak_callouts": null}'
+    )
+    assert load_preferences(preferences_path) == OverlayPreferences(show_win_chance=False)
+
+
+@pytest.mark.parametrize("file_text", ["[]", "null", '"show_minimap"', "7", ""])
+def test_a_file_that_holds_no_preferences_leaves_everything_showing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, file_text: str
+) -> None:
+    preferences_path = tmp_path / "preferences.json"
+    preferences_path.write_text(file_text)
+    with caplog.at_level(logging.WARNING):
+        assert load_preferences(preferences_path) == OverlayPreferences()
+    assert "could not read" in caplog.text
 
 
 async def put_preferences(

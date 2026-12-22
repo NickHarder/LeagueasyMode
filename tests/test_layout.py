@@ -1,9 +1,12 @@
 """Moving the widgets (phase 8.3): where the player put each one, kept between runs."""
 
 import asyncio
+import json
+import logging
 from pathlib import Path
 
 import aiohttp
+import pytest
 from pydantic import JsonValue, ValidationError
 
 from leagueasymode.config import Settings
@@ -33,6 +36,44 @@ def test_a_file_that_cannot_be_read_puts_every_widget_back(tmp_path: Path) -> No
     layout_path = tmp_path / "layout.json"
     layout_path.write_text('{"offsets": {"minimap": {"x_share": 0.1, "y_share": 0.1}}}')
     assert load_layout(layout_path) == OverlayLayout()
+
+
+def test_what_this_build_does_not_take_in_a_layout_costs_that_choice_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Kept by a newer build with more widgets and choices, or written by hand.
+    layout_path = tmp_path / "layout.json"
+    layout_path.write_text(
+        json.dumps(
+            {
+                "offsets": {
+                    "enemy_strip": {"x_share": -0.25, "y_share": 0.1},
+                    "ward_counter": {"x_share": 0.1, "y_share": 0.1},
+                    "you_panel": {"x_share": 7.0, "y_share": 0.1},
+                    "callouts": {"x_share": 0.1},
+                    "overview": {"x_share": 0.1, "y_share": 0.2, "z_share": 0.3},
+                },
+                "scales": {"enemy_strip": 1.3, "callouts": 9.0, "ward_counter": 1.0},
+                "minimap_fit": {"scale": 1.1, "x_share": 0.5, "rotation": 0.0},
+                "opacity": 0.0,
+                "hidden": ["ward_counter", "you_panel", "minimap", "callouts"],
+                "theme": {"name": "dark"},
+            }
+        )
+    )
+    with caplog.at_level(logging.WARNING):
+        layout = load_layout(layout_path)
+    assert layout == OverlayLayout(
+        offsets={
+            "enemy_strip": WidgetOffset(x_share=-0.25, y_share=0.1),
+            "overview": WidgetOffset(x_share=0.1, y_share=0.2),
+        },
+        scales={"enemy_strip": 1.3},
+        minimap_fit=MinimapFit(scale=1.1),
+        hidden=["you_panel", "callouts"],
+    )
+    for left_out in ("offsets.ward_counter", "offsets.you_panel", "scales.callouts", "theme"):
+        assert left_out in caplog.text
 
 
 def test_a_size_is_kept_beside_the_place(tmp_path: Path) -> None:

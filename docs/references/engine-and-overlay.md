@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T07:09:12Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T07:10:42Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -263,13 +263,16 @@ always show. A change is sent
 with `PUT /preferences`, only with the header `X-LeagueasyMode-Request: preferences`, which a page
 elsewhere cannot send; the engine sends it with its next state, so the overlay changes at once,
 and keeps it in `preferences.json` in the application's directory (`LEAGUEASYMODE_PREFERENCES`
-moves it). A file that cannot be read leaves everything showing.[^preferences]
+moves it). A file that cannot be read leaves everything showing; a name this build does not know, as
+after going back to an older one, or a value it refuses costs that preference alone, with a line in
+the log.[^preferences]
 
 Where the player moved the widgets (the macOS app's "Edit layout") travels the same way: each
 movable widget's offset from its usual place, as shares of the overlay's width and height, sent
 with `PUT /layout` only with the header `X-LeagueasyMode-Request: layout`, sent back with every
 state, and kept in `layout.json` (`LEAGUEASYMODE_LAYOUT` moves it). A file that cannot be read
-puts every widget in its usual place. The server pulls back an offset past
+puts every widget in its usual place, and one widget or value this build does not take costs that
+one alone. The server pulls back an offset past
 every place a drag can reach, which only the sliders can send (`WIDGET_OFFSET_LIMITS`).
 
 The owner's friends list (phase 11.5) is kept apart from both: their Riot IDs, written on the
