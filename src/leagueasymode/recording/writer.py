@@ -1,9 +1,20 @@
-"""Write a recording a line at a time, and compress it when it is closed."""
+"""Write a recording a line at a time, and compress it when it is closed.
 
+A recording belongs to the process writing it: the writer holds an exclusive lock of the
+system's (`flock`) on the open plain file until the recording is compressed, and whatever
+finishes a leftover (`claimed_leftover`) must get that lock first. The system drops the lock
+when its holder dies, however it dies, so a crashed engine's recording is free at once and a
+live engine's never is, with no lock file to go stale and no age to guess from.
+"""
+
+import contextlib
 import datetime
+import fcntl
 import lzma
+import os
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Final, TextIO
+from typing import IO, Final, TextIO
 
 from pydantic import BaseModel, JsonValue
 
@@ -28,6 +39,48 @@ DEFAULT_KEYFRAME_INTERVAL_SECONDS: Final = 60.0
 XZ_PRESET: Final = 6
 
 
+class RecordingInUseError(Exception):
+    """Another live writer, in this process or another, holds the recording."""
+
+
+def _lock_if_free(recording_file: IO[str] | IO[bytes]) -> bool:
+    """Take the system's exclusive lock on an open recording, unless another open file holds it.
+
+    Args:
+        recording_file: The open plain recording.
+
+    Returns:
+        Whether the lock was taken; it is held until the file is closed or its process dies.
+    """
+    try:
+        fcntl.flock(recording_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def claimed_leftover(plain_path: Path) -> Iterator[bool]:
+    """Claim a plain recording found in the folder, to finish it, if no live writer holds it.
+
+    Args:
+        plain_path: The `.jsonl` recording.
+
+    Yields:
+        Whether the recording is the caller's to finish, and stays so inside the block: False
+        while a live process writes or compresses it, and when it is gone (its writer finished
+        it meanwhile).
+    """
+    try:
+        leftover_file = plain_path.open("rb")
+    except FileNotFoundError:
+        yield False
+        return
+    with leftover_file:
+        # A file its writer removed between the listing and the lock has no name any more.
+        yield _lock_if_free(leftover_file) and os.fstat(leftover_file.fileno()).st_nlink > 0
+
+
 class RecordingWriter:
     """Appends the lines of one recording to `<name>.jsonl`, flushing each one.
 
@@ -46,12 +99,16 @@ class RecordingWriter:
 
         Raises:
             ValueError: The path does not end in `.jsonl`.
+            RecordingInUseError: Another live writer holds the recording.
         """
         if not plain_path.name.endswith(PLAIN_SUFFIX):
             raise ValueError(f"a recording is written to a {PLAIN_SUFFIX} file: {plain_path}")
         self.plain_path: Final = plain_path
         self.keyframe_interval_seconds: Final = keyframe_interval_seconds
         self._file: Final[TextIO] = plain_path.open("a", encoding="utf-8")
+        if not _lock_if_free(self._file):
+            self._file.close()
+            raise RecordingInUseError(f"another writer holds the recording {plain_path.name}")
         self._has_started = False
         self._previous_payload: JsonValue = None
         self._last_keyframe_at_seconds: float | None = None
@@ -132,13 +189,17 @@ class RecordingWriter:
         """Close the file, compress it to `<name>.jsonl.xz`, and remove the plain file.
 
         The plain file is removed only after the compressed one is complete, so a crash while
-        compressing leaves the plain file to read.
+        compressing leaves the plain file to read. The file stays open, and so this writer's,
+        until then: an engine starting meanwhile must not compress it too.
 
         Returns:
             The compressed recording's path.
         """
-        self._file.close()
-        return compress_recording(self.plain_path)
+        self._file.flush()
+        try:
+            return compress_recording(self.plain_path)
+        finally:
+            self._file.close()
 
     def abandon(self) -> None:
         """Close the file and leave it uncompressed, as a crash would."""

@@ -43,7 +43,7 @@ from leagueasymode.recording.file_format import (
     PLAIN_SUFFIX,
     RecordingFormatError,
 )
-from leagueasymode.recording.writer import close_unfinished_recording
+from leagueasymode.recording.writer import claimed_leftover, close_unfinished_recording
 
 GITHUB_API_BASE_URL: Final = "https://api.github.com"
 # The owner's private repository for the games (2026-10-28).
@@ -129,7 +129,8 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
 
     A recording is written plain and compressed when it is closed; one a crash left plain is
     never closed. Its lines are kept as they are, the reader skipping a last one cut off part
-    way. Only call this while no recording is being written.
+    way. A recording a live engine holds, this one or another, is left alone
+    (`writer.claimed_leftover`): a second engine on the same folder cuts no game in two.
 
     Args:
         directory: The recordings' folder.
@@ -144,9 +145,13 @@ def finish_interrupted_recordings(directory: Path) -> list[Path]:
         compressed_path = plain_path.with_name(plain_path.name + ".xz")
         if compressed_path.exists():
             continue
-        with lzma.open(compressed_path, "wb") as compressed_file:
-            compressed_file.write(plain_path.read_bytes())
-        plain_path.unlink()
+        with claimed_leftover(plain_path) as is_claimed:
+            if not is_claimed:
+                logger.info("left %s alone: a running engine is writing it", plain_path.name)
+                continue
+            with lzma.open(compressed_path, "wb") as compressed_file:
+                compressed_file.write(plain_path.read_bytes())
+            plain_path.unlink()
         finished.append(compressed_path)
         logger.info("finished %s, which a stop of the engine had left open", plain_path.name)
     return finished
@@ -177,7 +182,9 @@ def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
 
     A recording stays open after its game until the League client gives the match timeline, up to
     ten minutes; an app quit or updated in that time left it open for good, and none of the owner's
-    games was sent. One untouched for `STALE_RECORDING_SECONDS` is written by no engine any more.
+    games was sent. One untouched for `STALE_RECORDING_SECONDS` is taken to be written by no
+    engine any more, and is closed only when no live engine holds it (`writer.claimed_leftover`):
+    a game paused for longer than that stays its engine's.
 
     Args:
         directory: The recordings' folder.
@@ -196,7 +203,10 @@ def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
         try:
             if now_seconds - plain_path.stat().st_mtime < STALE_RECORDING_SECONDS:
                 continue
-            closed.append(close_unfinished_recording(plain_path, REASON_CLOSED_LATER))
+            with claimed_leftover(plain_path) as is_claimed:
+                if not is_claimed:
+                    continue
+                closed.append(close_unfinished_recording(plain_path, REASON_CLOSED_LATER))
         except (OSError, RecordingFormatError):
             logger.warning("could not close the recording %s left open", plain_path.name)
             continue
