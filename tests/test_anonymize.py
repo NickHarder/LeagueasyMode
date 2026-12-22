@@ -656,3 +656,18 @@ def test_a_copy_is_never_written_over_its_own_recording(tmp_path: Path, source_n
         )
         assert source_path.read_bytes() == source_bytes
         assert sorted(path.name for path in tmp_path.iterdir()) == ["elsewhere", source_name]
+
+
+def test_a_name_left_in_every_answer_is_logged_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A player called like a word of every answer (the Rift's `mapTerrain` is "Default") had a
+    # line logged for each of the game's thousands of answers.
+    named: JsonValue = {"gameName": "Default", "tagLine": "NA1"}
+    source_path = write_raw_recording(
+        tmp_path, extra_resources=[("/lol-test/v1/name", named)], quiet_snapshot_count=20
+    )
+    anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    assert [record.getMessage() for record in caplog.records] == [
+        "a name was left in the copy at /gameData/mapTerrain"
+    ]

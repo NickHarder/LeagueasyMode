@@ -178,6 +178,8 @@ class IdentityMap:
         default_factory=dict, init=False, repr=False
     )
     _known_leaks: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
+    # Where a name left in the copy was logged already: each answer of the game repeats it.
+    logged_leaks: set[tuple[str, str]] = field(default_factory=set, init=False, repr=False)
 
     def add_player_name(self, name_or_riot_id: str) -> None:
         """Give a player's name a pseudonym, the next free one, unless it has one.
@@ -919,7 +921,7 @@ def _anonymized_and_checked(
 def _handle_leaks(
     leaks: list[str], where: str, identity_map: IdentityMap, *, is_strict: bool
 ) -> None:
-    """Stop the copy when there is any leak, or when not strict, log where each one is.
+    """Stop the copy when there is any leak, or when not strict, log once where each one is.
 
     Neither the error nor the log holds an identity: each says where a leak is and, in the error,
     what kind of value it is; a pointer that itself holds one (a key that is a name) is not shown.
@@ -927,29 +929,34 @@ def _handle_leaks(
     Args:
         leaks: What was found, one entry each, as `<pointer>: <kind of identity>`.
         where: What was searched, for the error message.
-        identity_map: The identities, to keep them out of the message.
+        identity_map: The identities, to keep them out of the message, and what was logged.
         is_strict: Whether a leak stops the copy rather than being logged.
 
     Raises:
         IdentityLeakError: When strict, there is at least one leak.
     """
-    if not leaks:
+    new_leaks = [leak for leak in leaks if (where, leak) not in identity_map.logged_leaks]
+    if not new_leaks:
         return
-    pointers_and_kinds = [leak.rpartition(": ") for leak in leaks[:MOST_LEAKS_SHOWN]]
+    shown_leaks = new_leaks[:MOST_LEAKS_SHOWN]
+    pointers_and_kinds = [leak.rpartition(": ") for leak in shown_leaks]
     shown_pointers_and_kinds = [
         (HIDDEN_POINTER if identity_map.leaks_in(pointer) else pointer, kind)
         for pointer, _, kind in pointers_and_kinds
     ]
     if not is_strict:
+        identity_map.logged_leaks.update((where, leak) for leak in shown_leaks)
         logger.warning(
             "a name was left in the copy at %s",
             ", ".join(pointer for pointer, _ in shown_pointers_and_kinds),
         )
         return
-    shown_leaks = "; ".join(f"{pointer}: {kind}" for pointer, kind in shown_pointers_and_kinds)
+    leaks_text = "; ".join(f"{pointer}: {kind}" for pointer, kind in shown_pointers_and_kinds)
     more_leaks = (
-        f" (and {len(leaks) - MOST_LEAKS_SHOWN} more)" if len(leaks) > MOST_LEAKS_SHOWN else ""
+        f" (and {len(new_leaks) - MOST_LEAKS_SHOWN} more)"
+        if len(new_leaks) > MOST_LEAKS_SHOWN
+        else ""
     )
     raise IdentityLeakError(
-        f"an identity would stay in the copy ({where}): {shown_leaks}{more_leaks}"
+        f"an identity would stay in the copy ({where}): {leaks_text}{more_leaks}"
     )
