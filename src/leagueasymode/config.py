@@ -1,10 +1,12 @@
 """Settings, read from the environment and from the `.env` file at the repository root."""
 
+import re
 import sys
+import urllib.parse
 from pathlib import Path
 from typing import Final
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from leagueasymode.data_dragon import DEFAULT_DATA_DRAGON_BASE_URL
@@ -17,6 +19,11 @@ ENV_FILE: Final = REPOSITORY_ROOT / ".env"
 APPLICATION_NAME: Final = "LeagueasyMode"
 # The highest port a TCP server can listen on.
 HIGHEST_PORT: Final = 65535
+# A GitHub repository as `owner/name`: the letters GitHub allows in each, and nothing that could
+# lead the request to another path of its API.
+REPOSITORY_PATTERN: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
+# The hosts that are this machine, where a stand-in for GitHub's API may be reached without TLS.
+LOOPBACK_HOST_NAMES: Final = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 def default_application_directory() -> Path:
@@ -221,3 +228,45 @@ class Settings(BaseSettings):
     # leaves it unset. To change provider, change this value and the model id; no other place holds
     # a key.
     model_api_key: SecretStr | None = None
+
+    @field_validator("send_games_to")
+    @classmethod
+    def _require_an_owner_and_a_name(cls, repository: str) -> str:
+        """Refuse a repository that is not `owner/name`, which the request's address is built from.
+
+        Args:
+            repository: The setting's value.
+
+        Returns:
+            The value; empty, which sends nothing, passes.
+
+        Raises:
+            ValueError: The value is not empty and not an owner and a name.
+        """
+        name = repository.rpartition("/")[2]
+        is_a_repository = REPOSITORY_PATTERN.fullmatch(repository) and name not in {".", ".."}
+        if repository and not is_a_repository:
+            message = "the repository games are sent to is written owner/name"
+            raise ValueError(message)
+        return repository
+
+    @field_validator("github_api_base_url")
+    @classmethod
+    def _require_https_beyond_this_machine(cls, api_base_url: str) -> str:
+        """Refuse an address the GitHub token would travel to unencrypted.
+
+        Args:
+            api_base_url: The setting's value.
+
+        Returns:
+            The value: HTTPS anywhere, or plain HTTP to this machine, as a stand-in is reached.
+
+        Raises:
+            ValueError: The address is neither.
+        """
+        address = urllib.parse.urlsplit(api_base_url)
+        is_local_http = address.scheme == "http" and address.hostname in LOOPBACK_HOST_NAMES
+        if not (address.scheme == "https" and address.hostname) and not is_local_http:
+            message = "GitHub's API is reached over https; plain http only on this machine"
+            raise ValueError(message)
+        return api_base_url
