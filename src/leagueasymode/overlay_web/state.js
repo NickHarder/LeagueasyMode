@@ -2,7 +2,8 @@
  * What the engine sends the overlay: the TypeScript side of `src/leagueasymode/overlay_state.py`.
  *
  * `overlay/web/overlay_state.schema.json` is that contract's JSON Schema, which a Python test keeps
- * current; a change to it shows up in review beside this file, which must change with it.
+ * current; `tests/test_widget_contracts.py` holds this file's types to it. It reads them as text, one
+ * field a line.
  */
 /** The preferences' names, in the settings page's order. */
 export const PREFERENCE_NAMES = [

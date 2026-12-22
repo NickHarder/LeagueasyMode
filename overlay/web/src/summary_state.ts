@@ -6,6 +6,20 @@
 
 export type Side = "ally" | "enemy";
 
+/** What a moment of the feed is. */
+export const MOMENT_KINDS = [
+  "kill",
+  "dragon",
+  "elder",
+  "baron",
+  "herald",
+  "voidgrubs",
+  "turret",
+  "inhibitor",
+] as const;
+
+export type MomentKind = (typeof MOMENT_KINDS)[number];
+
 /** One minute's value of a series. */
 export interface SummaryPoint {
   readonly minute: number;
@@ -15,7 +29,7 @@ export interface SummaryPoint {
 /** One moment of the feed, from the player's side. */
 export interface SummaryMoment {
   readonly game_time_seconds: number;
-  readonly kind: string;
+  readonly kind: MomentKind;
   readonly side: Side;
   readonly text: string;
 }
@@ -66,6 +80,7 @@ export interface SummaryScoreLine {
 
 const SIDES: ReadonlySet<string> = new Set(["ally", "enemy"]);
 const RESULTS: ReadonlySet<string> = new Set(["win", "loss"]);
+const KNOWN_MOMENT_KINDS: ReadonlySet<string> = new Set(MOMENT_KINDS);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -88,6 +103,7 @@ function isSummaryMoment(value: unknown): value is SummaryMoment {
     isRecord(value) &&
     typeof value["game_time_seconds"] === "number" &&
     typeof value["kind"] === "string" &&
+    KNOWN_MOMENT_KINDS.has(value["kind"]) &&
     typeof value["side"] === "string" &&
     SIDES.has(value["side"]) &&
     typeof value["text"] === "string"

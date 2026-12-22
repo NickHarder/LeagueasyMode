@@ -2,12 +2,28 @@
  * What the engine sees, part by part, and the report a test sends back. Mirrors
  * `leagueasymode.engine_status` (`overlay/web/engine_status.schema.json`).
  */
+/** The parts, in the order the report lists them. */
+export const PART_KEYS = [
+    "game",
+    "client",
+    "patch",
+    "players",
+    "recording",
+    "timeline",
+    "scoring",
+    "settings",
+    "models",
+    "tuning",
+    "sending",
+    "errors",
+];
 export const STATE_NAMES = {
     ok: "OK",
     waiting: "Waiting",
     problem: "Problem",
     off: "Off",
 };
+const KNOWN_PART_KEYS = new Set(PART_KEYS);
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -23,6 +39,7 @@ function isPartState(value) {
 function isStatusPart(value) {
     return (isRecord(value) &&
         typeof value["key"] === "string" &&
+        KNOWN_PART_KEYS.has(value["key"]) &&
         typeof value["title"] === "string" &&
         isPartState(value["state"]) &&
         typeof value["detail"] === "string" &&
