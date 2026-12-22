@@ -783,9 +783,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showToast(CopyOutcome.toastText(copied: CopiedLine(text: text, take: 0)))
     }
 
+    /// Shows a toast over League's window, or the screen, no lower than the overlay is.
     private func showToast(_ text: String) {
         let screenFrame = gamePlacement?.frame ?? NSScreen.main?.frame ?? .zero
-        toastPanel.show(text, over: screenFrame)
+        toastPanel.show(text, over: screenFrame, atLeast: overlayPanel?.level ?? .statusBar)
     }
 
     // MARK: - Problem reports
@@ -851,8 +852,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Says how the report goes, in the menu and in a toast: the menu is out of sight in a game.
     private func reportDidFinish(_ statusText: String) {
         reportStatusText = statusText
+        showToast(statusText)
         statusItem?.menu = makeMenu()
     }
 

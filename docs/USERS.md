@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-10-29T21:40:32Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T05:42:28Z }
 ---
 
 # Users, moments and use cases
@@ -183,7 +183,7 @@ on another machine; the How to use page and the releases say so.
 - **The question:** "how do I tell you without writing an essay?"
 - **What they would open today:** this chat, with a screenshot.
 - **Time available:** a key press in a game; a minute after.
-- **What they do with it:** press ⌃⌥⌘R and keep playing.
+- **What they do with it:** press ⌃⌥⌘R twice and keep playing.
 
 ### M-08: Dead, or holding Tab
 

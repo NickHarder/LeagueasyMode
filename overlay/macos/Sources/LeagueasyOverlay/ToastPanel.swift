@@ -44,7 +44,6 @@ final class ToastPanel {
         panel.hasShadow = true
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
-        panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.contentView = background
     }
@@ -54,7 +53,10 @@ final class ToastPanel {
     /// - Parameters:
     ///   - text: The note.
     ///   - screenFrame: Where League's window is, or the screen, in AppKit's coordinates.
-    func show(_ text: String, over screenFrame: CGRect) {
+    ///   - overlayLevel: The overlay's window level, which is above League's window even when League
+    ///     raised it, as borderless can. A toast at the status bar's level was behind it there.
+    func show(_ text: String, over screenFrame: CGRect, atLeast overlayLevel: NSWindow.Level) {
+        panel.level = NSWindow.Level(rawValue: max(NSWindow.Level.statusBar.rawValue, overlayLevel.rawValue))
         label.stringValue = text
         let widest = max(Self.narrowest, screenFrame.width - 2 * Self.sidePadding)
         let width = min(widest, max(Self.narrowest, label.intrinsicContentSize.width + 2 * Self.sidePadding))

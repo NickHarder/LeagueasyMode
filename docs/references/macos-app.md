@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check and open at login, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-10-29T22:59:03Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T05:42:28Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -155,9 +155,10 @@ the overlay page, League's window, the keyboard, the window level, macOS's versi
 page's report, the end of this run's and the last run's engine log, the crash reports' names and
 the game so far, anonymized, with every player's name and the home folder taken out. The engine
 writes it to `reports/` beside the recordings and sends it to the games' repository at once
-(`recordings.md`); ⌃⌥⌘R sends one without a note, from inside a game. The menu then says
-"Report: made at 21:40, being sent", or why it could not be made (`ProblemReportRequest`;
-`problem_report.py`). An engine that stops is started again three seconds later, with a new log,
+(`recordings.md`). ⌃⌥⌘R pressed twice within five seconds sends one without a note, from inside a
+game: the first press only asks, in a toast, so that a slip of the hand sends nothing
+(`ReportKeyPresses`). The menu and a toast then say "Report: made at 21:40, being sent", or why it
+could not be made (`ProblemReportRequest`; `problem_report.py`). An engine that stops is started again three seconds later, with a new log,
 at most five times in ten minutes; after that the menu says "Engine: stopped (exit 1) after
 repeated restarts" (`EngineRestartPolicy`).
 
@@ -170,7 +171,8 @@ about a friend (phase 11.6) or team call (11.9) instead, and pressed again the o
 none yet, it says there is nothing to copy. A toast near the top of League's window says what was copied
 ("Copied: …", the line cut at 60 characters) or why nothing was. The toast is a borderless panel
 that does not activate the app and lets every click through, so it never takes the mouse or the
-keyboard from League (`ToastPanel`).
+keyboard from League, and it is shown no lower than the overlay, above League's window in borderless
+too (`ToastPanel`).
 
 The menu shows whether the engine runs and whether the overlay page loaded in the overlay's
 window ("Overlay: page loaded", or "Overlay: the page did not load (…)" with the web view's

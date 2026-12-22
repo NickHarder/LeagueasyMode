@@ -12,6 +12,7 @@ from leagueasymode.overlay_server import create_overlay_application
 from local_servers import serve, unused_local_url
 
 APP_DELEGATE: Final = REPOSITORY_ROOT / "overlay/macos/Sources/LeagueasyOverlay/AppDelegate.swift"
+REPORT_KEY: Final = REPOSITORY_ROOT / "overlay/macos/Sources/OverlayCore/ProblemReport.swift"
 
 
 async def page_text() -> str:
@@ -51,3 +52,14 @@ async def test_every_key_the_app_registers_is_on_the_page() -> None:
     assert registered_keys == {"L", "R", "1", "2", "3", "4", "5", "F", "D", "C"}
     shown_keys = set(re.findall(r"<kbd>Ctrl \+ Alt \+ (?:Windows \+ )?(\w)</kbd>", text))
     assert registered_keys - {"2", "3", "4"} <= shown_keys
+
+
+async def test_the_page_says_that_the_report_key_is_pressed_twice() -> None:
+    # The first press only asks; the page went on saying that one press sent a report, so a player
+    # who pressed it once and kept playing had sent nothing.
+    text = " ".join((await page_text()).split())
+    within = re.search(r"confirmWithinSeconds: Double = (\d+)", REPORT_KEY.read_text())
+    assert within is not None
+    assert f"Pressed twice within {within.group(1)} seconds, sends a problem report" in text
+    assert "<kbd>\u2303\u2325\u2318R</kbd> twice in a game" in text
+    assert "at once, without a note" not in text
