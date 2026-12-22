@@ -20,6 +20,7 @@ from leagueasymode.problem_report import (
     player_identities,
     scrub,
 )
+from leagueasymode.recording.anonymize import anonymize_recording
 from local_servers import serve, unused_local_url
 from test_anonymize import identity_strings, write_source_recording
 
@@ -100,6 +101,56 @@ def test_a_report_holds_the_facts_the_log_and_the_game_so_far_without_a_name(
     assert not [identity for identity in identity_strings() if identity in every_text]
 
 
+def test_a_report_made_while_the_engine_stops_goes_without_its_game(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    recordings = tmp_path / "recordings"
+    recordings.mkdir()
+    write_source_recording(tmp_path).rename(recordings / "game-now.jsonl.xz")
+    with caplog.at_level("INFO"):
+        report_directory = make_problem_report(
+            recordings_directory=recordings,
+            note="",
+            app_facts={},
+            status_report=StatusBoard(home_directory=tmp_path).report(),
+            engine_log=None,
+            identities=set(),
+            home_directory=tmp_path,
+            now=NOW,
+            is_stop_requested=lambda: True,
+        )
+    assert [path.name for path in report_directory.iterdir()] == ["report.json"]
+    assert [record.getMessage() for record in caplog.records] == [
+        "left the game out of the report: the engine was asked to stop"
+    ]
+
+
+def test_a_copy_lying_among_the_recordings_is_left_out_of_a_report_for_what_it_is(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    recordings = tmp_path / "recordings"
+    recordings.mkdir()
+    anonymize_recording(write_source_recording(tmp_path), recordings / "game-copy.jsonl")
+    report_directory = make_problem_report(
+        recordings_directory=recordings,
+        note="",
+        app_facts={},
+        status_report=StatusBoard(home_directory=tmp_path).report(),
+        engine_log=None,
+        identities=set(),
+        home_directory=tmp_path,
+        now=NOW,
+    )
+    assert [path.name for path in report_directory.iterdir()] == ["report.json"]
+    assert [(record.getMessage(), record.exc_info) for record in caplog.records] == [
+        (
+            "left the game out of the report: game-copy.jsonl.xz is already an anonymized copy;"
+            " anonymize the recording it was made from",
+            None,
+        )
+    ]
+
+
 async def test_the_app_asks_for_a_report_and_nothing_else_can() -> None:
     asked: list[tuple[str, dict[str, str]]] = []
 
@@ -164,25 +215,3 @@ async def test_a_report_request_with_a_line_of_the_apps_too_long_is_refused(
                 fitting_status = fitting.status
     assert (too_long_status, fitting_status) == (400, 201)
     assert asked == ["fits"]
-
-
-def test_a_report_made_while_the_engine_stops_goes_without_the_game(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    recordings = tmp_path / "recordings"
-    recordings.mkdir()
-    write_source_recording(recordings)
-    with caplog.at_level("INFO"):
-        report_directory = make_problem_report(
-            recordings_directory=recordings,
-            note="",
-            app_facts={},
-            status_report=StatusBoard(home_directory=tmp_path).report(),
-            engine_log=None,
-            identities=set(),
-            home_directory=tmp_path,
-            now=NOW,
-            should_stop=lambda: True,
-        )
-    assert [path.name for path in report_directory.iterdir()] == ["report.json"]
-    assert "left the game out of the report: the engine is stopping" in caplog.text

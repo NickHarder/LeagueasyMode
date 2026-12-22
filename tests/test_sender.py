@@ -2,14 +2,14 @@
 
 import asyncio
 import base64
-import contextlib
 import json
 import lzma
 import os
 import subprocess
+import tempfile
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -24,8 +24,10 @@ from leagueasymode.engine import OverlayEngine
 from leagueasymode.engine_status import StatusBoard
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.overlay_server import create_overlay_application
-from leagueasymode.recording import sender as sender_module
-from leagueasymode.recording.anonymize import AnonymizingStoppedError
+from leagueasymode.recording import anonymize
+from leagueasymode.recording.anonymize import anonymize_recording
+from leagueasymode.recording.file_format import RecordingLine
+from leagueasymode.recording.reader import iter_recording_lines
 from leagueasymode.recording.sender import (
     SENT_LOG_NAME,
     GameSender,
@@ -371,6 +373,31 @@ async def test_files_that_cannot_be_read_are_skipped_and_the_rest_of_the_round_i
     assert json.loads((recordings / SENT_LOG_NAME).read_text())["withheld"] == ["game-short"]
 
 
+async def test_a_copy_lying_among_the_recordings_is_withheld_for_what_it_is(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # It was logged as "could not be read", with a traceback, and shown so on the status page.
+    recordings = tmp_path / "recordings"
+    [raw_game] = write_games(recordings, ["game-raw"])
+    anonymize_recording(raw_game, recordings / "game-copy.jsonl")
+    github = FakeGitHub()
+    board = StatusBoard(home_directory=tmp_path)
+    with caplog.at_level("WARNING"):
+        await send_with(github, recordings, TOKEN, board)
+    assert set(github.puts) == {"games/game-raw-anonymized.jsonl.xz"}
+    assert [(record.getMessage(), record.exc_info) for record in caplog.records] == [
+        (
+            "withheld: game-copy.jsonl.xz is already an anonymized copy;"
+            " anonymize the recording it was made from",
+            None,
+        )
+    ]
+    assert sending_part(board) == (
+        "problem",
+        f"Sent 1 game to {REPOSITORY}; 1 sent in all; 1 withheld: already an anonymized copy",
+    )
+
+
 async def test_a_send_that_github_never_answers_does_not_keep_the_engine_from_stopping(
     tmp_path: Path,
 ) -> None:
@@ -410,41 +437,50 @@ async def test_a_send_that_github_never_answers_does_not_keep_the_engine_from_st
     assert not (recordings / SENT_LOG_NAME).exists()
 
 
-async def test_a_round_given_up_stops_the_copy_it_was_making(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+async def test_a_copy_being_made_ends_when_the_engine_is_asked_to_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Giving up the await alone leaves the thread at work, and the engine alive until it ends.
+    # Cancelling the round ended the wait for the copy, not the thread making it: the process
+    # lived on at full CPU for the rest of the copy, whose folder was already gone.
     recordings = tmp_path / "recordings"
-    write_games(recordings, ["game-one", "game-two"])
-    has_begun = threading.Event()
-    has_stopped = threading.Event()
+    write_games(recordings, ["game-one"])
+    temporary_directory = tmp_path / "temporary"
+    temporary_directory.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary_directory))
+    is_copying = threading.Event()
+    is_test_over = threading.Event()
 
-    def copy_until_asked_to_stop(
-        _source: Path, _copy: Path, *, is_strict: bool, should_stop: Callable[[], bool]
-    ) -> Path:
-        assert not is_strict
-        has_begun.set()
-        deadline_seconds = time.monotonic() + 10
-        while time.monotonic() < deadline_seconds:
-            if should_stop():
-                has_stopped.set()
-                raise AnonymizingStoppedError
-            time.sleep(0.01)
-        raise TimeoutError
+    def lines_without_an_end(recording_path: Path) -> Iterator[RecordingLine]:
+        first_line, *other_lines = iter_recording_lines(recording_path)
+        yield first_line
+        while not is_test_over.is_set():
+            is_copying.set()
+            yield other_lines[0]
 
-    monkeypatch.setattr(sender_module, "anonymize_recording", copy_until_asked_to_stop)
-    github = FakeGitHub()
-    sending = asyncio.create_task(
-        send_with(github, recordings, TOKEN, StatusBoard(home_directory=tmp_path))
+    monkeypatch.setattr(anonymize, "iter_recording_lines", lines_without_an_end)
+    settings = Settings(
+        game_api_base_url=unused_local_url(),
+        league_client_base_url=unused_local_url(),
+        download_patch_stats=False,
+        patch_data_directory=tmp_path / "patch-data",
+        recordings_directory=recordings,
+        send_games_to=REPOSITORY,
+        github_token=SecretStr(TOKEN),
+        github_api_base_url=unused_local_url(),
     )
-    assert await asyncio.to_thread(has_begun.wait, 10)
-    sending.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await sending
-    assert await asyncio.to_thread(has_stopped.wait, 5)
-    # Neither sent nor withheld: the next start sends it.
+    stop_requested = asyncio.Event()
+    overlay_task = asyncio.create_task(run_overlay(settings, stop_requested, lambda _url: None))
+    try:
+        assert await asyncio.to_thread(is_copying.wait, 20)
+        stop_requested.set()
+        await asyncio.wait_for(overlay_task, timeout=5)
+        is_copying.clear()
+        assert not await asyncio.to_thread(is_copying.wait, 0.2)
+    finally:
+        is_test_over.set()
+        overlay_task.cancel()
+    assert list(temporary_directory.iterdir()) == []
     assert not (recordings / SENT_LOG_NAME).exists()
-    assert "withheld" not in caplog.text
 
 
 def github_answering(status: int, message: str) -> web.Application:

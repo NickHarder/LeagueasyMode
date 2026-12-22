@@ -113,12 +113,12 @@ def test_each_damage_sign_of_an_earlier_copy_is_named(tmp_path: Path) -> None:
     assert checkup.is_copy
     assert checkup.damage_signs == (
         NO_INTEGER_ZERO_SIGN,
-        '4 champion aliases read "Player N"',
+        '5 champion aliases read "Player N"',
         SERVER_ADDRESS_KEPT_SIGN,
         JWT_KEPT_SIGN,
     )
     assert checkup.describe().endswith(
-        "DAMAGE: no integer zero in the live snapshots; 4 champion aliases read"
+        "DAMAGE: no integer zero in the live snapshots; 5 champion aliases read"
         ' "Player N"; the server address or spectator key is kept; a JWT is kept'
     )
     assert chat_token() not in checkup.describe()

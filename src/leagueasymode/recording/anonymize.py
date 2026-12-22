@@ -12,21 +12,26 @@ the champion.
 
 The game hides every other player behind their champion's name: their `riotId` is `#`, and their
 `summonerName` and their name in the kill feed are the champion's. A champion's name there is not a
-player's, so it is neither collected nor replaced; and a name is replaced whole only where a
-player's name is written (`NAME_FIELDS`, `EVENT_NAME_FIELDS`), never under any other key, so a
-champion's alias, a skin's name or an item's required champion stays what it was.
+player's, so it is neither collected nor replaced. Only the game's own answers do that: in the
+League client's (the end-of-game block's `summonerName`), the same letters are the player's own
+name, and are replaced. A name is replaced whole only where a player's name is written
+(`NAME_FIELDS`, `EVENT_NAME_FIELDS`), never under any other key, so a champion's alias, a skin's
+name or an item's required champion stays what it was.
 
 A token (a JWT) names the game and the account in base64, where no search finds them: a string that
 is one is blanked wherever it stands, and one left inside other text counts as an identity.
 
 The copy fails closed: after replacing, every string is searched again for every identity, and one
 found anywhere stops the copy before anything is written. A field this module does not know yet
-then has to be added here, rather than slipping through.
+then has to be added here, rather than slipping through. Names are not searched for in what Riot
+writes about the game (`GAME_CONTENT_FIELDS`, and the client's game files), which is the same for
+everyone; and a player called like a champion is not searched for at all, as nothing tells the two
+apart in a text: their name is replaced where names are written, and only there.
 """
 
 import logging
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -34,6 +39,7 @@ from typing import Final
 from pydantic import JsonValue
 
 from leagueasymode.recording.file_format import (
+    COMPRESSED_SUFFIX,
     PLAIN_SUFFIX,
     ClientResource,
     RecordingEnded,
@@ -57,12 +63,15 @@ SUMMONER_NAME_FIELDS: Final = frozenset({"summonerName", "summonerInternalName"}
 # The fields of the game's events that name a player, by Riot name or, when hidden, by champion.
 EVENT_NAME_FIELDS: Final = frozenset({"KillerName", "VictimName", "Assisters", "Acer", "Recipient"})
 TAG_LINE_FIELDS: Final = frozenset({"riotIdTagLine", "tagLine"})
-# Where a champion's name is written, at any depth: by the game for each player, and as the alias
-# of the client's champion summary and champion files.
-CHAMPION_NAME_FIELDS: Final = frozenset({"championName", "alias"})
-# The client's champion summary and champion files, whose entries also give the shown name.
+# Where a player's champion is written, at any depth: the shown name.
+CHAMPION_NAME_FIELD: Final = "championName"
+# The client's champion summary, a list of champions, and champion files, a champion each: the
+# champion's shown name and alias are at the top of each. Below them a file names the skins,
+# chromas and abilities, which are no champion's name, and which a player may be called like.
 CHAMPION_DATA_PATH_PATTERN: Final = re.compile(r"/champion-summary\.json|/champions/\d+\.json")
-CHAMPION_DATA_NAME_FIELD: Final = "name"
+CHAMPION_DATA_NAME_FIELDS: Final = ("name", "alias")
+# The client's files about the game itself, the same for every player: they name none.
+GAME_DATA_PATH_PREFIX: Final = "/lol-game-data/"
 PUUID_FIELDS: Final = frozenset({"puuid"})
 NUMBER_ID_FIELDS: Final = frozenset(
     {"summonerId", "accountId", "currentAccountId", "gameId", "matchId", "reportGameId"}
@@ -93,6 +102,8 @@ GAME_CONTENT_FIELDS: Final = frozenset(
     {
         "championName",
         "rawChampionName",
+        "skinName",
+        "rawSkinName",
         "displayName",
         "rawDisplayName",
         "description",
@@ -104,6 +115,10 @@ GAME_CONTENT_FIELDS: Final = frozenset(
         "InhibKilled",
     }
 )
+# Which anonymizer a copy was made by. Raised when a change makes the copies already sent worth
+# making again, for `leagueasymode resend` to replace them: 2 keeps the zeros and the champions'
+# names that 1 damaged.
+ANONYMIZER_VERSION: Final = 2
 TAG_LINE_PSEUDONYM: Final = "ANON"
 NAME_PSEUDONYM_PREFIX: Final = "Player "
 PUUID_PSEUDONYM_PREFIX: Final = "anonymous-puuid-"
@@ -117,6 +132,9 @@ RIOT_ID_PSEUDONYM_PATTERN: Final = re.compile(rf"{NAME_PSEUDONYM_PREFIX}\d+#{TAG
 SHORTEST_SEARCHED_NAME_LENGTH: Final = 4
 # A number this long is an account, summoner or game id wherever it appears, in a path included.
 SHORTEST_SEARCHED_NUMBER_DIGITS: Final = 6
+# Every whole run of digits long enough to be one. Each run found is looked up among the ids, so a
+# text is searched once however many ids there are (a real game holds about 200).
+LONG_NUMBER_PATTERN: Final = re.compile(rf"\d{{{SHORTEST_SEARCHED_NUMBER_DIGITS},}}")
 ALL_PLAYERS_KEY: Final = "allPlayers"
 
 
@@ -128,30 +146,43 @@ class AlreadyAnonymizedError(Exception):
     """The file is an anonymized copy already; a copy is made from a recording, not from a copy."""
 
 
-class AnonymizingStoppedError(Exception):
-    """The copy was given up part way because it was asked to stop; nothing of it is left."""
+class CopyOverSourceError(Exception):
+    """The copy would take the place of the recording it is made from, so none is made."""
 
 
-def never_stop() -> bool:
-    """Return that a copy is to go on, for one that nobody stops.
-
-    Returns:
-        False.
-    """
-    return False
+class CopyStoppedError(Exception):
+    """A stop was requested while a copy was being made, so none was written."""
 
 
 @dataclass
 class IdentityMap:
-    """Each identity found in a recording, and the pseudonym that replaces it."""
+    """Each identity found in a recording, and the pseudonym that replaces it.
+
+    What a string becomes, and what is left in it, is worked out once and kept: a recording holds
+    some five million strings, of which about nine thousand differ, because each answer of the
+    game repeats nearly all of the one before. Adding an identity forgets what was kept.
+    """
 
     name_pseudonyms: dict[str, str] = field(default_factory=dict)
     tag_lines: set[str] = field(default_factory=set)
     puuid_pseudonyms: dict[str, str] = field(default_factory=dict)
     number_pseudonyms: dict[int, int] = field(default_factory=dict)
-    # Every champion's name and alias the recording holds: never a player's name where the game
-    # writes a champion for a hidden player, and never searched for inside other text.
+    # Every champion's name and alias the recording holds: never a player's name where the game's
+    # answers write a champion for a hidden player, and never searched for inside other text.
     champion_names: frozenset[str] = frozenset()
+    # The numbers of `number_pseudonyms` long enough to be searched for inside text, as written.
+    searched_number_pseudonyms: dict[str, str] = field(default_factory=dict, init=False)
+    # What was worked out for each string: with its identities replaced and as a value, each by
+    # the key it sits under and whether the game wrote it; and the kinds of identity left in it.
+    _known_replacements: dict[tuple[str, str | None, bool], str] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _known_values: dict[tuple[str, str | None, bool], str] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _known_leaks: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
+    # Where a name left in the copy was logged already: each answer of the game repeats it.
+    logged_leaks: set[tuple[str, str]] = field(default_factory=set, init=False, repr=False)
 
     def add_player_name(self, name_or_riot_id: str) -> None:
         """Give a player's name a pseudonym, the next free one, unless it has one.
@@ -166,8 +197,19 @@ class IdentityMap:
             self.name_pseudonyms[game_name] = (
                 f"{NAME_PSEUDONYM_PREFIX}{len(self.name_pseudonyms) + 1}"
             )
-        if separator and tag_line:
+            self._forget_known_strings()
+        if separator:
+            self.add_tag_line(tag_line)
+
+    def add_tag_line(self, tag_line: str) -> None:
+        """Note a Riot ID's tag line, which one pseudonym stands for whoever has it.
+
+        Args:
+            tag_line: The tag line, without its `#`; empty for none.
+        """
+        if tag_line and tag_line not in self.tag_lines:
             self.tag_lines.add(tag_line)
+            self._forget_known_strings()
 
     def add_puuid(self, puuid: str) -> None:
         """Give a PUUID a pseudonym, unless it has one.
@@ -179,6 +221,7 @@ class IdentityMap:
             self.puuid_pseudonyms[puuid] = (
                 f"{PUUID_PSEUDONYM_PREFIX}{len(self.puuid_pseudonyms) + 1}"
             )
+            self._forget_known_strings()
 
     def add_number(self, number_id: int) -> None:
         """Give an account, summoner or game number a pseudonym, unless it has one.
@@ -190,9 +233,45 @@ class IdentityMap:
             number_id: The number.
         """
         if number_id > 0 and number_id not in self.number_pseudonyms:
-            self.number_pseudonyms[number_id] = len(self.number_pseudonyms) + 1
+            pseudonym_number = len(self.number_pseudonyms) + 1
+            self.number_pseudonyms[number_id] = pseudonym_number
+            if self.is_searched_number(number_id):
+                self.searched_number_pseudonyms[str(number_id)] = str(pseudonym_number)
+            self._forget_known_strings()
 
-    def replace_text(self, text: str, field_name: str | None = None) -> str:
+    def _forget_known_strings(self) -> None:
+        """Forget what was worked out for each string, which a new identity may change."""
+        self._known_replacements.clear()
+        self._known_values.clear()
+        self._known_leaks.clear()
+
+    def value_in_copy(self, text: str, field_name: str | None, *, is_live_answer: bool) -> str:
+        """Return what a string of a JSON value becomes in the copy.
+
+        Args:
+            text: The string.
+            field_name: The key it sits under, or None at the top.
+            is_live_answer: Whether the string is in one of the game's own answers.
+
+        Returns:
+            Nothing for a token, the string itself for what Riot writes about the game, and any
+            other string with its identities replaced.
+        """
+        known_value = self._known_values.get((text, field_name, is_live_answer))
+        if known_value is not None:
+            return known_value
+        if JWT_PATTERN.fullmatch(text.strip()) is not None:
+            copied_value = ""
+        elif field_name in GAME_CONTENT_FIELDS:
+            copied_value = text
+        else:
+            copied_value = self.replace_text(text, field_name, is_live_answer=is_live_answer)
+        self._known_values[text, field_name, is_live_answer] = copied_value
+        return copied_value
+
+    def replace_text(
+        self, text: str, field_name: str | None = None, *, is_live_answer: bool = False
+    ) -> str:
         """Return a string with every identity in it replaced.
 
         A whole Riot ID is replaced wherever it stands. A whole name is replaced only where a
@@ -204,6 +283,25 @@ class IdentityMap:
         Args:
             text: The string.
             field_name: The key the string sits under; None for a key itself, a path or the top.
+            is_live_answer: Whether the string is in one of the game's own answers.
+
+        Returns:
+            The string with its identities replaced.
+        """
+        known_replacement = self._known_replacements.get((text, field_name, is_live_answer))
+        if known_replacement is not None:
+            return known_replacement
+        replaced_text = self._replacement_of(text, field_name, is_live_answer=is_live_answer)
+        self._known_replacements[text, field_name, is_live_answer] = replaced_text
+        return replaced_text
+
+    def _replacement_of(self, text: str, field_name: str | None, *, is_live_answer: bool) -> str:
+        """Work out what `replace_text` returns.
+
+        Args:
+            text: The string.
+            field_name: The key the string sits under; None for a key itself, a path or the top.
+            is_live_answer: Whether the string is in one of the game's own answers.
 
         Returns:
             The string with its identities replaced.
@@ -211,40 +309,57 @@ class IdentityMap:
         game_name, separator, tag_line = text.partition("#")
         if separator and game_name in self.name_pseudonyms and tag_line in self.tag_lines:
             return f"{self.name_pseudonyms[game_name]}#{TAG_LINE_PSEUDONYM}"
-        if self.is_player_name_at(text, field_name):
+        if self.is_player_name_at(text, field_name, is_live_answer=is_live_answer):
             return self.name_pseudonyms[text]
         if field_name in TAG_LINE_FIELDS and text in self.tag_lines:
             return TAG_LINE_PSEUDONYM
         replaced_text = text
         for puuid, pseudonym in self.puuid_pseudonyms.items():
             replaced_text = replaced_text.replace(puuid, pseudonym)
-        for number_id, pseudonym_number in self._searched_numbers():
-            replaced_text = re.sub(
-                rf"(?<!\d){number_id}(?!\d)", str(pseudonym_number), replaced_text
-            )
-        return replaced_text
+        return LONG_NUMBER_PATTERN.sub(
+            lambda found: self.searched_number_pseudonyms.get(found[0], found[0]), replaced_text
+        )
 
-    def is_player_name_at(self, text: str, field_name: str | None) -> bool:
+    def is_player_name_at(self, text: str, field_name: str | None, *, is_live_answer: bool) -> bool:
         """Return whether a whole string, under its key, is a player's name to replace.
-
-        The game writes a hidden player's champion where their name would be: as `summonerName`
-        and in the events. A champion's name there is left alone even when a player is called the
-        same, because nothing tells the two apart; under a field that only ever holds a player's
-        own name (`riotIdGameName`, `gameName`) the same letters are the player's.
 
         Args:
             text: The string.
             field_name: The key it sits under, or None.
+            is_live_answer: Whether the string is in one of the game's own answers.
 
         Returns:
             Whether it is replaced with the name's pseudonym.
         """
-        if text not in self.name_pseudonyms:
-            return False
-        is_champion_name = text in self.champion_names
-        if field_name in EVENT_NAME_FIELDS or field_name in SUMMONER_NAME_FIELDS:
-            return not is_champion_name
-        return field_name in NAME_FIELDS
+        return (
+            text in self.name_pseudonyms
+            and (field_name in NAME_FIELDS or field_name in EVENT_NAME_FIELDS)
+            and not self.is_hidden_players_champion(text, field_name, is_live_answer=is_live_answer)
+        )
+
+    def is_hidden_players_champion(
+        self, text: str, field_name: str | None, *, is_live_answer: bool
+    ) -> bool:
+        """Return whether a string is the champion the game writes in place of a player's name.
+
+        The game's answers do so as `summonerName` and in the events. A champion's name there is
+        left alone even when a player is called the same, because nothing tells the two apart.
+        Under a field that only ever holds a player's own name (`riotIdGameName`, `gameName`),
+        and under `summonerName` in the client's answers, the same letters are the player's.
+
+        Args:
+            text: The string.
+            field_name: The key it sits under, or None.
+            is_live_answer: Whether the string is in one of the game's own answers.
+
+        Returns:
+            Whether it is a champion's name, not a player's.
+        """
+        return (
+            is_live_answer
+            and (field_name in SUMMONER_NAME_FIELDS or field_name in EVENT_NAME_FIELDS)
+            and text in self.champion_names
+        )
 
     def leaks_in(self, text: str) -> list[str]:
         """Return the kinds of identity that a string still holds.
@@ -254,6 +369,22 @@ class IdentityMap:
 
         Returns:
             Each kind found in it once, never the identity itself; empty when none is.
+        """
+        known_kinds = self._known_leaks.get(text)
+        if known_kinds is not None:
+            return known_kinds
+        kinds_found = self._kinds_left_in(text)
+        self._known_leaks[text] = kinds_found
+        return kinds_found
+
+    def _kinds_left_in(self, text: str) -> list[str]:
+        """Work out what `leaks_in` returns.
+
+        Args:
+            text: The string, already replaced.
+
+        Returns:
+            Each kind found in it once.
         """
         # A player called like a champion is not searched for: every skin, ability and tip of
         # that champion would hold the name.
@@ -265,8 +396,8 @@ class IdentityMap:
         has_name = any(name in text for name in searched_names)
         has_puuid = any(puuid in text for puuid in self.puuid_pseudonyms)
         has_number = any(
-            re.search(rf"(?<!\d){number_id}(?!\d)", text) is not None
-            for number_id, _ in self._searched_numbers()
+            digits in self.searched_number_pseudonyms
+            for digits in LONG_NUMBER_PATTERN.findall(text)
         )
         has_token = JWT_PATTERN.search(text) is not None
         kinds_found = {
@@ -290,17 +421,10 @@ class IdentityMap:
             number in self.number_pseudonyms and len(str(number)) >= SHORTEST_SEARCHED_NUMBER_DIGITS
         )
 
-    def _searched_numbers(self) -> Iterator[tuple[int, int]]:
-        """Yield the numbers long enough to be searched for inside text, with their pseudonyms.
 
-        Yields:
-            Each long number and its pseudonym.
-        """
-        for number_id, pseudonym_number in self.number_pseudonyms.items():
-            # Checked here and not through `is_searched_number`: this runs for every string of a
-            # recording, and the call alone doubled the time a copy takes.
-            if len(str(number_id)) >= SHORTEST_SEARCHED_NUMBER_DIGITS:
-                yield number_id, pseudonym_number
+def _is_never_stopped() -> bool:
+    """Return that no stop is requested, for a copy nobody waits to stop."""
+    return False
 
 
 def anonymize_recording(
@@ -308,12 +432,12 @@ def anonymize_recording(
     destination_plain_path: Path,
     *,
     is_strict: bool = True,
-    should_stop: Callable[[], bool] = never_stop,
+    is_stop_requested: Callable[[], bool] = _is_never_stopped,
 ) -> Path:
     """Write an anonymized copy of a recording, compressed, and return its path.
 
-    A whole game takes minutes, in a thread that nothing outside can end: `should_stop` is asked
-    before each line of the recording, each time it is read, so that an engine asked to stop does
+    A copy is made in a thread that nothing outside can end: `is_stop_requested` is asked before
+    each line of the recording, each time it is read, so that an engine asked to stop does
     not live on until the copy is made.
 
     Args:
@@ -323,7 +447,8 @@ def anonymize_recording(
             was interrupted leaves one, is replaced whole.
         is_strict: Whether an identity left in the copy stops it. When not, the copy keeps it and
             the log says where it is, never what it is.
-        should_stop: Returns whether to give the copy up; asked from the thread that copies.
+        is_stop_requested: Asked at each line read, from the calling thread; the first yes ends
+            the copy. A thread cannot be cancelled, so whoever runs this in one stops it so.
 
     Returns:
         The compressed copy's path.
@@ -331,56 +456,64 @@ def anonymize_recording(
     Raises:
         AlreadyAnonymizedError: The source is an anonymized copy, strict or not; nothing is
             written.
-        AnonymizingStoppedError: `should_stop` said so; nothing is left behind.
+        CopyOverSourceError: The copy, or the file it is written to while it is open, is the
+            source; nothing is written.
         IdentityLeakError: When strict, an identity would still be in the copy; nothing is left
             behind.
+        CopyStoppedError: A stop was requested; nothing is left behind.
         ValueError: The destination does not end in `.jsonl`.
     """
     if not destination_plain_path.name.endswith(PLAIN_SUFFIX):
         raise ValueError(f"the copy is written to a {PLAIN_SUFFIX} file: {destination_plain_path}")
-    if is_anonymized_copy(source_path, should_stop):
+    # Asked of the system, not of the names: a link, or another case on a Mac, is the same file.
+    if any(
+        written_path.exists() and written_path.samefile(source_path)
+        for written_path in (destination_plain_path, _compressed_path_of(destination_plain_path))
+    ):
+        raise CopyOverSourceError(
+            f"the copy would be written over {source_path.name}, the recording it is made from;"
+            " give it another name"
+        )
+    if is_anonymized_copy(source_path, is_stop_requested):
         raise AlreadyAnonymizedError(
             f"{source_path.name} is already an anonymized copy;"
             " anonymize the recording it was made from"
         )
-    identity_map = collect_identities(source_path, should_stop)
+    identity_map = collect_identities(source_path, is_stop_requested)
     # The writer appends. What an interrupted run left at the destination is not part of this
     # copy, so it is removed, not continued.
     destination_plain_path.unlink(missing_ok=True)
     writer = RecordingWriter(destination_plain_path)
     try:
         _write_anonymized_lines(
-            source_path, writer, identity_map, is_strict=is_strict, should_stop=should_stop
+            _lines_until_stopped(source_path, is_stop_requested),
+            source_path,
+            writer,
+            identity_map,
+            is_strict=is_strict,
         )
-    except (IdentityLeakError, AnonymizingStoppedError):
+    except (IdentityLeakError, CopyStoppedError):
         writer.abandon()
         destination_plain_path.unlink()
         raise
     return writer.close()
 
 
-def _lines_until_stopped(
-    source_path: Path, should_stop: Callable[[], bool]
-) -> Iterator[RecordingLine]:
-    """Yield each record of a recording, asking before each whether to stop.
+def _compressed_path_of(plain_path: Path) -> Path:
+    """Return where a recording written plain ends up when it is closed.
 
     Args:
-        source_path: The recording.
-        should_stop: Returns whether to stop.
+        plain_path: The `.jsonl` path.
 
-    Yields:
-        The records.
-
-    Raises:
-        AnonymizingStoppedError: `should_stop` said so.
+    Returns:
+        The `.jsonl.xz` path beside it.
     """
-    for record in iter_recording_lines(source_path):
-        if should_stop():
-            raise AnonymizingStoppedError(f"asked to stop while copying {source_path.name}")
-        yield record
+    return plain_path.with_name(plain_path.name.removesuffix(PLAIN_SUFFIX) + COMPRESSED_SUFFIX)
 
 
-def is_anonymized_copy(recording_path: Path, should_stop: Callable[[], bool] = never_stop) -> bool:
+def is_anonymized_copy(
+    recording_path: Path, is_stop_requested: Callable[[], bool] = _is_never_stopped
+) -> bool:
     """Return whether a recording is an anonymized copy, told by what only a copy holds.
 
     A copy's pseudonyms are small numbers and `Player N` names, so taking one for a recording
@@ -396,12 +529,15 @@ def is_anonymized_copy(recording_path: Path, should_stop: Callable[[], bool] = n
 
     Args:
         recording_path: The recording.
-        should_stop: Returns whether to give up looking, with an `AnonymizingStoppedError`.
+        is_stop_requested: Asked at each line; the first yes ends the reading.
 
     Returns:
         Whether it holds a PUUID's pseudonym or a Riot ID's.
+
+    Raises:
+        CopyStoppedError: A stop was requested.
     """
-    for record in _lines_until_stopped(recording_path, should_stop):
+    for record in _lines_until_stopped(recording_path, is_stop_requested):
         if isinstance(record, SnapshotKeyframe) and _holds_pseudonym(record.payload, None):
             return True
         if isinstance(record, ClientResource) and (
@@ -412,9 +548,7 @@ def is_anonymized_copy(recording_path: Path, should_stop: Callable[[], bool] = n
     return False
 
 
-def collect_identities(
-    source_path: Path, should_stop: Callable[[], bool] = never_stop
-) -> IdentityMap:
+def collect_identities(source_path: Path, is_stop_requested: Callable[[], bool]) -> IdentityMap:
     """Find every identity in a recording and give each its pseudonym.
 
     The players of the scoreboard are numbered first, in its order, so that `Player 1` is the first
@@ -422,52 +556,66 @@ def collect_identities(
 
     Args:
         source_path: The recording.
-        should_stop: Returns whether to give up, with an `AnonymizingStoppedError`.
+        is_stop_requested: Asked at each line; the first yes ends the reading.
 
     Returns:
         The identities and their pseudonyms.
+
+    Raises:
+        CopyStoppedError: A stop was requested.
     """
-    identity_map = IdentityMap(champion_names=collect_champion_names(source_path, should_stop))
-    for payload in _iter_payloads(source_path, should_stop):
+    identity_map = IdentityMap(
+        champion_names=collect_champion_names(_lines_until_stopped(source_path, is_stop_requested))
+    )
+    for payload, is_live_answer in _iter_payloads(
+        _lines_until_stopped(source_path, is_stop_requested), source_path
+    ):
         all_players = payload.get(ALL_PLAYERS_KEY) if isinstance(payload, dict) else None
         if isinstance(all_players, list):
-            _collect_from_value(all_players, None, identity_map)
+            _collect_from_value(all_players, None, identity_map, is_live_answer=is_live_answer)
             break
-    for payload in _iter_payloads(source_path, should_stop):
-        _collect_from_value(payload, None, identity_map)
+    for payload, is_live_answer in _iter_payloads(
+        _lines_until_stopped(source_path, is_stop_requested), source_path
+    ):
+        _collect_from_value(payload, None, identity_map, is_live_answer=is_live_answer)
     return identity_map
 
 
-def collect_champion_names(
-    source_path: Path, should_stop: Callable[[], bool] = never_stop
-) -> frozenset[str]:
+def collect_champion_names(records: Iterable[RecordingLine]) -> frozenset[str]:
     """Find every champion's name and alias a recording holds.
 
-    They come from the players of the game's whole answers (`championName`), and from the client's
-    champion summary and champion files (`name` and `alias`). The answers written as changes are
-    not read: the players' champions are in the first whole answer and do not change.
+    They come from the players of the game's whole answers and of the client's (`championName`),
+    and from the client's champion summary and champion files (each champion's own `name` and
+    `alias`, not what is below them). The answers written as changes are not read: the players'
+    champions are in the first whole answer and do not change.
 
     Args:
-        source_path: The recording.
-        should_stop: Returns whether to give up, with an `AnonymizingStoppedError`.
+        records: The recording's lines.
 
     Returns:
         The names and aliases.
     """
     champion_names: set[str] = set()
-    for record in _lines_until_stopped(source_path, should_stop):
-        if isinstance(record, SnapshotKeyframe):
-            _collect_champion_names(record.payload, None, champion_names, is_champion_data=False)
-        elif isinstance(record, ClientResource):
-            is_champion_data = CHAMPION_DATA_PATH_PATTERN.search(record.path) is not None
-            _collect_champion_names(
-                record.payload, None, champion_names, is_champion_data=is_champion_data
+    for record in records:
+        if isinstance(record, SnapshotKeyframe | ClientResource):
+            _collect_players_champions(record.payload, None, champion_names)
+        if (
+            isinstance(record, ClientResource)
+            and CHAMPION_DATA_PATH_PATTERN.search(record.path) is not None
+        ):
+            champions = record.payload if isinstance(record.payload, list) else [record.payload]
+            champion_names.update(
+                name
+                for champion in champions
+                if isinstance(champion, dict)
+                for name in (champion.get(field_name) for field_name in CHAMPION_DATA_NAME_FIELDS)
+                if isinstance(name, str) and name
             )
     return frozenset(champion_names)
 
 
 def anonymize_value(
-    value: JsonValue, field_name: str | None, identity_map: IdentityMap
+    value: JsonValue, field_name: str | None, identity_map: IdentityMap, *, is_live_answer: bool
 ) -> JsonValue:
     """Return a copy of a JSON value with every identity replaced.
 
@@ -475,25 +623,30 @@ def anonymize_value(
         value: The value.
         field_name: The key the value sits under, or None at the top.
         identity_map: The identities and their pseudonyms.
+        is_live_answer: Whether the value is one of the game's own answers, not the client's.
 
     Returns:
         The anonymized copy.
     """
     if isinstance(value, dict):
         return {
-            identity_map.replace_text(key): anonymize_value(item, key, identity_map)
+            identity_map.replace_text(key): anonymize_value(
+                item, key, identity_map, is_live_answer=is_live_answer
+            )
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [anonymize_value(item, field_name, identity_map) for item in value]
+        return [
+            anonymize_value(item, field_name, identity_map, is_live_answer=is_live_answer)
+            for item in value
+        ]
     is_session_secret = (
         field_name in SESSION_SECRET_FIELDS or field_name in CHAT_TOKEN_FIELDS
     ) and isinstance(value, str | int)
-    is_token = isinstance(value, str) and JWT_PATTERN.fullmatch(value.strip()) is not None
-    if is_session_secret or is_token:
+    if is_session_secret:
         return "" if isinstance(value, str) else 0
-    if isinstance(value, str) and field_name not in GAME_CONTENT_FIELDS:
-        return identity_map.replace_text(value, field_name)
+    if isinstance(value, str):
+        return identity_map.value_in_copy(value, field_name, is_live_answer=is_live_answer)
     # A whole number is replaced only where the game writes an identity: elsewhere a kill count
     # or a price that happens to equal one is not that identity.
     if field_name in NUMBER_ID_FIELDS and isinstance(value, int) and not isinstance(value, bool):
@@ -520,7 +673,7 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
             for leak in (
                 [f"{path}/{key} (as a key): {kind}" for kind in identity_map.leaks_in(key)]
                 + (
-                    _jwt_leaks(item, f"{path}/{key}")
+                    _jwt_leaks(item, f"{path}/{key}", identity_map)
                     if key in GAME_CONTENT_FIELDS
                     else find_identity_leaks(item, f"{path}/{key}", identity_map)
                 )
@@ -545,17 +698,18 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
     return []
 
 
-def _jwt_leaks(value: JsonValue, path: str) -> list[str]:
+def _jwt_leaks(value: JsonValue, path: str, identity_map: IdentityMap) -> list[str]:
     """Return a leak for a string that holds a JWT, the one search made in game content too.
 
     Args:
         value: The value; anything but a string holds none.
         path: The value's own pointer.
+        identity_map: The identities, which know what is left in a string.
 
     Returns:
         One entry, `<pointer>: a JWT`, or none.
     """
-    if isinstance(value, str) and JWT_PATTERN.search(value):
+    if isinstance(value, str) and JWT_LEAK in identity_map.leaks_in(value):
         return [f"{path}: {JWT_LEAK}"]
     return []
 
@@ -582,7 +736,7 @@ def _holds_pseudonym(value: JsonValue, field_name: str | None) -> bool:
 
 
 def _collect_from_value(
-    value: JsonValue, field_name: str | None, identity_map: IdentityMap
+    value: JsonValue, field_name: str | None, identity_map: IdentityMap, *, is_live_answer: bool
 ) -> None:
     """Note the identities held by a JSON value and everything inside it.
 
@@ -590,23 +744,23 @@ def _collect_from_value(
         value: The value.
         field_name: The key it sits under, or None at the top.
         identity_map: Where the identities are noted.
+        is_live_answer: Whether the value is one of the game's own answers, not the client's.
     """
     if isinstance(value, dict):
         for key, item in value.items():
-            _collect_from_value(item, key, identity_map)
+            _collect_from_value(item, key, identity_map, is_live_answer=is_live_answer)
         return
     if isinstance(value, list):
         for item in value:
-            _collect_from_value(item, field_name, identity_map)
+            _collect_from_value(item, field_name, identity_map, is_live_answer=is_live_answer)
         return
     if field_name in NAME_FIELDS and isinstance(value, str):
-        is_hidden_players_champion = (
-            field_name in SUMMONER_NAME_FIELDS and value in identity_map.champion_names
-        )
-        if not is_hidden_players_champion:
+        if not identity_map.is_hidden_players_champion(
+            value, field_name, is_live_answer=is_live_answer
+        ):
             identity_map.add_player_name(value)
     elif field_name in TAG_LINE_FIELDS and isinstance(value, str) and value:
-        identity_map.tag_lines.add(value)
+        identity_map.add_tag_line(value)
     elif field_name in PUUID_FIELDS and isinstance(value, str):
         identity_map.add_puuid(value)
     elif field_name in NUMBER_ID_FIELDS and isinstance(value, int) and not isinstance(value, bool):
@@ -615,79 +769,93 @@ def _collect_from_value(
         identity_map.add_number(int(value))
 
 
-def _collect_champion_names(
-    value: JsonValue, field_name: str | None, champion_names: set[str], *, is_champion_data: bool
+def _collect_players_champions(
+    value: JsonValue, field_name: str | None, champion_names: set[str]
 ) -> None:
-    """Note the champions' names held by a JSON value and everything inside it.
+    """Note the players' champions held by a JSON value and everything inside it.
 
     Args:
         value: The value.
         field_name: The key it sits under, or None at the top.
         champion_names: Where the names are noted.
-        is_champion_data: Whether the value is the client's champion summary or a champion's file,
-            whose `name` is a champion's too.
     """
     if isinstance(value, dict):
         for key, item in value.items():
-            _collect_champion_names(item, key, champion_names, is_champion_data=is_champion_data)
-        return
-    if isinstance(value, list):
+            _collect_players_champions(item, key, champion_names)
+    elif isinstance(value, list):
         for item in value:
-            _collect_champion_names(
-                item, field_name, champion_names, is_champion_data=is_champion_data
-            )
-        return
-    is_name_field = field_name in CHAMPION_NAME_FIELDS or (
-        is_champion_data and field_name == CHAMPION_DATA_NAME_FIELD
-    )
-    if is_name_field and isinstance(value, str) and value:
+            _collect_players_champions(item, field_name, champion_names)
+    elif field_name == CHAMPION_NAME_FIELD and isinstance(value, str) and value:
         champion_names.add(value)
 
 
-def _iter_payloads(source_path: Path, should_stop: Callable[[], bool]) -> Iterator[JsonValue]:
+def _lines_until_stopped(
+    recording_path: Path, is_stop_requested: Callable[[], bool]
+) -> Iterator[RecordingLine]:
+    """Yield each line of a recording, asking before each whether to go on.
+
+    Args:
+        recording_path: The recording.
+        is_stop_requested: The question.
+
+    Yields:
+        The lines.
+
+    Raises:
+        CopyStoppedError: A stop was requested.
+    """
+    for record in iter_recording_lines(recording_path):
+        if is_stop_requested():
+            raise CopyStoppedError(f"stopped while copying {recording_path.name}")
+        yield record
+
+
+def _iter_payloads(
+    records: Iterable[RecordingLine], recording_path: Path
+) -> Iterator[tuple[JsonValue, bool]]:
     """Yield every payload of a recording, game snapshots whole, in file order.
 
     Args:
-        source_path: The recording.
-        should_stop: Returns whether to give up, with an `AnonymizingStoppedError`.
+        records: The recording's lines.
+        recording_path: The recording, for the message of an error in it.
 
     Yields:
-        Each game snapshot and each client answer, and each client answer's path as text.
+        Each answer of the game or of the client, and whether it is the game's.
     """
     current_payload: JsonValue = None
-    for record in _lines_until_stopped(source_path, should_stop):
+    for record in records:
         if isinstance(record, SnapshotKeyframe):
             current_payload = record.payload
-            yield current_payload
+            yield current_payload, True
         elif isinstance(record, SnapshotDelta):
-            current_payload = changed_payload(current_payload, record, source_path)
-            yield current_payload
+            current_payload = changed_payload(current_payload, record, recording_path)
+            yield current_payload, True
         elif isinstance(record, ClientResource):
-            yield record.payload
+            yield record.payload, False
 
 
 def _write_anonymized_lines(
+    records: Iterable[RecordingLine],
     source_path: Path,
     writer: RecordingWriter,
     identity_map: IdentityMap,
     *,
     is_strict: bool,
-    should_stop: Callable[[], bool],
 ) -> None:
     """Write each line of the source to the writer, anonymized, checking each for leaks first.
 
     Args:
-        source_path: The recording to copy.
+        records: The lines of the recording to copy.
+        source_path: The recording, for the message of an error in it.
         writer: The copy's writer.
         identity_map: The identities and their pseudonyms.
         is_strict: Whether a leak stops the copy rather than being logged.
-        should_stop: Returns whether to give up, with an `AnonymizingStoppedError`.
 
     Raises:
         IdentityLeakError: When strict, a line would still hold an identity.
     """
     current_payload: JsonValue = None
-    for record in _lines_until_stopped(source_path, should_stop):
+    for record in records:
         if isinstance(record, RecordingStarted):
             writer.write_started(
                 started_at=record.started_at,
@@ -703,7 +871,11 @@ def _write_anonymized_lines(
             writer.write_snapshot(
                 received_at_seconds=record.received_at_seconds,
                 payload=_anonymized_and_checked(
-                    current_payload, "snapshot", identity_map, is_strict=is_strict
+                    current_payload,
+                    "snapshot",
+                    identity_map,
+                    is_strict=is_strict,
+                    is_live_answer=True,
                 ),
             )
         elif isinstance(record, ClientResource):
@@ -718,7 +890,11 @@ def _write_anonymized_lines(
                 received_at_seconds=record.received_at_seconds,
                 path=anonymized_path,
                 payload=_anonymized_and_checked(
-                    record.payload, anonymized_path, identity_map, is_strict=is_strict
+                    record.payload,
+                    anonymized_path,
+                    identity_map,
+                    is_strict=is_strict,
+                    is_live_answer=False,
                 ),
             )
         elif isinstance(record, RecordingEnded):
@@ -726,33 +902,39 @@ def _write_anonymized_lines(
 
 
 def _anonymized_and_checked(
-    payload: JsonValue, where: str, identity_map: IdentityMap, *, is_strict: bool
+    payload: JsonValue,
+    where: str,
+    identity_map: IdentityMap,
+    *,
+    is_strict: bool,
+    is_live_answer: bool,
 ) -> JsonValue:
     """Return a payload anonymized, after checking that no identity is left in it.
 
     Args:
         payload: The payload.
-        where: What the payload is, for the error message.
+        where: What the payload is, for the error message: a client answer's is its path.
         identity_map: The identities and their pseudonyms.
         is_strict: Whether a leak stops the copy rather than being logged.
+        is_live_answer: Whether the payload is one of the game's own answers, not the client's.
 
     Returns:
         The anonymized payload.
     """
-    anonymized_payload = anonymize_value(payload, None, identity_map)
-    _handle_leaks(
-        find_identity_leaks(anonymized_payload, "", identity_map),
-        where,
-        identity_map,
-        is_strict=is_strict,
-    )
+    anonymized_payload = anonymize_value(payload, None, identity_map, is_live_answer=is_live_answer)
+    all_leaks = find_identity_leaks(anonymized_payload, "", identity_map)
+    # A name found in the client's files about the game is the game's own word: an item, a rune
+    # or an ability a player is called like.
+    is_game_data = where.startswith(GAME_DATA_PATH_PREFIX)
+    leaks = [leak for leak in all_leaks if not (is_game_data and leak.endswith(f": {NAME_LEAK}"))]
+    _handle_leaks(leaks, where, identity_map, is_strict=is_strict)
     return anonymized_payload
 
 
 def _handle_leaks(
     leaks: list[str], where: str, identity_map: IdentityMap, *, is_strict: bool
 ) -> None:
-    """Stop the copy when there is any leak, or when not strict, log where each one is.
+    """Stop the copy when there is any leak, or when not strict, log once where each one is.
 
     Neither the error nor the log holds an identity: each says where a leak is and, in the error,
     what kind of value it is; a pointer that itself holds one (a key that is a name) is not shown.
@@ -760,29 +942,34 @@ def _handle_leaks(
     Args:
         leaks: What was found, one entry each, as `<pointer>: <kind of identity>`.
         where: What was searched, for the error message.
-        identity_map: The identities, to keep them out of the message.
+        identity_map: The identities, to keep them out of the message, and what was logged.
         is_strict: Whether a leak stops the copy rather than being logged.
 
     Raises:
         IdentityLeakError: When strict, there is at least one leak.
     """
-    if not leaks:
+    new_leaks = [leak for leak in leaks if (where, leak) not in identity_map.logged_leaks]
+    if not new_leaks:
         return
-    pointers_and_kinds = [leak.rpartition(": ") for leak in leaks[:MOST_LEAKS_SHOWN]]
+    shown_leaks = new_leaks[:MOST_LEAKS_SHOWN]
+    pointers_and_kinds = [leak.rpartition(": ") for leak in shown_leaks]
     shown_pointers_and_kinds = [
         (HIDDEN_POINTER if identity_map.leaks_in(pointer) else pointer, kind)
         for pointer, _, kind in pointers_and_kinds
     ]
     if not is_strict:
+        identity_map.logged_leaks.update((where, leak) for leak in shown_leaks)
         logger.warning(
             "a name was left in the copy at %s",
             ", ".join(pointer for pointer, _ in shown_pointers_and_kinds),
         )
         return
-    shown_leaks = "; ".join(f"{pointer}: {kind}" for pointer, kind in shown_pointers_and_kinds)
+    leaks_text = "; ".join(f"{pointer}: {kind}" for pointer, kind in shown_pointers_and_kinds)
     more_leaks = (
-        f" (and {len(leaks) - MOST_LEAKS_SHOWN} more)" if len(leaks) > MOST_LEAKS_SHOWN else ""
+        f" (and {len(new_leaks) - MOST_LEAKS_SHOWN} more)"
+        if len(new_leaks) > MOST_LEAKS_SHOWN
+        else ""
     )
     raise IdentityLeakError(
-        f"an identity would stay in the copy ({where}): {shown_leaks}{more_leaks}"
+        f"an identity would stay in the copy ({where}): {leaks_text}{more_leaks}"
     )

@@ -83,6 +83,7 @@ from leagueasymode.problem_report import make_problem_report
 from leagueasymode.recorder import RecorderTimings, record_games
 from leagueasymode.recording.anonymize import (
     AlreadyAnonymizedError,
+    CopyOverSourceError,
     IdentityLeakError,
     anonymize_recording,
 )
@@ -91,6 +92,7 @@ from leagueasymode.recording.file_format import (
     PLAIN_SUFFIX,
     RecordingFormatError,
 )
+from leagueasymode.recording.resend import ResendPlan, plan_resend, resend_games
 from leagueasymode.recording.sender import (
     GameSender,
     finish_interrupted_recordings,
@@ -176,6 +178,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             Path(parsed.recording), Path(parsed.output) if parsed.output else None
         ),
         "doctor": lambda: _doctor(Path(parsed.recordings)),
+        "resend": lambda: _resend(settings, is_confirmed=parsed.confirm),
         "record": lambda: asyncio.run(
             _until_interrupted(
                 lambda stop_requested: record_until_stopped(settings, stop_requested)
@@ -210,7 +213,19 @@ def _refuse_unreadable_recording(error: RecordingFormatError | OSError) -> int:
         if isinstance(error, OSError) and error.filename is not None
         else str(error)
     )
-    sys.stderr.write(f"leagueasymode: {reason}\n")
+    return _refuse(reason)
+
+
+def _refuse(problem: str) -> int:
+    """Say in one line why a command cannot do what was asked.
+
+    Args:
+        problem: Why.
+
+    Returns:
+        The exit code of a failure.
+    """
+    sys.stderr.write(f"leagueasymode: {problem}\n")
     return EXIT_FAILURE
 
 
@@ -293,9 +308,7 @@ async def run_overlay(
                 friends_path=_friends_path(settings),
                 claude_take_path=_claude_take_path(settings),
                 send_games=game_sender.send_unsent,
-                make_report=_report_maker(
-                    engine, status, game_sender, settings, stop_requested.is_set
-                ),
+                make_report=_report_maker(engine, status, game_sender, settings, stop_requested),
             )
         )
         await runner.setup()
@@ -374,9 +387,9 @@ async def run_overlay(
 async def _send_until_stopped(game_sender: GameSender, stop_requested: asyncio.Event) -> None:
     """Send the games not yet sent, giving the round up when a stop is requested.
 
-    A round can wait two minutes for one answer of GitHub's, and take longer than that to
-    anonymize one game; an engine asked to stop waits for neither. What the round had sent is in
-    the sent log; the rest goes at the next start.
+    A round can wait two minutes for one answer of GitHub's, and a copy takes seconds to make; an
+    engine asked to stop waits for neither. What the round had sent is in the sent log; the rest
+    goes at the next start.
 
     Args:
         game_sender: Sends the games.
@@ -399,7 +412,7 @@ def _report_maker(
     status: StatusBoard,
     game_sender: GameSender,
     settings: Settings,
-    should_stop: Callable[[], bool],
+    stop_requested: asyncio.Event,
 ) -> Callable[[str, dict[str, str]], Awaitable[str]]:
     """Return what makes a problem report when the app asks, and sends it at once.
 
@@ -408,8 +421,7 @@ def _report_maker(
         status: The status board, whose report goes in.
         game_sender: Sends the report with the games.
         settings: Where the recordings, and so the reports, are.
-        should_stop: Returns whether the engine is stopping: a report made then goes without the
-            game.
+        stop_requested: Set to stop; a report being made then goes without its game.
 
     Returns:
         A function making a report from the player's note and the app's lines, returning its name.
@@ -428,7 +440,7 @@ def _report_maker(
                 identities=set(engine.seen_identities),
                 home_directory=Path.home(),
                 now=datetime.datetime.now(datetime.UTC),
-                should_stop=should_stop,
+                is_stop_requested=stop_requested.is_set,
             )
         )
         sending_round: asyncio.Future[None] = asyncio.ensure_future(game_sender.send_unsent())
@@ -439,11 +451,24 @@ def _report_maker(
     return make_report
 
 
+def _github_token_source(settings: Settings) -> Callable[[], str | None]:
+    """Return what reads the GitHub token: the setting when it is set, else the Keychain.
+
+    Args:
+        settings: The settings.
+
+    Returns:
+        A function returning the token, or None while there is none.
+    """
+    settings_token = settings.github_token
+    return lambda: settings_token.get_secret_value() if settings_token else keychain_token()
+
+
 def _game_sender(
     session: aiohttp.ClientSession,
     settings: Settings,
-    status: StatusBoard,
-    setting_problems: Sequence[SettingProblem],
+    status: StatusBoard | None,
+    setting_problems: Sequence[SettingProblem] = (),
 ) -> GameSender:
     """Return what sends the recorded games, anonymized, to the games' repository.
 
@@ -451,7 +476,7 @@ def _game_sender(
         session: The HTTP session.
         settings: The repository, GitHub's address, the token if set there, and where the
             recordings are.
-        status: The status board, told how sending stands.
+        status: The status board, told how sending stands; None to tell nothing.
         setting_problems: The settings refused; one that says where games go stops sending.
 
     Returns:
@@ -460,17 +485,12 @@ def _game_sender(
     sending_problem = next(
         (problem.describe() for problem in setting_problems if problem.stops_sending), None
     )
-    settings_token = settings.github_token
-
-    def token() -> str | None:
-        return settings_token.get_secret_value() if settings_token else keychain_token()
-
     api_base_url = settings.github_api_base_url
     return GameSender(
         session,
         settings.recordings_directory or default_recordings_directory(),
         settings.send_games_to,
-        token_source=token,
+        token_source=_github_token_source(settings),
         api_base_url=api_base_url,
         tls_context=create_system_tls_context() if api_base_url.startswith("https") else None,
         status=status,
@@ -1160,7 +1180,7 @@ def _anonymize(recording_path: Path, output_path: Path | None) -> int:
     destination_plain_path = destination_path.with_name(destination_path.name.removesuffix(".xz"))
     try:
         written_path = anonymize_recording(recording_path, destination_plain_path)
-    except (IdentityLeakError, AlreadyAnonymizedError) as error:
+    except (IdentityLeakError, AlreadyAnonymizedError, CopyOverSourceError) as error:
         logger.error("%s", error)
         return EXIT_FAILURE
     except (RecordingFormatError, OSError) as error:
@@ -1188,6 +1208,53 @@ def _doctor(file_or_folder: Path) -> int:
     for line in report.lines:
         print(line)  # noqa: T201 - the command's output
     return EXIT_FAILURE if report.is_any_damaged else EXIT_SUCCESS
+
+
+def _resend(settings: Settings, *, is_confirmed: bool) -> int:
+    """List the games whose copies would be made and sent again, or, confirmed, send them.
+
+    Args:
+        settings: Where the recordings are, the repository and the token.
+        is_confirmed: Whether to send; otherwise nothing is written, and nothing asked of GitHub.
+
+    Returns:
+        The exit code: a failure when a copy is not up to date in the repository at the end.
+    """
+    if not settings.send_games_to:
+        return _refuse("LEAGUEASYMODE_SEND_GAMES_TO is empty: games go nowhere")
+    plan = plan_resend(settings.recordings_directory or default_recordings_directory())
+    if not is_confirmed:
+        for line in plan.preview_lines(settings.send_games_to):
+            print(line)  # noqa: T201 - the command's output
+        return EXIT_SUCCESS
+    token = _github_token_source(settings)()
+    if token is None:
+        return _refuse("no GitHub token in the Keychain: nothing was sent")
+    try:
+        is_all_up_to_date = asyncio.run(_send_again(settings, plan, token))
+    except KeyboardInterrupt:
+        return _refuse("stopped; run it again to go on from here")
+    return EXIT_SUCCESS if is_all_up_to_date else EXIT_FAILURE
+
+
+async def _send_again(settings: Settings, plan: ResendPlan, token: str) -> bool:
+    """Send each game of a plan again, printing one line a game as it goes.
+
+    Args:
+        settings: The repository and GitHub's address.
+        plan: The games.
+        token: The GitHub token.
+
+    Returns:
+        Whether every copy is up to date in the repository.
+    """
+    async with aiohttp.ClientSession() as session:
+        return await resend_games(
+            _game_sender(session, settings, None),
+            plan,
+            token,
+            say=lambda line: print(line, flush=True),  # noqa: T201 - the command's output
+        )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -1278,4 +1345,13 @@ def _build_parser() -> argparse.ArgumentParser:
         help="print what each recording holds and the signs of a damaged copy, a line each",
     )
     doctor_command.add_argument("recordings", help="a recording (.jsonl.xz) or a folder of them")
+    resend_command = commands.add_parser(
+        "resend",
+        help="list the recorded games whose copies in the games' repository would be made again",
+    )
+    resend_command.add_argument(
+        "--confirm",
+        action="store_true",
+        help="anonymize each again and replace its copy, a line a game; run again to go on",
+    )
     return parser

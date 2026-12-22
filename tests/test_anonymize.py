@@ -1,4 +1,6 @@
+import cProfile
 import datetime
+import itertools
 import lzma
 from pathlib import Path
 from typing import Final
@@ -20,17 +22,23 @@ from game_payloads import (
     ranked_stats,
 )
 from leagueasymode.recording.anonymize import (
+    NUMBER_LEAK,
     AlreadyAnonymizedError,
-    AnonymizingStoppedError,
+    CopyOverSourceError,
+    CopyStoppedError,
     IdentityLeakError,
+    IdentityMap,
     anonymize_recording,
     is_anonymized_copy,
 )
 from leagueasymode.recording.file_format import ClientResource
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
 from leagueasymode.recording.writer import RecordingWriter
-from synthetic_recordings import GAME_ID as RAW_GAME_ID
 from synthetic_recordings import (
+    CHAMPION_FILE_PATH,
+    CHAMPION_SUMMARY_PATH,
+    END_OF_GAME_PATH,
+    ITEMS_PATH,
     SERVER_ADDRESS,
     SERVER_PORT,
     SPECTATOR_KEY,
@@ -43,6 +51,7 @@ from synthetic_recordings import (
     values_under,
     write_raw_recording,
 )
+from synthetic_recordings import GAME_ID as RAW_GAME_ID
 
 STARTED_AT: Final = datetime.datetime(2026, 10, 8, 14, 0, tzinfo=datetime.UTC)
 TIMELINE_PATH: Final = f"/lol-match-history/v1/game-timelines/{GAME_ID}"
@@ -329,6 +338,75 @@ def test_the_players_names_are_still_replaced_beside_the_champions(tmp_path: Pat
     assert set(values_under(copy_path, "tagLine")) == {"ANON"}
 
 
+def client_answer(recording_path: Path, path: str) -> JsonValue:
+    """The one answer of the League client a recording holds for a path."""
+    [payload] = [
+        line.payload
+        for line in iter_recording_lines(recording_path)
+        if isinstance(line, ClientResource) and line.path == path
+    ]
+    return payload
+
+
+@pytest.mark.parametrize("is_strict", [True, False])
+def test_a_player_called_like_game_content_loses_their_name_after_the_game(
+    tmp_path: Path, *, is_strict: bool
+) -> None:
+    # The live answers write a hidden player's champion under `summonerName`; the end-of-game
+    # block writes the player's own name there. One called like a champion, or like any skin or
+    # ability of a champion in the game, kept theirs, and the strict copy passed it.
+    source_path = write_raw_recording(tmp_path)
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=is_strict)
+    end_of_game = client_answer(copy_path, END_OF_GAME_PATH)
+    assert isinstance(end_of_game, dict) and isinstance(end_of_game["teams"], list)
+    copied_players = [
+        player
+        for team in end_of_game["teams"]
+        if isinstance(team, dict) and isinstance(team["players"], list)
+        for player in team["players"]
+        if isinstance(player, dict)
+    ]
+    assert [player["championName"] for player in copied_players] == [
+        player.champion_name for player in SYNTHETIC_PLAYERS
+    ]
+    copied_names = [player["summonerName"] for player in copied_players]
+    assert copied_names == [player["riotIdGameName"] for player in copied_players]
+    assert len(set(copied_names)) == len(SYNTHETIC_PLAYERS)
+    assert all(str(name).startswith("Player ") for name in copied_names)
+    # The game's own files, and what the live answers say of the champions, stay as they were.
+    for path in (CHAMPION_FILE_PATH, CHAMPION_SUMMARY_PATH, ITEMS_PATH):
+        assert client_answer(copy_path, path) == client_answer(source_path, path)
+    live_names = [
+        [name for pointer, name in leaves_of(frame.payload) if pointer.endswith("/summonerName")]
+        for frame in iter_game_frames(copy_path)
+    ]
+    champion_names = [player.champion_name for player in SYNTHETIC_PLAYERS]
+    assert live_names == [[champion_names[0], *champion_names]] * len(live_names)
+
+
+@pytest.mark.parametrize("game_name", ["Popstar", "Popstar Ahri", "Boots", "Dragon Strike"])
+def test_a_player_called_like_a_skin_or_an_item_does_not_stop_the_strict_copy(
+    tmp_path: Path, game_name: str
+) -> None:
+    # Riot's own files and the skin's name in the live answers hold these words for everyone.
+    named: JsonValue = {"gameName": game_name, "tagLine": "NA1", "summonerName": game_name}
+    source_path = write_raw_recording(tmp_path, extra_resources=[("/lol-test/v1/name", named)])
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl")
+    assert client_answer(copy_path, "/lol-test/v1/name") == {
+        "gameName": "Player 6",
+        "tagLine": "ANON",
+        "summonerName": "Player 6",
+    }
+    assert values_under(copy_path, "skinName") == values_under(source_path, "skinName")
+
+
+def test_a_name_like_an_abilitys_still_stops_the_strict_copy_in_free_text(tmp_path: Path) -> None:
+    said: JsonValue = {"body": "gg Charm"}
+    source_path = write_raw_recording(tmp_path, extra_resources=[("/lol-test/v1/chat", said)])
+    with pytest.raises(IdentityLeakError, match="/body: a player's name"):
+        anonymize_recording(source_path, tmp_path / "copy.jsonl")
+
+
 def test_a_tag_line_is_replaced_only_where_a_tag_line_is_written(tmp_path: Path) -> None:
     # In one sent game a champion's alias equalled a player's tag line and became `ANON`.
     tagged: JsonValue = {"gameName": "Loud Heron", "tagLine": "Belveth", "puuid": "raw-puuid-x-9"}
@@ -336,9 +414,9 @@ def test_a_tag_line_is_replaced_only_where_a_tag_line_is_written(tmp_path: Path)
     copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
     assert values_under(copy_path, "alias") == values_under(source_path, "alias")
     assert recording_payloads(copy_path)[-1][1] == {
-        "gameName": "Player 5",
+        "gameName": "Player 6",
         "tagLine": "ANON",
-        "puuid": "anonymous-puuid-5",
+        "puuid": "anonymous-puuid-6",
     }
 
 
@@ -466,29 +544,130 @@ def test_a_leftover_of_an_interrupted_run_is_replaced_not_appended_to(tmp_path: 
     assert not leftover_path.exists()
 
 
-def test_a_copy_asked_to_stop_stops_at_the_next_line_and_leaves_nothing(tmp_path: Path) -> None:
-    # Review I7: a whole game takes minutes to copy, and an engine asked to stop waits for it.
+def pattern_searches_of_a_strict_copy(directory: Path, *, quiet_snapshot_count: int) -> int:
+    """How many times a strict copy of a game with 200 long ids runs a regular expression."""
+    directory.mkdir()
+    source_path = write_raw_recording(
+        directory, past_game_count=200, quiet_snapshot_count=quiet_snapshot_count
+    )
+    profile = cProfile.Profile()
+    profile.runcall(anonymize_recording, source_path, directory / "copy.jsonl")
+    return sum(
+        entry.callcount
+        for entry in profile.getstats()
+        if isinstance(entry.code, str) and "'re.Pattern' objects" in entry.code
+    )
+
+
+def test_a_string_seen_before_is_not_searched_again(tmp_path: Path) -> None:
+    # Every string of every rebuilt answer went through one search per long number, twice. A real
+    # game holds about 200 (the ids in the players' match histories) and 2,000 to 4,000 answers,
+    # nearly the same each time: its copy took a core of the owner's Mac 4 to 18 minutes.
+    searches_of_short_game = pattern_searches_of_a_strict_copy(
+        tmp_path / "short", quiet_snapshot_count=10
+    )
+    searches_of_long_game = pattern_searches_of_a_strict_copy(
+        tmp_path / "long", quiet_snapshot_count=60
+    )
+    assert searches_of_long_game - searches_of_short_game < 50
+    # Each distinct string is searched a few times in all, not once per long number.
+    assert searches_of_short_game < 5000
+
+
+def test_what_a_string_became_is_forgotten_when_an_identity_is_added() -> None:
+    identity_map = IdentityMap()
+    text = "/lol-match-history/v1/games/7300000042"
+    assert identity_map.replace_text(text) == text
+    assert identity_map.leaks_in(text) == []
+    name_in_copy = identity_map.value_in_copy("Quiet Otter", "gameName", is_live_answer=False)
+    assert name_in_copy == "Quiet Otter"
+    identity_map.add_number(7300000042)
+    identity_map.add_player_name("Quiet Otter")
+    assert identity_map.replace_text(text) == "/lol-match-history/v1/games/1"
+    assert identity_map.leaks_in(text) == ["an account, summoner or game number"]
+    new_name_in_copy = identity_map.value_in_copy("Quiet Otter", "gameName", is_live_answer=False)
+    assert new_name_in_copy == "Player 1"
+    assert identity_map.leaks_in("gg Quiet Otter") == ["a player's name"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_text"),
+    [
+        ("game 7300000042, then 7300000042.", "game 1, then 1."),
+        # A longer run of digits is another number, and so is one with a zero before it.
+        ("17300000042 73000000421 07300000042", "17300000042 73000000421 07300000042"),
+        ("\u0661" + "7300000042", "\u0661" + "7300000042"),
+        ("8100000 is short of nothing, 81000001 is", "8100000 is short of nothing, 2 is"),
+        # Too short to be an id wherever it stands.
+        ("12345", "12345"),
+    ],
+)
+def test_a_long_number_is_replaced_where_it_stands_whole(text: str, expected_text: str) -> None:
+    identity_map = IdentityMap()
+    for number_id in (7300000042, 81000001, 12345):
+        identity_map.add_number(number_id)
+    assert identity_map.replace_text(text) == expected_text
+    is_replaced = text != expected_text
+    assert identity_map.leaks_in(text) == [NUMBER_LEAK] * is_replaced
+    assert identity_map.leaks_in(expected_text) == []
+
+
+def test_a_stop_ends_the_copy_at_whatever_line_it_is(tmp_path: Path) -> None:
     source_path = write_raw_recording(tmp_path)
     line_count = len(list(iter_recording_lines(source_path)))
-    asked_count: list[int] = []
+    questions_asked = 0
+    for questions_before_stop in itertools.count():
+        questions = itertools.count()
+        try:
+            anonymize_recording(
+                source_path,
+                tmp_path / "copy.jsonl",
+                is_stop_requested=lambda: next(questions) >= questions_before_stop,  # noqa: B023  called before the loop goes on
+            )
+        except CopyStoppedError:
+            assert [path.name for path in tmp_path.iterdir()] == ["game.jsonl.xz"]
+        else:
+            questions_asked = questions_before_stop
+            break
+    # Asked at each line of the pass that writes the copy, and of each pass before it.
+    assert questions_asked >= 4 * line_count
 
-    def never() -> bool:
-        asked_count.append(1)
-        return False
 
-    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", should_stop=never)
-    copy_path.unlink()
-    # Asked before each line, each of the times the recording is read.
-    questions_in_all = len(asked_count)
-    assert questions_in_all >= 4 * line_count
-    for stop_at in (1, line_count + 1, questions_in_all):
-        asked_count.clear()
+@pytest.mark.parametrize("source_name", ["game.jsonl", "game.jsonl.xz"])
+def test_a_copy_is_never_written_over_its_own_recording(tmp_path: Path, source_name: str) -> None:
+    # `anonymize game.jsonl --output game.jsonl.xz` works in game.jsonl, the recording itself, and
+    # emptied it before a line was read; from game.jsonl.xz the copy would take its place.
+    compressed_path = write_raw_recording(tmp_path)
+    source_path = tmp_path / source_name
+    if source_path != compressed_path:
+        source_path.write_bytes(lzma.decompress(compressed_path.read_bytes()))
+        compressed_path.unlink()
+    source_bytes = source_path.read_bytes()
+    (tmp_path / "elsewhere").symlink_to(tmp_path)
+    for destination_plain_path in (
+        tmp_path / "game.jsonl",
+        tmp_path / "elsewhere" / "game.jsonl",
+    ):
+        with pytest.raises(CopyOverSourceError) as raised:
+            anonymize_recording(source_path, destination_plain_path)
+        assert str(raised.value) == (
+            f"the copy would be written over {source_name}, the recording it is made from;"
+            " give it another name"
+        )
+        assert source_path.read_bytes() == source_bytes
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["elsewhere", source_name]
 
-        def stop_here(stop_at: int = stop_at) -> bool:
-            asked_count.append(1)
-            return len(asked_count) >= stop_at
 
-        with pytest.raises(AnonymizingStoppedError):
-            anonymize_recording(source_path, tmp_path / "copy.jsonl", should_stop=stop_here)
-        assert len(asked_count) == stop_at
-        assert [path.name for path in tmp_path.iterdir()] == [source_path.name]
+def test_a_name_left_in_every_answer_is_logged_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A player called like a word of every answer (the Rift's `mapTerrain` is "Default") had a
+    # line logged for each of the game's thousands of answers.
+    named: JsonValue = {"gameName": "Default", "tagLine": "NA1"}
+    source_path = write_raw_recording(
+        tmp_path, extra_resources=[("/lol-test/v1/name", named)], quiet_snapshot_count=20
+    )
+    anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    assert [record.getMessage() for record in caplog.records] == [
+        "a name was left in the copy at /gameData/mapTerrain"
+    ]
