@@ -107,7 +107,8 @@ at the left edge of the window, clear of League's own scoreboard, augments and s
 your team above the enemy's, each player's rank, recent record, games and win rate on their
 champion, tags and item gold, and on the Rift each lane's item-gold lead beside your laner (the owner,
 with Mobalytics' "Player Overview" in mind: "When tabbed we can show the detailed stats"); it is a
-fifth movable widget. While it shows, a callout too long for the room beside it wraps.
+fifth movable widget. Callouts that reach into its rows wrap where the room beside it is too narrow
+for them; callouts wholly above or below it stay as wide as their text.
 
 **Moving the widgets:** "Edit layout (Esc to finish)" in the menu makes the overlay take clicks,
 tints the whole overlay so that the layer catching them shows even when the page shows nothing,

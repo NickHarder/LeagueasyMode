@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T06:47:05Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:14:41Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -285,7 +285,8 @@ movable widget's offset from its usual place, as shares of the overlay's width a
 with `PUT /layout` only with the header `X-LeagueasyMode-Request: layout`, sent back with every
 state, and kept in `layout.json` (`LEAGUEASYMODE_LAYOUT` moves it). A file that cannot be read
 puts every widget in its usual place. The server pulls back an offset past
-every place a drag can reach, which only the sliders can send (`WIDGET_OFFSET_LIMITS`).
+every place a drag can reach, which only the sliders can send (`WIDGET_OFFSET_LIMITS`), and answers
+with the layout it kept, which the sliders then show.
 
 The owner's friends list (phase 11.5) is kept apart from both: their Riot IDs, written on the
 settings page one a line and saved with `PUT /friends` (header `X-LeagueasyMode-Request:

@@ -288,13 +288,28 @@ function layoutElement(startLayout) {
     const section = htmlElement("section", "settings-layout");
     const status = htmlElement("p", "settings-layout-status");
     status.setAttribute("role", "status");
+    const refreshers = [];
+    /** Show the layout the engine keeps, on every slider. */
+    const showKeptLayout = (keptLayout) => {
+        layout = keptLayout;
+        for (const refresh of refreshers) {
+            refresh();
+        }
+    };
     const saveLayout = async () => {
+        const sentLayout = layout;
         try {
             const response = await fetch("/layout", {
                 method: "PUT",
                 headers: { "Content-Type": "application/json", [REQUEST_HEADER]: LAYOUT_REQUEST_VALUE },
-                body: JSON.stringify(layout),
+                body: JSON.stringify(sentLayout),
             });
+            const answer = response.ok ? await response.json() : null;
+            // The engine pulls a place far outside the window back: the slider goes where the widget
+            // is, unless it was moved again since.
+            if (isOverlayLayout(answer) && layout === sentLayout) {
+                showKeptLayout(answer);
+            }
             status.textContent = response.ok ? "Saved" : `Not saved: the engine answered ${String(response.status)}`;
             status.dataset["state"] = response.ok ? "saved" : "failed";
         }
@@ -323,7 +338,6 @@ function layoutElement(startLayout) {
     const setFit = (fit) => {
         change({ ...layout, minimap_fit: fit });
     };
-    const refreshers = [];
     const widgetGroups = MOVABLE_WIDGETS.map((widget) => {
         const title = WIDGET_TITLES[widget];
         const placeRange = { min: -PERCENT, max: PERCENT, step: 0.5 };
@@ -415,10 +429,7 @@ function layoutElement(startLayout) {
                 const response = await fetch("/layout");
                 const answer = response.ok ? await response.json() : null;
                 if (isOverlayLayout(answer) && saveTimer === undefined) {
-                    layout = answer;
-                    for (const refresh of refreshers) {
-                        refresh();
-                    }
+                    showKeptLayout(answer);
                 }
             }
             catch {
