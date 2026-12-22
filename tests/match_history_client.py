@@ -242,6 +242,8 @@ class StandInLeagueClient:
     answers_instead: dict[str, JsonValue] = field(default_factory=dict)
     # The questions, by path, that break the connection off instead of an answer.
     broken_off_paths: set[str] = field(default_factory=set)
+    # The questions, by path, that an error of the client's own answers instead.
+    failing_paths: set[str] = field(default_factory=set)
     # Told of each question before it is answered: a test starts a game there, say.
     on_question: Callable[[str], None] = lambda _path: None
     asked_paths: list[str] = field(default_factory=list)
@@ -255,6 +257,8 @@ class StandInLeagueClient:
             self.on_question(request.path_qs)
             if request.path_qs in self.broken_off_paths and request.transport is not None:
                 request.transport.close()
+            if request.path_qs in self.failing_paths:
+                return web.json_response({"httpStatus": 500, "message": "Failed"}, status=500)
             payload = self._payload_of(request)
             if payload is None:
                 return web.json_response({"httpStatus": 404, "message": "Not found"}, status=404)

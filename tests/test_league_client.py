@@ -118,7 +118,11 @@ async def test_a_client_that_refuses_is_there_and_one_that_quit_is_gone() -> Non
             assert not client.is_gone
             assert await client.get_json("/lol-match-history/v1/game-timelines/7") is None
             assert not client.is_gone
+            statuses = [client.last_status]
+            assert await client.get_json("/lol-gameflow/v1/session") is not None
+            statuses.append(client.last_status)
         assert await client.get_json("/lol-gameflow/v1/session") is None
+        assert [*statuses, client.last_status] == [404, 200, None]
         assert client.is_gone
 
 
@@ -136,6 +140,7 @@ async def test_a_client_that_takes_too_long_is_still_there() -> None:
         )
         assert await client.get_json("/slow") is None
     assert not client.is_gone
+    assert client.last_status is None
 
 
 async def test_a_client_that_breaks_the_connection_off_is_still_there() -> None:
@@ -151,6 +156,7 @@ async def test_a_client_that_breaks_the_connection_off_is_still_there() -> None:
         client = LeagueClient(session, base_url, SERVER_PASSWORD, tls_context=None)
         assert await client.get_json("/broken") is None
         assert not client.is_gone
+        assert client.last_status is None
 
 
 def test_the_credentials_never_print_the_password() -> None:

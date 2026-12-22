@@ -106,7 +106,15 @@ GAMES_A_PAGE: Final = 20
 MOST_GAMES_AT_ONCE: Final = 200
 # A client that gives no details of this many games in a row is asked for no more this time.
 MOST_REFUSALS_IN_A_ROW: Final = 5
-# In the fetched games' folder: since when games are looked for, and the timelines refused once.
+# What the client answers when it has no timeline of a game: that there is none, or something that
+# is no timeline. After a timeout or an error of the client's own it may still have one.
+NO_TIMELINE_STATUSES: Final = frozenset({200, 404})
+# A game is kept without its timeline once the client has said so this often,
+REFUSALS_OF_A_TIMELINE: Final = 2
+# or once it has not come this often, for whatever reason. The waits between two tries grow, so
+# the fifth is some two hours after the first.
+MOST_TRIES_FOR_A_TIMELINE: Final = 5
+# In the fetched games' folder: since when games are looked for, and what the client did not give.
 CATCH_UP_LOG_NAME: Final = "catch-up.json"
 
 logger = logging.getLogger(__name__)
@@ -382,6 +390,17 @@ def write_missed_game(
     return kept_path
 
 
+class GameNotGiven(BaseModel):
+    """How often the client did not give all of one missed game."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # Its timeline did not come, for whatever reason,
+    without_timeline: int = 0
+    # and, of those, because the client said that it has none.
+    timeline_refused: int = 0
+
+
 class CatchUpLog(BaseModel):
     """What one start of the app leaves for the next, beside the fetched games."""
 
@@ -389,8 +408,8 @@ class CatchUpLog(BaseModel):
 
     # When games were first looked for by a player who had no recording: none before is fetched.
     looked_since: datetime.datetime | None = None
-    # The missed games, by name, whose timeline the client refused once.
-    timelines_refused: list[str] = Field(default_factory=list)
+    # The missed games, by name, that did not come whole.
+    not_given: dict[str, GameNotGiven] = Field(default_factory=dict)
 
 
 class _End(enum.Enum):
@@ -743,7 +762,7 @@ class MissedGamesFetcher:
     async def _keep_with_timeline(
         self, questions: _Questions, game: ListedGame, details: tuple[str, JsonValue]
     ) -> bool:
-        """Ask for a game's timeline, and keep the game, without it once it was refused twice.
+        """Ask for a game's timeline, and keep the game, without it once it was asked for enough.
 
         Args:
             questions: Asks the client.
@@ -761,9 +780,15 @@ class MissedGamesFetcher:
         timeline_path = TIMELINE_PATH_TEMPLATE.format(game_id=game.game_id)
         timeline = await questions.ask(timeline_path)
         has_timeline = isinstance(timeline, dict) and isinstance(timeline.get("frames"), list)
-        if not has_timeline and not await asyncio.to_thread(self._was_refused_before, stem):
-            self._refusal_counts[stem] += 1
-            return False
+        if not has_timeline:
+            is_refused = questions.client.last_status in NO_TIMELINE_STATUSES
+            not_given = await asyncio.to_thread(self._note_no_timeline, stem, is_refused=is_refused)
+            if (
+                not_given.timeline_refused < REFUSALS_OF_A_TIMELINE
+                and not_given.without_timeline < MOST_TRIES_FOR_A_TIMELINE
+            ):
+                self._refusal_counts[stem] += 1
+                return False
         answers = [details, (timeline_path, timeline)] if has_timeline else [details]
         await asyncio.to_thread(
             write_missed_game, self.missed_directory, game, answers, self.clock()
@@ -771,7 +796,7 @@ class MissedGamesFetcher:
         logger.info(
             "fetched %s from the match history%s",
             stem,
-            "" if has_timeline else " without its timeline, refused twice",
+            "" if has_timeline else " without its timeline, which did not come",
         )
         return True
 
@@ -800,27 +825,33 @@ class MissedGamesFetcher:
         )
         return first_look_at
 
-    def _was_refused_before(self, stem: str) -> bool:
-        """Return whether the client refused a game's timeline before, noting that it did now.
+    def _note_no_timeline(self, stem: str, *, is_refused: bool) -> GameNotGiven:
+        """Count that a game's timeline did not come, for the next start of the app too.
 
         Args:
             stem: The game's name.
+            is_refused: Whether the client said that it has none.
 
         Returns:
-            Whether this is the second time at least, by this start of the app or an earlier one.
+            How often it did not come, by this start of the app or an earlier one, now included.
 
         Raises:
             OSError: It could not be written down.
         """
         log_path = self.missed_directory / CATCH_UP_LOG_NAME
         catch_up_log = _read_catch_up_log(log_path)
-        if stem in catch_up_log.timelines_refused:
-            return True
-        timelines_refused = [*catch_up_log.timelines_refused, stem]
-        _write_catch_up_log(
-            log_path, catch_up_log.model_copy(update={"timelines_refused": timelines_refused})
+        before = catch_up_log.not_given.get(stem, GameNotGiven())
+        not_given = GameNotGiven(
+            without_timeline=before.without_timeline + 1,
+            timeline_refused=before.timeline_refused + is_refused,
         )
-        return False
+        _write_catch_up_log(
+            log_path,
+            catch_up_log.model_copy(
+                update={"not_given": {**catch_up_log.not_given, stem: not_given}}
+            ),
+        )
+        return not_given
 
     def _plan_next_try(self, catch_up: _CatchUp, end: _End) -> None:
         """Say when the same client is asked again: ever later while nothing more comes.

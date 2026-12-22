@@ -280,6 +280,9 @@ class LeagueClient:
         # refuses, takes too long or breaks the connection off is there: were it taken for gone,
         # the one question that breaks off each time would be asked again without end.
         self.is_gone = False
+        # The HTTP status of the last answer that came whole to a question asked here; None when
+        # none came to it. An error status and no answer are both None to who asks.
+        self.last_status: int | None = None
 
     async def get_json(self, path: str) -> JsonValue | None:
         """Return one resource of the client, or None when it cannot be had.
@@ -312,6 +315,7 @@ class LeagueClient:
                 timeout=self.request_timeout,
             ) as response:
                 self.is_gone = False
+                self.last_status = response.status
                 if response.status != 200:
                     logger.debug("League client answered %d for %s", response.status, path)
                     return None
@@ -319,6 +323,7 @@ class LeagueClient:
         except (aiohttp.ClientError, TimeoutError, ssl.SSLError) as error:
             logger.debug("League client did not answer %s: %s", path, type(error).__name__)
             self.is_gone = isinstance(error, aiohttp.ClientConnectorError)
+            self.last_status = None
             return None
         try:
             return JSON_VALUE_ADAPTER.validate_json(response_bytes)

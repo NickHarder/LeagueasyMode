@@ -240,16 +240,18 @@ as well: their `gameType`, `gameMode` and length say so.
 **How gently.** One question at a time, at least a second apart: one for each 20 games of the list,
 two for each missed game. What the client does not give is left for a later try, after 10 minutes
 (a minute when it gave no list at all), then twice as long each time, up to an hour. After five
-games in a row whose answer does not come it stops asking for that time. A game whose timeline was
-refused twice is kept without it.
+games in a row whose answer does not come it stops asking for that time. A game is kept without its
+timeline once the client has said twice that it has none, or has not given it five times in all: an
+answer too late, an error of the client's own and a connection broken off do not say that there is
+none.
 
 **What is kept.** A file a game in `missed-games/`, a folder of its own in the recordings' folder:
 `missed-<gameCreation in UTC>.jsonl.xz`, in the format above, written whole or not at all. It has
 four lines: the start, which is the game's `gameCreation`; the game's answer
 (`/lol-match-history/v1/games/<id>`); its timeline (`/lol-match-history/v1/game-timelines/<id>`);
 and the end, which says it was fetched. Two small files lie beside them: `sent-games.json`, what was
-sent of these, and `catch-up.json`, since when a player without recordings is looked after and which
-timelines were refused once.
+sent of these, and `catch-up.json`, since when a player without recordings is looked after and what
+the client did not give of which game.
 
 | A fetched game has | It does not have |
 |---|---|

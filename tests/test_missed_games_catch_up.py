@@ -628,6 +628,40 @@ async def test_a_timeline_refused_twice_is_done_without(tmp_path: Path) -> None:
     assert answered_paths(kept_path) == [details_path_of(second)]
 
 
+@pytest.mark.parametrize("trouble", ["failing", "broken off"])
+async def test_a_timeline_that_fails_is_not_taken_for_one_refused(
+    tmp_path: Path, trouble: str
+) -> None:
+    [second, first] = games_since(FIRST_GAME, 1)
+    client = StandInLeagueClient([second, first])
+    troubled_paths = client.failing_paths if trouble == "failing" else client.broken_off_paths
+    troubled_paths.add(timeline_path_of(second))
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded(machine.recordings, first)
+
+        def recover_after_the_third(path: str) -> None:
+            if client.asked_paths.count(details_path_of(second)) == 4:
+                troubled_paths.discard(path)
+
+        client.on_question = recover_after_the_third
+        async with running(machine.fetcher()):
+            await until(lambda: machine.part()[0] == "ok")
+        kept_path = machine.recordings / MISSED_GAMES_FOLDER / names_of([second])[0]
+    assert answered_paths(kept_path) == [details_path_of(second), timeline_path_of(second)]
+
+
+async def test_a_timeline_that_fails_five_times_is_done_without(tmp_path: Path) -> None:
+    [second, first] = games_since(FIRST_GAME, 1)
+    client = StandInLeagueClient([second, first], failing_paths={timeline_path_of(second)})
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded(machine.recordings, first)
+        async with running(machine.fetcher()):
+            await until(lambda: machine.part()[0] == "ok")
+        kept_path = machine.recordings / MISSED_GAMES_FOLDER / names_of([second])[0]
+    assert answered_paths(kept_path) == [details_path_of(second)]
+    assert client.asked_paths.count(timeline_path_of(second)) == 5
+
+
 async def test_a_full_disk_is_said_and_the_game_is_fetched_when_there_is_room(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
