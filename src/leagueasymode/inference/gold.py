@@ -23,10 +23,12 @@ has a wider band than what they earned.
 Swiftplay has an economy of its own (`SwiftplayGoldRules`): more gold at the start, every price
 raised with the clock, and gold for players who are behind.
 
-Your own gold corrects nobody else's: over 300 past games of standard Rift, how far the model is
-off for one player says nothing of how far it is off for another (a correlation of 0.00 to 0.03
-with a teammate at 5:00 to 20:00). In 117 of Swiftplay it says a little early on, and more later
-(0.12 at 5:00, 0.45 at 20:00), which is not used yet.
+Your own gold corrects nobody else's: over 529 past games of standard Rift, how far the model is
+off for one player says nothing of how far it is off for another (a correlation of 0.04 at most
+from 5:00 to 25:00). In 117 of Swiftplay it says more the later it is, which is not used yet, and as
+much of an opponent as of a teammate (0.08 and 0.09 at 5:00, 0.41 and 0.42 at 20:00). What all ten
+are off by alike cancels in the teams' lead, so its band needs no widening for that: over those
+games the ten players' bands in quadrature held it 77 to 98% of the time.
 """
 
 import math
