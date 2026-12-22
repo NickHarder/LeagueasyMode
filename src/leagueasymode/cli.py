@@ -291,7 +291,7 @@ async def run_overlay(
                 raise
             finally:
                 # Scored or not, the game goes to the games' repository, anonymized.
-                await game_sender.send_unsent()
+                await _send_until_stopped(game_sender, stop_requested)
             status.set_part(
                 "scoring",
                 "ok",
@@ -323,7 +323,7 @@ async def run_overlay(
                 )
             ),
             # The games recorded before this start, or before a token was set up, go too.
-            asyncio.create_task(game_sender.send_unsent()),
+            asyncio.create_task(_send_until_stopped(game_sender, stop_requested)),
         ]
         if settings.record_while_running:
             background_tasks.append(
@@ -335,6 +335,28 @@ async def run_overlay(
             await asyncio.gather(*background_tasks)
         finally:
             await runner.cleanup()
+
+
+async def _send_until_stopped(game_sender: GameSender, stop_requested: asyncio.Event) -> None:
+    """Send the games not yet sent, giving the round up when a stop is requested.
+
+    A round can wait two minutes for one answer of GitHub's; an engine asked to stop does not
+    wait for it. What the round had sent is in the sent log; the rest goes at the next start.
+
+    Args:
+        game_sender: Sends the games.
+        stop_requested: Set to stop; a round is not started once it is set.
+    """
+    if stop_requested.is_set():
+        return
+    sending_round = asyncio.ensure_future(game_sender.send_unsent())
+    stop_wait = asyncio.ensure_future(stop_requested.wait())
+    try:
+        await asyncio.wait({sending_round, stop_wait}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stop_wait.cancel()
+        sending_round.cancel()
+    await asyncio.gather(sending_round, return_exceptions=True)
 
 
 def _report_maker(

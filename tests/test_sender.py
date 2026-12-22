@@ -14,7 +14,10 @@ from typing import Final
 import aiohttp
 import pytest
 from aiohttp import web
+from pydantic import SecretStr
 
+from leagueasymode.cli import run_overlay
+from leagueasymode.config import Settings
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.engine_status import StatusBoard
 from leagueasymode.game_api import GameApiClient
@@ -362,3 +365,42 @@ async def test_files_that_cannot_be_read_are_skipped_and_the_rest_of_the_round_i
     assert "game-junk.jsonl left open could not be closed (RecordingFormatError" in caplog.text
     assert "withheld game-short.jsonl.xz" in caplog.text
     assert json.loads((recordings / SENT_LOG_NAME).read_text())["withheld"] == ["game-short"]
+
+
+async def test_a_send_that_github_never_answers_does_not_keep_the_engine_from_stopping(
+    tmp_path: Path,
+) -> None:
+    recordings = tmp_path / "recordings"
+    write_games(recordings, ["game-one"])
+    request_arrived = asyncio.Event()
+    test_is_over = asyncio.Event()
+    github = web.Application()
+
+    async def never_answer(_request: web.Request) -> web.Response:
+        request_arrived.set()
+        await test_is_over.wait()
+        return web.json_response({}, status=201)
+
+    github.router.add_put("/repos/owner/games/contents/{path:.*}", never_answer)
+    async with serve(github) as github_url:
+        settings = Settings(
+            game_api_base_url=unused_local_url(),
+            league_client_base_url=unused_local_url(),
+            download_patch_stats=False,
+            patch_data_directory=tmp_path / "patch-data",
+            recordings_directory=recordings,
+            send_games_to=REPOSITORY,
+            github_token=SecretStr(TOKEN),
+            github_api_base_url=github_url,
+        )
+        stop_requested = asyncio.Event()
+        overlay_task = asyncio.create_task(run_overlay(settings, stop_requested, lambda _url: None))
+        try:
+            await asyncio.wait_for(request_arrived.wait(), timeout=20)
+            stop_requested.set()
+            await asyncio.wait_for(overlay_task, timeout=5)
+        finally:
+            test_is_over.set()
+            overlay_task.cancel()
+    # Not sent, and not marked as sent: the next start sends it.
+    assert not (recordings / SENT_LOG_NAME).exists()
