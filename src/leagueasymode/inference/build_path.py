@@ -128,6 +128,7 @@ def next_item(
     record: PlayerRecord | None = None,
     champion_id: int = 0,
     gold: GoldEstimate | None = None,
+    starting_gold: float = GOLD_RULES.starting_gold,
     game_time_seconds: float,
     rules: BuildRules = BUILD_RULES,
 ) -> NextItemEstimate | None:
@@ -140,6 +141,7 @@ def next_item(
         record: Their recent games, for what they built; None when unknown.
         champion_id: The client's id of their champion, to find their games on it.
         gold: Their gold, for the chance to afford it; None while unknown.
+        starting_gold: What the game's mode gives at the start, which is no income.
         game_time_seconds: The game's clock.
         rules: The weights.
 
@@ -174,7 +176,14 @@ def next_item(
         remaining_gold=remaining_gold,
         chance_to_afford=chance_of_affording(gold, remaining_gold) if gold is not None else None,
         affordable_at_game_time_seconds=(
-            _affordable_at(gold, remaining_gold, game_time_seconds) if gold is not None else None
+            _affordable_at(
+                gold,
+                remaining_gold,
+                earned_gold=gold.total_gold - starting_gold,
+                game_time_seconds=game_time_seconds,
+            )
+            if gold is not None
+            else None
         ),
     )
 
@@ -372,12 +381,15 @@ def _class_fit(
     return main_class_share * main_fit + (1 - main_class_share) * second_fit
 
 
-def _affordable_at(gold: GoldEstimate, remaining_gold: float, game_time_seconds: float) -> float:
+def _affordable_at(
+    gold: GoldEstimate, remaining_gold: float, *, earned_gold: float, game_time_seconds: float
+) -> float:
     """Return when a player will hold some gold, at their income so far.
 
     Args:
         gold: Their gold.
         remaining_gold: The gold.
+        earned_gold: What they have earned past the start.
         game_time_seconds: The game's clock.
 
     Returns:
@@ -387,5 +399,5 @@ def _affordable_at(gold: GoldEstimate, remaining_gold: float, game_time_seconds:
     if missing_gold <= 0:
         return game_time_seconds
     earning_seconds = max(game_time_seconds - INCOME_STARTS_AT_SECONDS, SHORTEST_INCOME_SECONDS)
-    income_per_second = max(gold.total_gold - GOLD_RULES.starting_gold, 1.0) / earning_seconds
+    income_per_second = max(earned_gold, 1.0) / earning_seconds
     return game_time_seconds + missing_gold / income_per_second

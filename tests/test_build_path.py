@@ -16,6 +16,7 @@ from leagueasymode.game_state import ScoreboardPlayer
 from leagueasymode.inference import build_path
 from leagueasymode.inference.build_path import BUILD_RULES, BuildRules, next_item
 from leagueasymode.inference.callouts import CalloutTracker
+from leagueasymode.inference.gold import GoldTracker
 from leagueasymode.overlay_state import GoldEstimate, NextItemEstimate, OverlayState, PlayerCard
 from leagueasymode.patch_data import CatalogItem, ItemCatalog
 from leagueasymode.player_intel import PlayerRecord, RecentGame
@@ -186,6 +187,34 @@ def test_when_their_gold_reaches_it_follows_their_income_so_far() -> None:
     )
     caitlyn = predicted("Caitlyn", BF_SWORD, gold=short, game_time_seconds=1290.0)
     assert caitlyn.affordable_at_game_time_seconds == pytest.approx(1290.0 + 1000 / (5600 / 1225))
+
+
+def test_swiftplays_1400_starting_gold_is_no_income() -> None:
+    state = compute_overlay_state(
+        all_game_data(
+            1265.0,
+            players=tuple(
+                dataclasses.replace(seed, items=(BF_SWORD,))
+                if seed.champion_name == "Ahri"
+                else seed
+                for seed in DEFAULT_PLAYERS
+            ),
+            current_gold=1100.0,
+            game_mode="SWIFTPLAY",
+        ),
+        CATALOG,
+        patch_stats=fixture_patch_stats(),
+        gold_tracker=GoldTracker(),
+    )
+    you = next(card for card in state.players if card.is_you)
+    assert you.gold is not None
+    assert you.next_item is not None
+    # 1,100 in hand and a B.F. Sword of 1,300: 1,000 earned past the start in 1,200 seconds.
+    assert you.gold.total_gold == 2400
+    missing_gold = you.next_item.remaining_gold - 1100
+    assert you.next_item.affordable_at_game_time_seconds == pytest.approx(
+        1265.0 + missing_gold / (1000 / 1200)
+    )
 
 
 def test_without_gold_there_is_no_chance_or_time() -> None:
