@@ -2,6 +2,7 @@ import dataclasses
 from typing import Final, TypedDict
 
 import pytest
+from pydantic import JsonValue
 
 from data_dragon_fixtures import fixture_patch_stats
 from game_payloads import DEFAULT_PLAYERS, all_game_data
@@ -13,6 +14,7 @@ from leagueasymode.inference.callouts import CalloutTracker
 from leagueasymode.inference.gold import PlayerKey
 from leagueasymode.inference.rift_map import RIFT_MAP, fountain_of, role_point_of
 from leagueasymode.overlay_state import BackEstimate, OverlayState, PlayerCard
+from leagueasymode.patch_data import CatalogItem, ItemCatalog
 
 ZED: Final = ("CHAOS", "zed")
 CAITLYN: Final = ("CHAOS", "caitlyn")
@@ -20,6 +22,22 @@ VI_JUNGLER: Final = ("CHAOS", "vi")
 LONG_SWORD: Final = (1036, "Long Sword", 350)
 BF_SWORD: Final = (1038, "B. F. Sword", 1300)
 HEALTH_POTION: Final = (2003, "Health Potion", 50)
+# The patch's items: a trip to base is read from a rise in an inventory's worth at its prices.
+CATALOG: Final = ItemCatalog(
+    [
+        CatalogItem.model_validate(item)
+        for item in list[dict[str, JsonValue]](
+            [
+                {"id": 1036, "name": "Long Sword", "priceTotal": 350, "to": [3031]},
+                {"id": 1038, "name": "B. F. Sword", "priceTotal": 1300, "to": [3031]},
+                {"id": 2003, "name": "Health Potion", "priceTotal": 50},
+                {"id": 3031, "name": "Infinity Edge", "priceTotal": 3400, "from": [1038, 1036]},
+            ]
+        )
+    ]
+)
+# As the scoreboard prices it: a built item's price there is its combine cost alone.
+INFINITY_EDGE_AT_ITS_COMBINE_COST: Final = (3031, "Infinity Edge", 725)
 # Without the patch's stats, a player moves at 380 a second.
 DEFAULT_MOVE_SPEED: Final = 380.0
 SHOPPING_SECONDS: Final = 5.0
@@ -39,6 +57,7 @@ def observe(
     tracker: BackTracker,
     game_time_seconds: float,
     patch_stats: PatchStats | None = None,
+    item_catalog: ItemCatalog | None = CATALOG,
     **changes_by_champion: SeedChanges,
 ) -> dict[PlayerKey, BackEstimate]:
     players = tuple(
@@ -46,7 +65,26 @@ def observe(
         for seed in DEFAULT_PLAYERS
     )
     snapshot = GameSnapshot.model_validate(all_game_data(game_time_seconds, players=players))
-    return tracker.update(snapshot, None, patch_stats)
+    return tracker.update(snapshot, item_catalog, patch_stats)
+
+
+def test_without_the_item_catalog_no_trip_is_read_and_its_arrival_is_not_one() -> None:
+    # The overlay starts mid-game: the catalog arrives a few answers in. Zed holds an Infinity
+    # Edge, 725 by the scoreboard and 3,400 by the catalog.
+    tracker = BackTracker()
+    holding: SeedChanges = {"items": (INFINITY_EDGE_AT_ITS_COMBINE_COST,)}
+    assert observe(tracker, 990.0, item_catalog=None, Zed=holding) == {}
+    # A purchase priced by the scoreboard is not read as a trip.
+    with_a_sword: SeedChanges = {"items": (INFINITY_EDGE_AT_ITS_COMBINE_COST, LONG_SWORD)}
+    assert observe(tracker, 1000.0, item_catalog=None, Zed=with_a_sword) == {}
+    # The catalog arrives: every inventory is worth more at once, and nobody went back.
+    assert observe(tracker, 1000.5, Zed=with_a_sword) == {}
+    assert observe(tracker, 1001.0, Zed=with_a_sword) == {}
+    # From then on a purchase is a trip.
+    with_two_swords: SeedChanges = {
+        "items": (INFINITY_EDGE_AT_ITS_COMBINE_COST, LONG_SWORD, BF_SWORD)
+    }
+    assert set(observe(tracker, 1100.0, Zed=with_two_swords)) == {ZED}
 
 
 def test_a_purchase_while_alive_is_a_back() -> None:
@@ -128,12 +166,14 @@ def test_a_new_game_starts_the_tracker_over() -> None:
 
 def test_the_overlay_shows_each_players_last_back() -> None:
     tracker = BackTracker()
-    compute_overlay_state(all_game_data(400.0), back_tracker=tracker)
+    compute_overlay_state(all_game_data(400.0), CATALOG, back_tracker=tracker)
     players = tuple(
         dataclasses.replace(seed, items=(LONG_SWORD,)) if seed.champion_name == "Zed" else seed
         for seed in DEFAULT_PLAYERS
     )
-    state = compute_overlay_state(all_game_data(460.0, players=players), back_tracker=tracker)
+    state = compute_overlay_state(
+        all_game_data(460.0, players=players), CATALOG, back_tracker=tracker
+    )
     last_backs = {card.champion_name: card.last_back for card in state.players}
     assert last_backs["Zed"] is not None
     assert last_backs["Caitlyn"] is None

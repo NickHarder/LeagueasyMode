@@ -335,6 +335,8 @@ def test_backs_are_scored_against_the_timelines_purchases(tmp_path: Path) -> Non
         DEFAULT_PLAYERS,
         timeline=game_timeline(events_by_minute=events_by_minute),
         zed_buys_at_minute=8,
+        # A trip is read at the patch's prices, so the recording holds the client's catalog.
+        items_payload=ITEMS_FOR_THE_BUILD_PATH,
     )
     of_the_timeline, of_those_seen = score_backs(read_recorded_game(recording))
     assert of_the_timeline.describe() == "backs (of the timeline's): 1/3 matched (33%)"

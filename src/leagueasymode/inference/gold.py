@@ -432,6 +432,8 @@ class GoldTracker:
         self._players: Final[dict[PlayerKey, _PlayerGold]] = {}
         self._creep_tuning: Final[dict[CreepKind, float]] = {"lane": 1.0, "jungle": 1.0}
         self._last_game_time_seconds = 0.0
+        # The catalog the inventories' worth was last worked out with.
+        self._last_item_catalog: ItemCatalog | None = None
 
     def creep_tuning(self, creep_kind: CreepKind) -> float:
         """Return the factor your own gold has set on one kind of creep gold.
@@ -461,12 +463,21 @@ class GoldTracker:
             self._players.clear()
             self._creep_tuning.update({"lane": 1.0, "jungle": 1.0})
         self._last_game_time_seconds = game_time_seconds
+        # A rise in an inventory's worth is a purchase only between two answers priced by the
+        # same catalog: without one the scoreboard's prices are the combine costs, and the
+        # catalog's arrival raises every inventory's worth at once, which is no shopping trip.
+        are_prices_comparable = item_catalog is not None and item_catalog is self._last_item_catalog
+        self._last_item_catalog = item_catalog
         gold_from_feed = feed_gold(snapshot, self.rules)
         incomes: dict[PlayerKey, Income] = {}
         for player in snapshot.players:
             key = player_key(player)
             incomes[key] = self._observe(
-                player, game_time_seconds, gold_from_feed.get(key, NO_FEED_GOLD), item_catalog
+                player,
+                game_time_seconds,
+                gold_from_feed.get(key, NO_FEED_GOLD),
+                item_catalog,
+                are_prices_comparable=are_prices_comparable,
             )
         own_key = next(
             (
@@ -493,6 +504,8 @@ class GoldTracker:
         game_time_seconds: float,
         gold_from_feed: FeedGold,
         item_catalog: ItemCatalog | None,
+        *,
+        are_prices_comparable: bool,
     ) -> Income:
         """Take in what the scoreboard shows of one player, and return their income.
 
@@ -501,6 +514,8 @@ class GoldTracker:
             game_time_seconds: The game's clock.
             gold_from_feed: What they earned from the feed.
             item_catalog: The patch's items; None while unknown.
+            are_prices_comparable: Whether this answer and the last were priced by the same
+                catalog, so that a rise in the inventory's worth is a purchase.
 
         Returns:
             Their income so far.
@@ -527,6 +542,7 @@ class GoldTracker:
             worth=worth,
             game_time_seconds=game_time_seconds,
             item_catalog=item_catalog,
+            are_prices_comparable=are_prices_comparable,
         )
         if state.quest_stage >= 1 and stage > state.quest_stage:
             state.quest_pin = (game_time_seconds, self._quest_gold_to_reach(stage))
@@ -566,8 +582,12 @@ class GoldTracker:
         worth: float,
         game_time_seconds: float,
         item_catalog: ItemCatalog | None,
+        are_prices_comparable: bool,
     ) -> None:
         """Count what left the inventory since the last answer, and follow a shopping trip.
+
+        Without the patch's catalog, and on the answer it arrives with, no shopping trip is
+        followed, and one under way is dropped: its start was priced otherwise.
 
         Args:
             state: The player's state.
@@ -576,6 +596,8 @@ class GoldTracker:
             worth: What their inventory cost.
             game_time_seconds: The game's clock.
             item_catalog: The patch's items; None while unknown.
+            are_prices_comparable: Whether this answer and the last were priced by the same
+                catalog.
         """
         vanished = state.inventory - inventory
         is_anything_new = bool(inventory - state.inventory)
@@ -584,7 +606,9 @@ class GoldTracker:
             for item_id, count in vanished.items()
             if item_id in state.items_by_id
         )
-        if worth > state.inventory_worth:
+        if not are_prices_comparable:
+            state.shopping_trip_start_worth = None
+        elif worth > state.inventory_worth:
             if state.shopping_trip_start_worth is None:
                 state.shopping_trip_start_worth = state.inventory_worth
             state.last_purchase_seconds = game_time_seconds

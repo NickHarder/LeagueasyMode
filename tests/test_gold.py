@@ -305,6 +305,27 @@ def test_a_finished_shopping_trip_is_weighed_against_the_model() -> None:
     assert after.band_gold < before.band_gold
 
 
+def test_the_item_catalogs_arrival_is_not_a_shopping_trip() -> None:
+    # The overlay starts mid-game. Darius holds an Infinity Edge, 725 by the scoreboard (its
+    # combine cost) and 3,400 by the catalog, which arrives one answer in.
+    infinity_edge_at_its_combine_cost = (3031, "Infinity Edge", 725)
+    holding = players_with(Darius={"items": (infinity_edge_at_its_combine_cost,)})
+    with_the_catalog_late = GoldTracker()
+    with_the_catalog_late.update(snapshot_at(990.0, players=holding), None)
+    with_the_catalog_late.update(snapshot_at(990.5, players=holding), CATALOG)
+    with_the_catalog_all_along = GoldTracker()
+    with_the_catalog_all_along.update(snapshot_at(990.0, players=holding), CATALOG)
+    with_the_catalog_all_along.update(snapshot_at(990.5, players=holding), CATALOG)
+    # Well after a shopping trip would have ended and been weighed.
+    later = snapshot_at(1100.0, players=holding)
+    late = with_the_catalog_late.update(later, CATALOG)[DARIUS]
+    all_along = with_the_catalog_all_along.update(later, CATALOG)[DARIUS]
+    # The same but for the half second of passive gold between the two answers the worth is
+    # first known at; a shopping trip weighed at the catalog's arrival narrowed the band.
+    assert late.total_gold == pytest.approx(all_along.total_gold, abs=2)
+    assert late.band_gold == all_along.band_gold
+
+
 def test_a_small_purchase_is_not_a_shopping_trip() -> None:
     tracker = GoldTracker()
     with_potion = players_with(Darius={"items": (HEALTH_POTION,)})

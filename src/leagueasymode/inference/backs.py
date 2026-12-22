@@ -6,6 +6,10 @@ seconds of a trip's first belong to it. The way back is a few seconds of shoppin
 from the fountain to their lane's outer turret, or the middle of their jungle, along the map
 (`rift_map.py`), at their move speed: the game's own for you, the estimate (`combat_stats.py`) for
 the others, and 380 without the patch's stats.
+
+A purchase is read from a rise in the inventory's worth at the patch's prices. Without the
+patch's item catalog no trip is read: the scoreboard's own prices are the combine costs, by which
+an item built from its parts is worth less than the parts were.
 """
 
 from dataclasses import dataclass
@@ -73,6 +77,8 @@ class BackTracker:
         self.rules: Final = rules
         self._players: Final[dict[PlayerKey, _PlayerBacks]] = {}
         self._last_game_time_seconds = 0.0
+        # The catalog the inventories' worth was last worked out with.
+        self._last_item_catalog: ItemCatalog | None = None
 
     def update(
         self,
@@ -84,7 +90,8 @@ class BackTracker:
 
         Args:
             snapshot: The game's state.
-            item_catalog: The patch's items, for what an inventory is worth; None while unknown.
+            item_catalog: The patch's items, for what an inventory is worth; None while unknown,
+                when no new trip is read.
             patch_stats: The patch's stats, for move speeds; None while unknown.
 
         Returns:
@@ -94,6 +101,12 @@ class BackTracker:
         if game_time_seconds < self._last_game_time_seconds - NEW_GAME_SLACK_SECONDS:
             self._players.clear()
         self._last_game_time_seconds = game_time_seconds
+        # A rise in an inventory's worth is a purchase only between two answers priced by the
+        # same catalog. Without one, the scoreboard's price of a built item is its combine cost
+        # alone (Trinity Force 133 for 3,333), so the catalog's arrival raises every inventory's
+        # worth at once: that answer sets the worth anew and shows no trip.
+        are_prices_comparable = item_catalog is not None and item_catalog is self._last_item_catalog
+        self._last_item_catalog = item_catalog
         for player, role_guess in zip(snapshot.players, assign_roles(snapshot), strict=True):
             key = player_key(player)
             worth = inventory_worth(player.items, item_catalog)
@@ -102,7 +115,9 @@ class BackTracker:
             )
             if state.was_dead and not player.is_dead:
                 state.respawned_at_seconds = game_time_seconds
-            if self._is_a_new_trip(state, player, worth, game_time_seconds):
+            if are_prices_comparable and self._is_a_new_trip(
+                state, player, worth, game_time_seconds
+            ):
                 travel_seconds = RIFT_MAP.distance(
                     fountain_of(player.team), role_point_of(player.team, role_guess.role)
                 ) / move_speed_of(snapshot, player, patch_stats)
