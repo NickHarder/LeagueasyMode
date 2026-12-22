@@ -9,31 +9,55 @@
   [
    "gold earned",
    180,
-   533.6222222222223,
+   206.5611111111111,
    "mean_absolute_error_gold"
   ],
   [
    "gold unspent",
    180,
-   525.5555555555555,
+   323.48333333333335,
    "mean_absolute_error_gold"
   ],
   [
    "gold band",
    180,
-   0.34444444444444444,
+   0.8666666666666667,
    "share_within_band"
+  ],
+  [
+   "gold unspent band",
+   180,
+   0.8444444444444444,
+   "share_within_band"
+  ],
+  [
+   "gold lead lean",
+   20,
+   -243.35,
+   "mean_signed_error_gold"
+  ],
+  [
+   "gold lead band",
+   20,
+   0.9,
+   "share_within_band"
+  ],
+  [
+   "gold lead side",
+   20,
+   0.95,
+   "share_correct"
   ],
   [
    "experience",
    200,
-   312.71,
+   237.59,
    "mean_absolute_error_experience"
   ],
   [
    "experience band",
    200,
-   0.72,
+   0.715,
    "share_within_band"
   ],
   [
@@ -63,7 +87,7 @@
   [
    "win chance",
    21,
-   0.413100159860276,
+   0.22146980690448673,
    "brier_score"
   ]
  ],

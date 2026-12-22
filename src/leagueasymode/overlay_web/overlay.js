@@ -422,7 +422,7 @@ export function formatBand(bandGold) {
 }
 /** Return what an enemy holds unspent, with its band: "1.4k ±0.3k unspent". */
 export function formatUnspentGold(gold) {
-    return `${formatThousands(gold.unspent_gold)}${formatBand(gold.band_gold)} unspent`;
+    return `${formatThousands(gold.unspent_gold)}${formatBand(gold.unspent_band_gold)} unspent`;
 }
 /**
  * Return when an enemy reaches their next power level, "6 in ~0:35", or null when that is not

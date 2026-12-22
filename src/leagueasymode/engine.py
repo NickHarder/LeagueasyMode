@@ -372,8 +372,10 @@ class GameTrackers:
             player_forms=PlayerFormTracker(),
             feed=FeedTracker(),
             snowballs=SnowballTracker(),
-            gold=GoldTracker(rules=tuning.gold),
-            experience=ExperienceTracker(rules=tuning.experience),
+            gold=GoldTracker(rules=tuning.gold, swiftplay_rules=tuning.swiftplay_gold),
+            experience=ExperienceTracker(
+                rules=tuning.experience, swiftplay_rules=tuning.swiftplay_experience
+            ),
             backs=BackTracker(rules=tuning.backs),
             clues=ClueTracker(),
             sightings=SightingTracker(),

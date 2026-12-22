@@ -138,13 +138,15 @@ export interface CooldownTimer {
 
 /**
  * A player's gold: earned this game and unspent. Exact for the player on this machine; for the
- * others an estimate, with a band that holds the truth about 4 times in 5.
+ * others an estimate, each amount with a band that holds the truth about 4 times in 5.
  */
 export interface GoldEstimate {
   readonly source: "exact" | "estimate";
   readonly total_gold: number;
   readonly unspent_gold: number;
+  /** Half the width of the band of the gold earned, and of the gold unspent. */
   readonly band_gold: number;
+  readonly unspent_band_gold: number;
 }
 
 /**
@@ -696,7 +698,8 @@ export function isGoldEstimate(value: unknown): value is GoldEstimate {
     isOneOf(value["source"], COMBAT_STAT_SOURCES) &&
     typeof value["total_gold"] === "number" &&
     typeof value["unspent_gold"] === "number" &&
-    typeof value["band_gold"] === "number"
+    typeof value["band_gold"] === "number" &&
+    typeof value["unspent_band_gold"] === "number"
   );
 }
 

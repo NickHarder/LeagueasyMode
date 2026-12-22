@@ -4,7 +4,7 @@ title: Key metrics
 description: One north star, four drivers and two guardrails that prove LeagueasyMode's promise to the player, each scored from the owner's recorded games against League's post-game timeline or counted from what the app sends.
 tags: [metrics]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T16:43:47Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T18:37:28Z }
 ---
 
 # Key metrics
@@ -16,11 +16,10 @@ from the owner's recorded games against League's post-game timeline (the accurac
 2026-12-22 the recordings repository held 47 games ([the recordings counts](computations/recordings-counts.md),
 `since=2026-10-28 until=2026-12-23 metric=games`, attested): 38 ARAM: Mayhem, 3 Ranked Solo/Duo
 (one a remake), 2 Draft Pick (one a remake), 2 Swiftplay and 2 Practice Tool, so 5 full games on the
-Rift ([the review of 2026-12-22](audit/review-2026-12-22.md), A8). That review found that no
-estimator beats chance on those 5, from copies of which the anonymizer had damaged 46 of 47 (A1,
-A2). The owner sent the 46 again on the same day, and `leagueasymode doctor` finds damage in none
-of the 47 now, so a score is to be read off the copies held since. No accuracy metric below has an
-attested value.
+Rift ([the review of 2026-12-22](audit/review-2026-12-22.md), A8). The review's verdict that no
+estimator beats chance on those 5 was reached on damaged copies: the anonymizer had damaged 46 of
+the 47 (A1, A2). The owner sent all 47 again that day, and `leagueasymode doctor` finds no damage
+in any of them. No accuracy metric below has an attested value.
 
 ## 1. North star
 

@@ -52,6 +52,7 @@ from leagueasymode.scoring import (
     score_fights,
     score_game,
     score_gold,
+    score_gold_lead,
     score_jungle_habits,
     score_jungle_path,
     score_map,
@@ -255,6 +256,7 @@ def test_gold_is_scored_for_every_player_but_you_against_the_timeline(tmp_path: 
         ("gold earned", 135, 0.0),
         ("gold unspent", 135, 0.0),
         ("gold band", 135, 1.0),
+        ("gold unspent band", 135, 1.0),
     ]
 
 
@@ -262,14 +264,63 @@ def test_gold_off_by_more_than_the_band_is_scored_as_outside_it(tmp_path: Path) 
     recording = write_scored_recording(
         tmp_path, DEFAULT_PLAYERS, timeline=game_timeline(gold_off_by=100)
     )
-    earned, unspent, band = score_gold(read_recorded_game(recording))
+    earned, unspent, band, unspent_band = score_gold(read_recorded_game(recording))
     assert (earned.value, unspent.value) == (100.0, 100.0)
-    # The band passes 100 gold once enough unseen income makes it that unsure: in 9 of the 15
-    # minutes since it is 1.7 times as wide, as the owner's recorded Rift games measured it (5 of
-    # 15, from 11:00, before; the band held the truth 63% of the time there, not 80%).
-    assert band.value == pytest.approx(9 / 15)
-    assert band.describe() == "gold band: holds the truth 81/135 times (60%)"
+    # The band grows with the clock, and passes 100 gold from 5:00 on: 11 of the 15 minutes.
+    assert band.value == pytest.approx(11 / 15)
+    assert band.describe() == "gold band: holds the truth 99/135 times (73%)"
+    # What the enemies hold is less sure, so its band holds 100 gold more often.
+    assert unspent_band.value > band.value
     assert earned.describe() == "gold earned: 135 player-minutes, 100 gold off on average"
+
+
+def test_the_teams_gold_lead_is_scored_with_the_way_it_leans(tmp_path: Path) -> None:
+    # Each enemy has earned 100 more than the estimate says, so your team seems 500 better off.
+    recording = write_scored_recording(
+        tmp_path, DEFAULT_PLAYERS, timeline=game_timeline(enemy_gold_off_by=100)
+    )
+    lean, band, side = score_gold_lead(read_recorded_game(recording))
+    assert (lean.estimator, lean.sample_count) == ("gold lead lean", 15)
+    assert lean.value == pytest.approx(500.0)
+    assert lean.describe() == ("gold lead lean: 15 minutes, +500 gold toward your team on average")
+    # The lead's band grows with the clock, and passes 500 gold on the way.
+    assert (band.estimator, band.measure) == ("gold lead band", "share_within_band")
+    assert 0.0 < band.value < 1.0
+    # Your gold stands still in the built game, so your team is behind, as the estimate says.
+    assert (side.estimator, side.value) == ("gold lead side", 1.0)
+
+
+def test_a_gold_lead_estimated_for_the_wrong_side_is_scored_as_wrong(tmp_path: Path) -> None:
+    # Each enemy has earned 400 less than the estimate says: your team is ahead, unseen.
+    recording = write_scored_recording(
+        tmp_path, DEFAULT_PLAYERS, timeline=game_timeline(enemy_gold_off_by=-400)
+    )
+    lean, _, side = score_gold_lead(read_recorded_game(recording))
+    assert lean.value == pytest.approx(-2000.0)
+    assert side.value == 0.0
+
+
+def test_gold_off_alike_on_both_teams_is_no_error_of_the_lead(tmp_path: Path) -> None:
+    recording = write_scored_recording(
+        tmp_path, DEFAULT_PLAYERS, timeline=game_timeline(gold_off_by=5000)
+    )
+    lean, band, side = score_gold_lead(read_recorded_game(recording))
+    assert (lean.value, band.value, side.value) == (0.0, 1.0, 1.0)
+
+
+def test_a_game_whose_players_are_not_all_known_scores_no_gold_lead(tmp_path: Path) -> None:
+    # A lead missing a player is off by their whole gold.
+    details = game_details({seed.champion_name: seed.position for seed in DEFAULT_PLAYERS})
+    assert isinstance(details, dict) and isinstance(details["participants"], list)
+    recording = write_scored_recording(
+        tmp_path,
+        DEFAULT_PLAYERS,
+        timeline=game_timeline(),
+        details={**details, "participants": details["participants"][1:]},
+    )
+    game = read_recorded_game(recording)
+    assert score_gold(game) != []
+    assert score_gold_lead(game) == []
 
 
 def test_the_games_own_timeline_is_scored_not_a_past_game_recorded_before_it(
@@ -281,7 +332,7 @@ def test_the_games_own_timeline_is_scored_not_a_past_game_recorded_before_it(
         timeline=game_timeline(),
         past_timelines={GAME_ID - 1: {"frames": []}},
     )
-    earned, _unspent, _band = score_gold(read_recorded_game(recording))
+    earned = score_gold(read_recorded_game(recording))[0]
     assert (earned.sample_count, earned.value) == (135, 0.0)
 
 
@@ -424,15 +475,21 @@ def test_a_recording_without_a_timeline_scores_no_gold(tmp_path: Path) -> None:
 
 
 def test_experience_is_scored_for_every_player_against_the_timeline(tmp_path: Path) -> None:
-    # Everyone stays level 1 with no experience; the estimate grows at each role's prior rate from
-    # 1:30, a solo laner 8.5 a second, a duo laner 6, a jungler 8, until the level's 279.
+    # Everyone stays level 1 with no experience to the end, so each estimate is off by the whole of
+    # itself: ten players at each of the 15 minute starts, the first 55 seconds after 1:05.
     recording = write_scored_recording(tmp_path, DEFAULT_PLAYERS, timeline=game_timeline())
-    experience, band = score_experience(read_recorded_game(recording))
-    at_two_minutes = 2 * (8.5 + 8.0 + 8.5 + 6.0 + 6.0) * 30
-    from_three_minutes = 10 * 13 * 279
-    assert experience.sample_count == 150
-    assert experience.value == pytest.approx((at_two_minutes + from_three_minutes) / 150, abs=0.1)
-    assert experience.describe().startswith("experience: 150 player-minutes, 257 experience off")
+    game = read_recorded_game(recording)
+    experience, band = score_experience(game)
+    amounts_off = [
+        estimate.experience
+        for minute in range(1, 16)
+        for estimate in game.minute_level_estimates[minute].values()
+    ]
+    assert experience.sample_count == len(amounts_off) == 150
+    assert experience.value == pytest.approx(sum(amounts_off) / 150)
+    # Below level 2's 280 throughout, and most of the way there from 3:00.
+    assert 200 < experience.value < 280
+    assert experience.describe().startswith("experience: 150 player-minutes, 249 experience off")
     assert band.estimator == "experience band"
 
 
@@ -924,11 +981,11 @@ def test_fit_refits_on_twenty_games_and_writes_what_is_kept(
     for index in range(MIN_GAMES_TO_FIT):
         directory = tmp_path / f"game-{index}"
         directory.mkdir()
-        # Ahri's team, behind on gold in every built game, wins one game in four.
+        # Ahri's team, behind on gold in every built game, wins one game in ten.
         recordings.append(
             str(
                 write_scored_recording(
-                    directory, DEFAULT_PLAYERS, winning_team_id=100 if index % 4 == 0 else 200
+                    directory, DEFAULT_PLAYERS, winning_team_id=100 if index % 10 == 0 else 200
                 )
             )
         )

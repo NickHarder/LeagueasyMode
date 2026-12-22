@@ -201,7 +201,8 @@ export function isGoldEstimate(value) {
         isOneOf(value["source"], COMBAT_STAT_SOURCES) &&
         typeof value["total_gold"] === "number" &&
         typeof value["unspent_gold"] === "number" &&
-        typeof value["band_gold"] === "number");
+        typeof value["band_gold"] === "number" &&
+        typeof value["unspent_band_gold"] === "number");
 }
 /** Return whether a value is a player's experience as the engine sends it. */
 export function isLevelEstimate(value) {

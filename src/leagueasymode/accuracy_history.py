@@ -41,6 +41,7 @@ VALUE_FORMATS: Final = {
     "mean_absolute_percent_error": "{value:.1f}% off",
     "mean_absolute_error_points": "{value:.0f} points off",
     "mean_absolute_error_gold": "{value:.0f} gold off",
+    "mean_signed_error_gold": "{value:+.0f} gold toward your team",
     "mean_absolute_error_experience": "{value:.0f} experience off",
     "mean_distance_units": "{value:.0f} units off",
     "brier_score": "Brier {value:.3f}",
@@ -191,6 +192,8 @@ def _estimator_line(estimator: str, measure: str, games: Sequence[GameAccuracy])
 def _trend(measure: str, scores: Sequence[EstimatorScore]) -> str | None:
     """Return whether an estimator is getting better: its newer half of games against its older.
 
+    A signed error counts by its size, whichever way it leans.
+
     Args:
         measure: How it is measured.
         scores: Its scores, oldest first.
@@ -201,9 +204,9 @@ def _trend(measure: str, scores: Sequence[EstimatorScore]) -> str | None:
     half = len(scores) // 2
     if half < SMALLEST_TREND_HALF:
         return None
-    older = _weighted_mean(scores[:half])
-    newer = _weighted_mean(scores[-half:])
-    if abs(newer - older) <= STEADY_SHARE * abs(older):
+    older = abs(_weighted_mean(scores[:half]))
+    newer = abs(_weighted_mean(scores[-half:]))
+    if abs(newer - older) <= STEADY_SHARE * older:
         return "steady"
     is_higher_better = MEASURE_DIRECTION.get(measure) == "higher"
     return "better" if (newer > older) == is_higher_better else "worse"

@@ -2,6 +2,7 @@
 
 import dataclasses
 import datetime
+import functools
 from pathlib import Path
 from typing import Final
 
@@ -18,8 +19,10 @@ from game_payloads import (
     game_start_event,
     gameflow_session,
 )
-from leagueasymode.inference.gold import passive_gold
+from leagueasymode.game_state import GameSnapshot
+from leagueasymode.inference.gold import GoldTracker, player_key
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH
+from leagueasymode.overlay_state import GoldEstimate
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH, GAME_VERSION_PATH, ITEMS_PATH
 from leagueasymode.recorder import GAME_DETAILS_PATH_TEMPLATE, TIMELINE_PATH_TEMPLATE
 from leagueasymode.recording.writer import RecordingWriter
@@ -89,10 +92,29 @@ def game_details(
     }
 
 
+@functools.cache
+def usual_gold(minute: int) -> tuple[GoldEstimate, ...]:
+    """Each default player's gold by a minute of a game whose scoreboard never changes, as the gold
+    estimate has it: the timeline a recorded game's estimates are exactly right on."""
+    tracker = GoldTracker()
+    snapshots = [
+        GameSnapshot.model_validate(all_game_data(earlier * 60.0, [game_start_event()]))
+        for earlier in range(minute + 1)
+    ]
+    golds = [tracker.update(snapshot, None) for snapshot in snapshots][-1]
+    return tuple(golds[player_key(player)] for player in snapshots[-1].players)
+
+
 def game_timeline(
-    gold_off_by: int = 0, events_by_minute: dict[int, list[JsonValue]] | None = None
+    gold_off_by: int = 0,
+    events_by_minute: dict[int, list[JsonValue]] | None = None,
+    enemy_gold_off_by: int = 0,
 ) -> JsonValue:
-    """A timeline in which every player has earned the starting and passive gold, and spent none."""
+    """A timeline in which every player has earned and holds what is usual, or as much more as said:
+    every player, and every enemy besides."""
+    more_gold = [
+        gold_off_by + (enemy_gold_off_by if seed.team == "CHAOS" else 0) for seed in DEFAULT_PLAYERS
+    ]
     return {
         "frameInterval": 60000,
         "frames": [
@@ -101,8 +123,8 @@ def game_timeline(
                 "participantFrames": {
                     str(index + 1): {
                         "participantId": index + 1,
-                        "currentGold": round(500 + passive_gold(minute * 60.0)) + gold_off_by,
-                        "totalGold": round(500 + passive_gold(minute * 60.0)) + gold_off_by,
+                        "currentGold": usual_gold(minute)[index].unspent_gold + more_gold[index],
+                        "totalGold": usual_gold(minute)[index].total_gold + more_gold[index],
                         "level": 1,
                         "xp": 0,
                         "minionsKilled": 0,

@@ -523,7 +523,7 @@ export function formatBand(bandGold: number): string {
 
 /** Return what an enemy holds unspent, with its band: "1.4k ±0.3k unspent". */
 export function formatUnspentGold(gold: GoldEstimate): string {
-  return `${formatThousands(gold.unspent_gold)}${formatBand(gold.band_gold)} unspent`;
+  return `${formatThousands(gold.unspent_gold)}${formatBand(gold.unspent_band_gold)} unspent`;
 }
 
 /**

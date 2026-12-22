@@ -75,6 +75,17 @@ def test_a_share_must_reach_its_threshold_and_an_error_stay_under_it() -> None:
     assert not is_within("brier_score", 0.26, 0.2)
 
 
+def test_a_lean_is_held_by_how_far_it_is_from_none_either_way() -> None:
+    assert is_within("mean_signed_error_gold", -300.0, 350.0)
+    assert not is_within("mean_signed_error_gold", -400.0, 350.0)
+    # 400 one way and 400 the other are no lean of 0 to hold the next game to.
+    games = [
+        [EstimatorScore("gold lead lean", 30, 400.0 * (-1) ** index, "mean_signed_error_gold")]
+        for index in range(MIN_GAMES_FOR_THRESHOLDS)
+    ]
+    assert proposed_thresholds(games) == {"gold lead lean": 400.0}
+
+
 def test_a_miss_names_the_recording_the_estimator_and_both_numbers() -> None:
     scores = [
         EstimatorScore("roles", 10, 0.7, "share_correct"),

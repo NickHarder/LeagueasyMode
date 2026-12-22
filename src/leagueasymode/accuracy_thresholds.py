@@ -49,11 +49,11 @@ def is_within(measure: str, value: float, threshold: float) -> bool:
         threshold: The threshold.
 
     Returns:
-        Whether a share reaches it, or an error stays at or under it.
+        Whether a share reaches it, or an error stays at or under it, whichever way it leans.
     """
     if MEASURE_DIRECTION.get(measure) == "higher":
         return value >= threshold
-    return value <= threshold
+    return abs(value) <= threshold
 
 
 def threshold_misses(
@@ -87,13 +87,13 @@ def proposed_thresholds(games: Sequence[Sequence[EstimatorScore]]) -> dict[str, 
 
     Returns:
         Each estimator's average less one standard deviation across the games, toward the worse
-        side; an estimator scored on fewer games has none.
+        side; an estimator scored on fewer games has none. A signed error counts by its size.
     """
     values: defaultdict[str, list[float]] = defaultdict(list)
     measures: dict[str, str] = {}
     for scores in games:
         for score in scores:
-            values[score.estimator].append(score.value)
+            values[score.estimator].append(abs(score.value))
             measures[score.estimator] = score.measure
     return {
         estimator: round(

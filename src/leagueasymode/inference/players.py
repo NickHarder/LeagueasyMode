@@ -16,7 +16,12 @@ from leagueasymode.inference.cooldowns import (
     marked_spell_names,
     player_ultimate_rank,
 )
-from leagueasymode.inference.gold import PlayerKey, player_key
+from leagueasymode.inference.gold import (
+    GOLD_RULES,
+    SWIFTPLAY_GOLD_RULES,
+    PlayerKey,
+    player_key,
+)
 from leagueasymode.inference.intel import (
     INTEL_RULES,
     IntelRules,
@@ -227,6 +232,7 @@ def _next_item(
         The item, or None without the catalog or any candidate.
     """
     game_record = player_records.get(player_key(player)) if player_records is not None else None
+    gold_rules = SWIFTPLAY_GOLD_RULES if snapshot.game_data.is_swiftplay else GOLD_RULES
     return next_item(
         player,
         item_catalog,
@@ -234,6 +240,7 @@ def _next_item(
         record=game_record.record if game_record is not None else None,
         champion_id=game_record.champion_id if game_record is not None else 0,
         gold=gold,
+        starting_gold=gold_rules.starting_gold,
         game_time_seconds=snapshot.game_data.game_time_seconds,
         rules=rules,
     )
