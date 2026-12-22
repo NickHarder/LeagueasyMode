@@ -23,7 +23,9 @@ compared with what is known to be true:
   the first finished item the timeline shows them buy after it.
 - **Positions** (estimator 7): each player's likely regions at the start of each minute, from the
   clues as they came live, against the region of the map nearest their timeline position: how
-  often the likeliest was right, and the chance given to the true one on average.
+  often the likeliest was right, and the chance given to the true one on average. The enemies',
+  the only ones the overlay draws, are also judged apart, beside what their roles' habits alone
+  would say (`lines_on_enemy_places`).
 - **Jungle path** (estimator 8): at each minute of the timeline, a jungler whose decoded camp was
   finished within 30 seconds before it should be near that camp; how far the timeline puts them
   from it, on average.
@@ -56,7 +58,7 @@ games and never lowered to make a check pass.
 """
 
 import math
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal
@@ -81,9 +83,16 @@ from leagueasymode.inference.objectives import (
     inhibitor_timers,
     objective_timers,
 )
-from leagueasymode.inference.positions import PositionRules, position_estimate
+from leagueasymode.inference.positions import (
+    LANE_ROLES,
+    PositionRules,
+    home_regions_of,
+    position_estimate,
+    region_shares,
+)
 from leagueasymode.inference.rift_map import RIFT_MAP, RiftMap
 from leagueasymode.inference.roles import assign_roles
+from leagueasymode.inference.sightings import SightingTracker
 from leagueasymode.inference.wards import WardTracker
 from leagueasymode.inference.win_chance import WinFeatures, win_chance, win_features
 from leagueasymode.jungle_starts import four_minute_side, start_side
@@ -133,6 +142,8 @@ SAME_TRIP_SECONDS: Final = 30.0
 TRIP_MATCH_SECONDS: Final = 20.0
 # A jungler's decoded camp this recent before a frame of the timeline is where they should be.
 RECENT_CAMP_SECONDS: Final = 30.0
+# The page shows an enemy's likely place once they are unseen this long (`overlay.ts`).
+PLACE_SHOWN_AFTER_SECONDS: Final = 10.0
 WARD_PLACED_EVENT: Final = "WARD_PLACED"
 CONTROL_WARD_TYPE: Final = "CONTROL_WARD"
 # A placement seen this close to one the timeline records is the same.
@@ -366,6 +377,18 @@ class MonsterTake:
 
 
 @dataclass(frozen=True)
+class _EnemyPlace:
+    """Where an enemy likely was at a minute's start, and where the timeline puts them."""
+
+    role: str
+    estimate: PositionEstimate
+    true_region: str
+    # What their role's habits alone say: each region's share of its time, and where it plays.
+    usual_shares: Mapping[str, float]
+    home_regions: frozenset[str]
+
+
+@dataclass(frozen=True)
 class TimelineFight:
     """Kills close in time and place: who took part, and who died."""
 
@@ -397,6 +420,7 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
     experience_tracker = ExperienceTracker(rules=tuning.experience)
     back_tracker = BackTracker(rules=tuning.backs)
     clue_tracker = ClueTracker()
+    sighting_tracker = SightingTracker()
     jungle_tracker = JunglePathTracker(rules=tuning.jungle_path)
     ward_tracker = WardTracker()
     jungle_camps_by_minute: dict[int, Mapping[PlayerKey, tuple[str, float]]] = {}
@@ -426,6 +450,7 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
             if last_back.shopped_at_game_time_seconds not in player_trips:
                 player_trips.append(last_back.shopped_at_game_time_seconds)
         position_clues = clue_tracker.update(snapshot, last_backs)
+        sightings = sighting_tracker.update(snapshot)
         for take_time in take_times:
             if game_time_seconds <= take_time - CONTEST_LEAD_SECONDS:
                 contest_moments[take_time] = (snapshot, position_clues)
@@ -438,7 +463,7 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
             gold_estimates_by_minute[game_minute] = gold_estimates
             level_estimates_by_minute[game_minute] = level_estimates
             position_estimates_by_minute[game_minute] = _position_estimates(
-                snapshot, position_clues, player_records, tuning.positions
+                snapshot, position_clues, sightings, player_records, tuning.positions
             )
             jungle_camps_by_minute[game_minute] = jungle_tracker.last_clears()
             win_features_by_minute[game_minute] = win_features(
@@ -769,6 +794,61 @@ def score_positions(game: RecordedGame) -> list[EstimatorScore]:
             / pair_count,
             measure="mean_chance",
         ),
+    ]
+
+
+def lines_on_enemy_places(game: RecordedGame) -> list[str]:
+    """Say how good the enemies' likely places are, beside what their roles' habits alone say.
+
+    The overlay draws the likely places of enemies alone, once they are unseen for 10 seconds, and
+    `score_positions` weighs all ten players: your own team's, whom the shopping of a trip to base
+    places too, say nothing of what is shown.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        A line on every enemy's place at each minute's start, and one on those unseen so long;
+        each left out without a place to judge.
+    """
+    if not _is_on_the_rift(game) or not game.minute_snapshots:
+        return []
+    last_snapshot = game.minute_snapshots[-1]
+    roles = _true_positions(game)
+    enemy_keys = {
+        participant.participant_id: key
+        for key, participant in _details_participants(game)
+        if key[0] != last_snapshot.ally_team() and roles.get(key)
+    }
+    places = [
+        _EnemyPlace(
+            role=roles[key],
+            estimate=estimate,
+            true_region=RIFT_MAP.nearest_point(truth.position.x, truth.position.y).region,
+            usual_shares=region_shares(
+                roles[key],
+                key[0],
+                game_minute * SECONDS_PER_MINUTE,
+                is_swiftplay=last_snapshot.game_data.is_swiftplay,
+            ),
+            home_regions=home_regions_of(roles[key], key[0]),
+        )
+        for game_minute, estimate, truth in _timeline_items(game, game.minute_position_estimates)
+        if truth.position is not None and (key := enemy_keys.get(truth.participant_id)) is not None
+    ]
+    unseen_places = [
+        place
+        for place in places
+        if place.estimate.unseen_seconds is not None
+        and place.estimate.unseen_seconds >= PLACE_SHOWN_AFTER_SECONDS
+    ]
+    return [
+        _line_on_places(subject, judged_places)
+        for subject, judged_places in (
+            ("enemies' places", places),
+            ("enemies' places, unseen 0:10 or more", unseen_places),
+        )
+        if judged_places
     ]
 
 
@@ -1438,6 +1518,7 @@ def _timeline_trips(timeline: GameTimeline, participant_id: int) -> tuple[float,
 def _position_estimates(
     snapshot: GameSnapshot,
     position_clues: Mapping[PlayerKey, list[PositionClue]],
+    sightings: Mapping[PlayerKey, float],
     player_records: PlayerRecords,
     rules: PositionRules,
 ) -> dict[PlayerKey, PositionEstimate]:
@@ -1448,6 +1529,7 @@ def _position_estimates(
     Args:
         snapshot: The game's state.
         position_clues: Each player's clues so far.
+        sightings: When your team last saw each enemy.
         player_records: Each player's record, for a jungler's 4:00 habit.
         rules: The positions' hand-set thresholds.
 
@@ -1463,6 +1545,7 @@ def _position_estimates(
             game_time_seconds=snapshot.game_data.game_time_seconds,
             ally_team=snapshot.ally_team(),
             is_swiftplay=snapshot.game_data.is_swiftplay,
+            seen_at_seconds=sightings.get(player_key(player)),
             four_minute_sides=(
                 game_record.record.four_minute_sides
                 if (game_record := player_records.get(player_key(player))) is not None
@@ -1473,6 +1556,55 @@ def _position_estimates(
         for player, role_guess in zip(snapshot.players, assign_roles(snapshot), strict=True)
     }
     return {key: estimate for key, estimate in estimates.items() if estimate is not None}
+
+
+def _line_on_places(subject: str, places: Sequence[_EnemyPlace]) -> str:
+    """Return how often some places were right, and how good the chances of being away were.
+
+    Args:
+        subject: Whose places, to begin the line.
+        places: The places, at least one.
+
+    Returns:
+        The line: the likeliest region's hits and, over the laners, the Brier score of the chance
+        they are away from their lane, each beside what their roles' habits alone score.
+    """
+    place_count = len(places)
+    hit_count = sum(
+        place.estimate.regions[0].region == place.true_region
+        for place in places
+        if place.estimate.regions
+    )
+    usual_hit_count = sum(
+        max(place.usual_shares, key=place.usual_shares.__getitem__) == place.true_region
+        for place in places
+    )
+    regions_text = (
+        f"{subject}: likeliest region {hit_count}/{place_count} correct, "
+        f"their role's usual one {usual_hit_count}/{place_count}"
+    )
+    laners = [place for place in places if place.role in LANE_ROLES]
+    if not laners:
+        return regions_text
+    squared_errors = [
+        (place.estimate.away_chance - (place.true_region not in place.home_regions)) ** 2
+        for place in laners
+    ]
+    usual_squared_errors = [
+        (
+            1.0
+            - sum(place.usual_shares[region] for region in place.home_regions)
+            / sum(place.usual_shares.values())
+            - (place.true_region not in place.home_regions)
+        )
+        ** 2
+        for place in laners
+    ]
+    return (
+        f"{regions_text}; away from their lane: Brier score "
+        f"{sum(squared_errors) / len(laners):.3f} over {len(laners)} player-minutes, "
+        f"their role's usual share {sum(usual_squared_errors) / len(laners):.3f}"
+    )
 
 
 def _next_item_pairs(

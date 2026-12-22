@@ -38,6 +38,7 @@ from leagueasymode.refit import MIN_GAMES_TO_FIT, load_model_weights
 from leagueasymode.scoring import (
     ESTIMATOR_NAMES,
     counts_toward_thresholds,
+    lines_on_enemy_places,
     read_recorded_game,
     score_backs,
     score_combat_stats,
@@ -510,6 +511,37 @@ def test_positions_are_scored_against_the_timelines(tmp_path: Path) -> None:
     likeliest, chance_on_truth = score_positions(read_recorded_game(recording))
     assert likeliest.describe() == "positions (likeliest region): 2/4 correct (50%)"
     assert 0.0 < chance_on_truth.value < 1.0
+
+
+def test_enemies_places_are_judged_apart_beside_their_roles_habits(tmp_path: Path) -> None:
+    # The overlay draws the places of enemies alone. Ahri (3), Zed (8) and Caitlyn (9) stand in the
+    # middle of the map at 5:00 and 6:00: likeliest for Zed, not for Caitlyn. Zed was seen at 5:00,
+    # with a new item, and so was unseen for a minute at 6:00; nobody else was ever seen.
+    at_center: JsonValue = {"x": 7400, "y": 7400}
+    frames: JsonValue = {
+        "frames": [
+            {
+                "timestamp": minute * 60000,
+                "participantFrames": {
+                    str(participant_id): {"participantId": participant_id, "position": at_center}
+                    for participant_id in (3, 8, 9)
+                },
+            }
+            for minute in (5, 6)
+        ]
+    }
+    recording = write_scored_recording(
+        tmp_path, DEFAULT_PLAYERS, timeline=frames, zed_buys_at_minute=5
+    )
+    # Zed is away 24.3% of the time by then, Caitlyn 27.7%: 0.243 and 0.723 off, squared.
+    assert lines_on_enemy_places(read_recorded_game(recording)) == [
+        "enemies' places: likeliest region 2/4 correct, their role's usual one 2/4; "
+        "away from their lane: Brier score 0.291 over 4 player-minutes, "
+        "their role's usual share 0.291",
+        "enemies' places, unseen 0:10 or more: likeliest region 1/1 correct, "
+        "their role's usual one 1/1; away from their lane: Brier score 0.059 over 1 "
+        "player-minutes, their role's usual share 0.059",
+    ]
 
 
 def write_jungle_recording(directory: Path, timeline: JsonValue | None) -> Path:

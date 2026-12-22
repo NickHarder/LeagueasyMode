@@ -138,6 +138,7 @@ from leagueasymode.scoring import (
     RecordedGame,
     counts_toward_thresholds,
     fight_samples,
+    lines_on_enemy_places,
     lines_on_missing_truth,
     read_recorded_game,
     score_game,
@@ -821,7 +822,11 @@ def _score(recording_path: Path, settings: Settings, *, should_keep: bool) -> in
     game_version = game_version_of(game.client_resources.get(GAME_VERSION_PATH))
     patch_stats = asyncio.run(_load_patch_stats_once(settings, game_version))
     scores = score_game(game, patch_stats)
-    for line in (*(score.describe() for score in scores), *lines_on_missing_truth(game)):
+    for line in (
+        *(score.describe() for score in scores),
+        *lines_on_enemy_places(game),
+        *lines_on_missing_truth(game),
+    ):
         print(line)  # noqa: T201 - the command's output
     if patch_stats is None:
         print("combat stats (yours): no stats for this game's patch")  # noqa: T201 - as above

@@ -202,9 +202,7 @@ def position_estimate(
     }
     # The head start out of the fountain, as time already walked.
     ahead_seconds = since_seconds + _head_start_units(last_clue, rules) / move_speed
-    home_regions = {
-        _team_region(region, player.team) for region in HOME_REGIONS.get(role, frozenset())
-    }
+    home_regions = home_regions_of(role, player.team)
     likeliest = sorted(chance_by_region.items(), key=lambda entry: entry[1], reverse=True)
     return PositionEstimate(
         regions=[
@@ -298,6 +296,43 @@ def point_chances(
     )
     total_weight = sum(point_weights.values())
     return {name: weight / total_weight for name, weight in point_weights.items()}
+
+
+def home_regions_of(role: str, team: str) -> frozenset[str]:
+    """Return the map's regions where a player of a role plays.
+
+    Args:
+        role: Their role.
+        team: Their team.
+
+    Returns:
+        Their lane, or both halves of their team's jungle; none for an unknown role.
+    """
+    return frozenset(_team_region(region, team) for region in HOME_REGIONS.get(role, frozenset()))
+
+
+def region_shares(
+    role: str, team: str, game_time_seconds: float, *, is_swiftplay: bool
+) -> dict[str, float]:
+    """Return how much of their living time a player of a role spends in each of the map's regions.
+
+    Args:
+        role: Their role; empty when unknown, when the five roles' shares are added up.
+        team: Their team.
+        game_time_seconds: The game's clock.
+        is_swiftplay: Whether the game is Swiftplay, whose lanes open sooner.
+
+    Returns:
+        Each region's share, on the scale of `ROLE_REGION_SHARES`.
+    """
+    phase_ends = SWIFTPLAY_PHASE_ENDS_SECONDS if is_swiftplay else PHASE_ENDS_SECONDS
+    phase = sum(game_time_seconds >= end for end in phase_ends)
+    known_roles = [role] if role in ROLE_REGION_SHARES else list(ROLE_REGION_SHARES)
+    rows = [ROLE_REGION_SHARES[known_role][phase] for known_role in known_roles]
+    return {
+        _team_region(region, team): math.fsum(row[index] for row in rows)
+        for index, region in enumerate(SHARED_REGIONS)
+    }
 
 
 def total_chance(chances: Iterable[float]) -> float:
@@ -430,15 +465,8 @@ def _region_weights(
     Returns:
         The weight of one point, by region.
     """
-    phase_ends = SWIFTPLAY_PHASE_ENDS_SECONDS if is_swiftplay else PHASE_ENDS_SECONDS
-    phase = sum(game_time_seconds >= end for end in phase_ends)
-    known_roles = [role] if role in ROLE_REGION_SHARES else list(ROLE_REGION_SHARES)
-    rows = [ROLE_REGION_SHARES[known_role][phase] for known_role in known_roles]
-    return {
-        _team_region(region, team): math.fsum(row[index] for row in rows)
-        / POINT_COUNT_BY_REGION[_team_region(region, team)]
-        for index, region in enumerate(SHARED_REGIONS)
-    }
+    shares = region_shares(role, team, game_time_seconds, is_swiftplay=is_swiftplay)
+    return {region: share / POINT_COUNT_BY_REGION[region] for region, share in shares.items()}
 
 
 def _head_start_units(clue: PositionClue | None, rules: PositionRules) -> float:
