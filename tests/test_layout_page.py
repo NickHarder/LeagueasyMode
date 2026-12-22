@@ -199,10 +199,16 @@ async def test_out_of_edit_mode_scrolling_sizes_nothing(tmp_path: Path) -> None:
     async with open_overlay(tmp_path / "layout.json") as (page, engine):
         await page.evaluate("window.leagueasymodeSetEditing(true)")
         await page.evaluate("window.leagueasymodeSetEditing(false)")
-        await page.evaluate("document.getElementById('enemy-strip').hidden = false")
-        bounds = await page.locator("#enemy-strip").bounding_box()
-        assert bounds is not None
-        await page.mouse.move(bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2)
+        # Shown and measured in one go: the page's next redraw hides it again.
+        middle_x, middle_y = await page.evaluate(
+            """() => {
+                const strip = document.getElementById('enemy-strip');
+                strip.hidden = false;
+                const box = strip.getBoundingClientRect();
+                return [box.left + box.width / 2, box.top + box.height / 2];
+            }"""
+        )
+        await page.mouse.move(middle_x, middle_y)
         await page.mouse.wheel(0, -100)
         await asyncio.sleep(0.6)
         assert engine.layout == OverlayLayout()
