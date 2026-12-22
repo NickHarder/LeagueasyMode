@@ -447,7 +447,13 @@ def busiest_enemy_card(slot: int, game_time_seconds: float) -> PlayerCard:
             move_speed=380,
         ),
         intel=grandmaster_intel(1012 + slot),
-        gold=GoldEstimate(source="estimate", total_gold=15400, unspent_gold=1400, band_gold=300),
+        gold=GoldEstimate(
+            source="estimate",
+            total_gold=15400,
+            unspent_gold=1400,
+            band_gold=900,
+            unspent_band_gold=300,
+        ),
         level_estimate=LevelEstimate(
             experience=15000,
             band_experience=400,

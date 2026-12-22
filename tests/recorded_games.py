@@ -21,6 +21,7 @@ from game_payloads import (
 from leagueasymode.game_state import GameSnapshot
 from leagueasymode.inference.gold import GoldTracker, player_key
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH
+from leagueasymode.overlay_state import GoldEstimate
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH, GAME_VERSION_PATH, ITEMS_PATH
 from leagueasymode.recorder import GAME_DETAILS_PATH_TEMPLATE, TIMELINE_PATH_TEMPLATE
 from leagueasymode.recording.writer import RecordingWriter
@@ -91,22 +92,22 @@ def game_details(
 
 
 @functools.cache
-def usual_gold(minute: int) -> tuple[int, ...]:
-    """What each default player has earned by a minute of a game whose scoreboard never changes, as
-    the gold estimate has it: the timeline a recorded game's estimates are exactly right on."""
+def usual_gold(minute: int) -> tuple[GoldEstimate, ...]:
+    """Each default player's gold by a minute of a game whose scoreboard never changes, as the gold
+    estimate has it: the timeline a recorded game's estimates are exactly right on."""
     tracker = GoldTracker()
     snapshots = [
         GameSnapshot.model_validate(all_game_data(earlier * 60.0, [game_start_event()]))
         for earlier in range(minute + 1)
     ]
     golds = [tracker.update(snapshot, None) for snapshot in snapshots][-1]
-    return tuple(golds[player_key(player)].total_gold for player in snapshots[-1].players)
+    return tuple(golds[player_key(player)] for player in snapshots[-1].players)
 
 
 def game_timeline(
     gold_off_by: int = 0, events_by_minute: dict[int, list[JsonValue]] | None = None
 ) -> JsonValue:
-    """A timeline in which every player has earned what is usual, and spent none."""
+    """A timeline in which every player has earned and holds what is usual."""
     return {
         "frameInterval": 60000,
         "frames": [
@@ -115,8 +116,8 @@ def game_timeline(
                 "participantFrames": {
                     str(index + 1): {
                         "participantId": index + 1,
-                        "currentGold": usual_gold(minute)[index] + gold_off_by,
-                        "totalGold": usual_gold(minute)[index] + gold_off_by,
+                        "currentGold": usual_gold(minute)[index].unspent_gold + gold_off_by,
+                        "totalGold": usual_gold(minute)[index].total_gold + gold_off_by,
                         "level": 1,
                         "xp": 0,
                         "minionsKilled": 0,

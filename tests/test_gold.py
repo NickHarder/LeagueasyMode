@@ -152,6 +152,10 @@ def gold_of(estimates: dict[PlayerKey, GoldEstimate], key: PlayerKey) -> GoldEst
     return estimates[key]
 
 
+# An enemy's items taken as up to date, for what the inventory alone says of the gold they hold.
+UP_TO_DATE_ITEMS: Final = GoldRules(unseen_spending_share=0.0, unseen_spending_spread_share=0.0)
+
+
 def usual_gold(role: str, game_time_seconds: float) -> float:
     """What a player whose scoreboard shows nothing has: the start's gold, passive gold, what their
     role earns unseen, and the 4.5 creeps a creep score of 0 leaves out on average."""
@@ -337,12 +341,12 @@ def test_everyone_starts_with_500_gold_exactly() -> None:
         snapshot_at(20.0, players=players_with(Darius={"items": (DORANS_BLADE,)})), CATALOG
     )
     assert gold_of(estimates, DARIUS) == GoldEstimate(
-        source="estimate", total_gold=500, unspent_gold=50, band_gold=0
+        source="estimate", total_gold=500, unspent_gold=50, band_gold=0, unspent_band_gold=0
     )
 
 
 def test_with_nothing_on_the_scoreboard_gold_grows_as_the_roles_does() -> None:
-    darius = GoldTracker().update(snapshot_at(600.0), CATALOG)[DARIUS]
+    darius = GoldTracker(UP_TO_DATE_ITEMS).update(snapshot_at(600.0), CATALOG)[DARIUS]
     # Passive gold since 1:05, a top laner's unseen 0.3 a second since 5:00, and 4.5 creeps.
     assert darius.total_gold == round(500 + 535 * 2.04 + 300 * 0.3 + 4.5 * 20)
     assert darius.unspent_gold == darius.total_gold
@@ -514,7 +518,7 @@ def test_a_finished_shopping_trip_is_weighed_against_the_model() -> None:
         for index, victim in enumerate(["Garen Main", "Ahri", "Bot Gap"])
     ]
     events = [game_start_event(), *kills]
-    tracker = GoldTracker()
+    tracker = GoldTracker(UP_TO_DATE_ITEMS)
     before = tracker.update(snapshot_at(1399.0, events=events), CATALOG)[DARIUS]
     bought = players_with(Darius={"items": (BF_SWORD,)})
     while_shopping = tracker.update(snapshot_at(1400.0, players=bought, events=events), CATALOG)
@@ -549,7 +553,7 @@ def test_the_item_catalogs_arrival_is_not_a_shopping_trip() -> None:
 
 
 def test_a_small_purchase_is_not_a_shopping_trip() -> None:
-    tracker = GoldTracker()
+    tracker = GoldTracker(UP_TO_DATE_ITEMS)
     with_potion = players_with(Darius={"items": (HEALTH_POTION,)})
     tracker.update(snapshot_at(479.0), CATALOG)
     tracker.update(snapshot_at(480.0, players=with_potion), CATALOG)
@@ -565,7 +569,7 @@ def test_your_own_gold_is_exact() -> None:
         CATALOG,
     )
     assert estimates[AHRI] == GoldEstimate(
-        source="exact", total_gold=1584, unspent_gold=1234, band_gold=0
+        source="exact", total_gold=1584, unspent_gold=1234, band_gold=0, unspent_band_gold=0
     )
 
 
@@ -579,7 +583,7 @@ def test_a_drunk_potion_stays_spent() -> None:
 
 
 def test_a_sale_gives_back_seventy_percent() -> None:
-    tracker = GoldTracker()
+    tracker = GoldTracker(UP_TO_DATE_ITEMS)
     with_edge = players_with(Darius={"items": (INFINITY_EDGE,)})
     tracker.update(snapshot_at(180.0, players=with_edge), CATALOG)
     darius = tracker.update(snapshot_at(181.0), CATALOG)[DARIUS]
@@ -650,7 +654,7 @@ def test_an_undone_purchase_gives_everything_back() -> None:
 def test_a_bottom_laners_boots_that_leave_the_inventory_are_still_theirs() -> None:
     # The bottom lane's quest gives the boots a place of their own. They were booked as sold.
     def gold_after_losing(boots: tuple[int, str, int], champion_name: str) -> int:
-        tracker = GoldTracker()
+        tracker = GoldTracker(UP_TO_DATE_ITEMS)
         key = ("CHAOS", champion_name.lower())
         with_boots = tuple(
             dataclasses.replace(seed, items=(boots,))
@@ -673,6 +677,37 @@ def test_a_bottom_laners_boots_that_leave_the_inventory_are_still_theirs() -> No
     assert gold_after_losing(PLAIN_BOOTS, "Caitlyn") == pytest.approx(-800, abs=1)
     # Anyone else's were sold.
     assert gold_after_losing(BERSERKERS_GREAVES, "Darius") == pytest.approx(0.7 * 1100, abs=1)
+
+
+def test_an_enemys_gold_in_hand_allows_for_what_they_bought_unseen() -> None:
+    # The scoreboard gives an enemy's items as last seen. In 1 of 4 minutes of the recorded games
+    # their timeline had over 300 gold more of them, and the more we said they held, the more of
+    # it was spent: said 2,300, they held 1,500.
+    farmed = players_with(Garen={"creep_score": 100}, Darius={"creep_score": 100})
+    gold = GoldTracker().update(snapshot_at(600.0, players=farmed), CATALOG)
+    ally, enemy = gold[GAREN], gold[DARIUS]
+    assert ally.total_gold == enemy.total_gold == round(usual_gold("TOP", 600.0) + 2000)
+    assert ally.unspent_gold == ally.total_gold
+    assert enemy.unspent_gold == pytest.approx(
+        enemy.total_gold - 0.25 * (enemy.total_gold - 500), abs=1
+    )
+    # What they hold is less sure than what they earned; your team's items are always up to date.
+    assert enemy.band_gold == ally.band_gold == ally.unspent_band_gold
+    assert enemy.unspent_band_gold == pytest.approx(
+        math.hypot(
+            enemy.band_gold,
+            1.06 * BAND_STANDARD_DEVIATIONS * 0.55 * (enemy.total_gold - 500),
+        ),
+        abs=1,
+    )
+
+
+def test_a_little_gold_in_an_enemys_hand_is_taken_as_it_is() -> None:
+    bought = players_with(Darius={"items": (BF_SWORD,), "creep_score": 10})
+    darius = GoldTracker().update(snapshot_at(500.0, players=bought), CATALOG)[DARIUS]
+    assert 0 < darius.unspent_gold < 500
+    assert darius.unspent_gold == darius.total_gold - 1300
+    assert darius.unspent_band_gold == darius.band_gold
 
 
 def test_your_own_gold_changes_nobody_elses() -> None:
@@ -729,8 +764,8 @@ def swiftplay_at(
 
 
 def test_swiftplay_starts_everyone_with_1400_gold() -> None:
-    darius = GoldTracker().update(swiftplay_at(20.0), CATALOG)[DARIUS]
-    assert (darius.total_gold, darius.unspent_gold, darius.band_gold) == (1400, 1400, 0)
+    garen = GoldTracker().update(swiftplay_at(20.0), CATALOG)[GAREN]
+    assert (garen.total_gold, garen.unspent_gold, garen.band_gold) == (1400, 1400, 0)
 
 
 def test_swiftplay_raises_every_price_with_the_clock() -> None:
@@ -798,12 +833,17 @@ def test_a_clock_a_few_seconds_back_is_the_same_game_and_one_further_back_is_not
 
 
 def test_the_chance_of_affording_follows_the_band() -> None:
-    # A band of 256 gold is 200 gold of standard deviation.
-    estimate = GoldEstimate(source="estimate", total_gold=3000, unspent_gold=1000, band_gold=256)
+    # A band of 256 gold is 200 gold of standard deviation. The band of what they hold counts, not
+    # that of what they earned.
+    estimate = GoldEstimate(
+        source="estimate", total_gold=3000, unspent_gold=1000, band_gold=100, unspent_band_gold=256
+    )
     assert chance_of_affording(estimate, 1000) == pytest.approx(0.5, abs=0.01)
     assert chance_of_affording(estimate, 600) == pytest.approx(0.977, abs=0.01)
     assert chance_of_affording(estimate, 1400) == pytest.approx(0.023, abs=0.01)
-    exact = GoldEstimate(source="exact", total_gold=3000, unspent_gold=1000, band_gold=0)
+    exact = GoldEstimate(
+        source="exact", total_gold=3000, unspent_gold=1000, band_gold=0, unspent_band_gold=0
+    )
     assert [chance_of_affording(exact, cost) for cost in (999, 1000, 1001)] == [1.0, 1.0, 0.0]
 
 
@@ -821,6 +861,7 @@ def card_with_gold(side: str, total_gold: int, band_gold: int) -> PlayerCard:
                 "total_gold": total_gold,
                 "unspent_gold": 0,
                 "band_gold": band_gold,
+                "unspent_band_gold": 0,
             },
         }
     )
@@ -848,7 +889,7 @@ def test_the_overlay_shows_each_players_gold_and_the_teams() -> None:
     gold_by_champion = {card.champion_name: card.gold for card in state.players}
     assert all(gold is not None for gold in gold_by_champion.values())
     assert gold_by_champion["Ahri"] == GoldEstimate(
-        source="exact", total_gold=500, unspent_gold=500, band_gold=0
+        source="exact", total_gold=500, unspent_gold=500, band_gold=0, unspent_band_gold=0
     )
     zed_gold = gold_by_champion["Zed"]
     assert zed_gold is not None

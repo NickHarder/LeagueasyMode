@@ -81,7 +81,9 @@ def test_the_win_chance_and_the_gold_lead_come_minute_by_minute(tmp_path: Path) 
     assert all(0.0 < point.value < 1.0 for point in summary.win_chance)
     # The first five players are yours, and the timeline's gold says how far they lead.
     assert [point.value for point in summary.gold_lead_true] == [
-        sum(usual_gold(minute)[:5]) - sum(usual_gold(minute)[5:]) for minute in range(16)
+        sum(gold.total_gold for gold in usual_gold(minute)[:5])
+        - sum(gold.total_gold for gold in usual_gold(minute)[5:])
+        for minute in range(16)
     ]
     assert len(summary.gold_lead_estimated) == 16
     assert len(summary.swings) == 3

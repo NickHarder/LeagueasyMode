@@ -181,6 +181,7 @@ def test_gold_is_scored_for_every_player_but_you_against_the_timeline(tmp_path: 
         ("gold earned", 135, 0.0),
         ("gold unspent", 135, 0.0),
         ("gold band", 135, 1.0),
+        ("gold unspent band", 135, 1.0),
     ]
 
 
@@ -188,11 +189,13 @@ def test_gold_off_by_more_than_the_band_is_scored_as_outside_it(tmp_path: Path) 
     recording = write_scored_recording(
         tmp_path, DEFAULT_PLAYERS, timeline=game_timeline(gold_off_by=100)
     )
-    earned, unspent, band = score_gold(read_recorded_game(recording))
+    earned, unspent, band, unspent_band = score_gold(read_recorded_game(recording))
     assert (earned.value, unspent.value) == (100.0, 100.0)
     # The band grows with the clock, and passes 100 gold from 5:00 on: 11 of the 15 minutes.
     assert band.value == pytest.approx(11 / 15)
     assert band.describe() == "gold band: holds the truth 99/135 times (73%)"
+    # What the enemies hold is less sure, so its band holds 100 gold more often.
+    assert unspent_band.value > band.value
     assert earned.describe() == "gold earned: 135 player-minutes, 100 gold off on average"
 
 
@@ -205,7 +208,7 @@ def test_the_games_own_timeline_is_scored_not_a_past_game_recorded_before_it(
         timeline=game_timeline(),
         past_timelines={GAME_ID - 1: {"frames": []}},
     )
-    earned, _unspent, _band = score_gold(read_recorded_game(recording))
+    earned = score_gold(read_recorded_game(recording))[0]
     assert (earned.sample_count, earned.value) == (135, 0.0)
 
 

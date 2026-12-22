@@ -192,7 +192,7 @@ class GoldEstimate(BaseModel):
 
     Exact for the player on this machine, whose gold the game gives; their total adds what they
     own and what they drank, placed or lost on a sale. For the others an estimate
-    (`inference/gold.py`), with a band that holds the truth about 4 times in 5.
+    (`inference/gold.py`), each amount with a band that holds the truth about 4 times in 5.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -201,8 +201,10 @@ class GoldEstimate(BaseModel):
     # Earned this game, the starting gold included.
     total_gold: int
     unspent_gold: int
-    # Half the band's width, in gold; 0 when exact.
+    # Half the width of the band of the gold earned; 0 when exact.
     band_gold: int
+    # The same of the gold unspent: wider for an enemy, whose items are shown as last seen.
+    unspent_band_gold: int
 
 
 class LevelEstimate(BaseModel):

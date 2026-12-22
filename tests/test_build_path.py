@@ -170,7 +170,9 @@ def test_a_component_inside_a_component_counts_once() -> None:
 
 def test_the_chance_to_afford_it_comes_from_their_gold() -> None:
     # 2100 to go with 2100 in hand, give or take: an even chance, and affordable now.
-    in_hand = GoldEstimate(source="estimate", total_gold=6100, unspent_gold=2100, band_gold=256)
+    in_hand = GoldEstimate(
+        source="estimate", total_gold=6100, unspent_gold=2100, band_gold=200, unspent_band_gold=256
+    )
     caitlyn = predicted("Caitlyn", BF_SWORD, gold=in_hand, game_time_seconds=1290.0)
     assert caitlyn.chance_to_afford == pytest.approx(0.5, abs=0.01)
     assert caitlyn.affordable_at_game_time_seconds == 1290.0
@@ -179,7 +181,9 @@ def test_the_chance_to_afford_it_comes_from_their_gold() -> None:
 def test_when_their_gold_reaches_it_follows_their_income_so_far() -> None:
     # 5600 earned past the start in the 1225 seconds since 1:05, when passive gold starts, is 4.57
     # a second; 1000 more to go.
-    short = GoldEstimate(source="estimate", total_gold=6100, unspent_gold=1100, band_gold=256)
+    short = GoldEstimate(
+        source="estimate", total_gold=6100, unspent_gold=1100, band_gold=200, unspent_band_gold=256
+    )
     caitlyn = predicted("Caitlyn", BF_SWORD, gold=short, game_time_seconds=1290.0)
     assert caitlyn.affordable_at_game_time_seconds == pytest.approx(1290.0 + 1000 / (5600 / 1225))
 
@@ -213,7 +217,9 @@ class CountingCatalog(ItemCatalog):
 def test_the_catalog_is_searched_only_when_what_a_player_holds_changes() -> None:
     # The search was 86% of the engine's time on a recorded game (review of 2026-12-22, S12).
     catalog = CountingCatalog(list(CATALOG.items_by_id.values()))
-    gold = GoldEstimate(source="estimate", total_gold=6100, unspent_gold=1100, band_gold=256)
+    gold = GoldEstimate(
+        source="estimate", total_gold=6100, unspent_gold=1100, band_gold=200, unspent_band_gold=256
+    )
     first = next_item(
         player("Caitlyn", BF_SWORD), catalog, fixture_patch_stats(), game_time_seconds=900.0
     )

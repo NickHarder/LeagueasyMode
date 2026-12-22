@@ -16,6 +16,10 @@ else's. Everyone else's is estimated in two parts.
   end is a measurement, total gold about the inventory's worth plus a small leftover, which is
   weighed against the model's estimate as a Kalman filter weighs one.
 
+What a player holds is what they earned less what they own. An enemy's items are shown as last
+seen, so a share of what an enemy seems to hold is taken to be spent already, and what they hold
+has a wider band than what they earned.
+
 Swiftplay has an economy of its own (`SwiftplayGoldRules`): more gold at the start, every price
 raised with the clock, and gold for players who are behind.
 
@@ -182,6 +186,14 @@ class GoldRules(BaseModel):
     # ended within 20 seconds of one: 335 on average and 347 either way, in Swiftplay 613 and 533.
     leftover_mean_gold: float = 300.0
     leftover_standard_deviation_gold: float = 350.0
+    # The scoreboard gives an enemy's items as last seen: in 25% of 655 enemy player-minutes of the
+    # recorded games the timeline had over 300 gold more of them. So of what an enemy seems to hold
+    # beyond this much, this share is taken to be spent, give or take that share (one standard
+    # deviation). Each of the five games left out, the others' numbers brought the error of what
+    # an enemy holds from 319 to 557 gold down to 274 to 499.
+    surely_held_gold: float = 500.0
+    unseen_spending_share: float = 0.25
+    unseen_spending_spread_share: float = 0.55
     # A shopping trip buys at least this much, and ends when nothing more is bought for this long.
     shopping_trip_min_gold: float = 300.0
     shopping_trip_end_seconds: float = 5.0
@@ -573,9 +585,9 @@ def chance_of_affording(estimate: GoldEstimate, cost_gold: float) -> float:
     Returns:
         The chance, from 0 to 1; 0 or 1 when the gold is exact.
     """
-    if estimate.band_gold <= 0:
+    if estimate.unspent_band_gold <= 0:
         return 1.0 if estimate.unspent_gold >= cost_gold else 0.0
-    standard_deviation_gold = estimate.band_gold / BAND_STANDARD_DEVIATIONS
+    standard_deviation_gold = estimate.unspent_band_gold / BAND_STANDARD_DEVIATIONS
     return 1.0 - NormalDist(estimate.unspent_gold, standard_deviation_gold).cdf(cost_gold)
 
 
@@ -721,7 +733,12 @@ class GoldTracker:
                 )
                 if snapshot.active_player is not None and snapshot.is_active_player(player)
                 else _estimate(
-                    state, income_gold, game_time_seconds, rules, is_farm_unseen=is_farm_unseen
+                    state,
+                    income_gold,
+                    game_time_seconds,
+                    rules,
+                    is_enemy=player.team != ally_team,
+                    is_farm_unseen=is_farm_unseen,
                 )
             )
             state.estimated_gold = estimates[key].total_gold
@@ -976,6 +993,7 @@ def _exact(state: _PlayerGold, current_gold: float, *, are_prices_comparable: bo
         total_gold=round(total_gold),
         unspent_gold=round(current_gold),
         band_gold=0,
+        unspent_band_gold=0,
     )
 
 
@@ -985,6 +1003,7 @@ def _estimate(
     game_time_seconds: float,
     rules: GoldRules,
     *,
+    is_enemy: bool,
     is_farm_unseen: bool,
 ) -> GoldEstimate:
     """Return a player's gold, after the measurements this answer brings.
@@ -994,6 +1013,7 @@ def _estimate(
         income_gold: Their modelled income so far, the starting gold aside.
         game_time_seconds: The game's clock.
         rules: The gold numbers.
+        is_enemy: Whether they are an enemy, whose items are shown as last seen.
         is_farm_unseen: Whether they are an enemy jungler, whose farm is estimated.
 
     Returns:
@@ -1020,15 +1040,19 @@ def _estimate(
         if state.creep_count > 0
         else 0.0
     )
+    standard_deviation = math.sqrt(measured_variance + unshown_creep_gold**2)
+    seemingly_held_gold = floored_gold - owned_gold
+    doubtful_gold = max(0.0, seemingly_held_gold - rules.surely_held_gold) if is_enemy else 0.0
+    unspent_standard_deviation = math.hypot(
+        standard_deviation, rules.unseen_spending_spread_share * doubtful_gold
+    )
+    band_width = rules.band_width_scale * BAND_STANDARD_DEVIATIONS
     return GoldEstimate(
         source="estimate",
         total_gold=round(floored_gold),
-        unspent_gold=round(floored_gold - owned_gold),
-        band_gold=round(
-            rules.band_width_scale
-            * BAND_STANDARD_DEVIATIONS
-            * math.sqrt(measured_variance + unshown_creep_gold**2)
-        ),
+        unspent_gold=round(seemingly_held_gold - rules.unseen_spending_share * doubtful_gold),
+        band_gold=round(band_width * standard_deviation),
+        unspent_band_gold=round(band_width * unspent_standard_deviation),
     )
 
 

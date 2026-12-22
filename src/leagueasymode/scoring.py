@@ -169,6 +169,7 @@ ESTIMATOR_NAMES: Final = frozenset(
         "gold earned",
         "gold unspent",
         "gold band",
+        "gold unspent band",
         "experience",
         "experience band",
         "next item",
@@ -580,8 +581,8 @@ def score_gold(game: RecordedGame) -> list[EstimatorScore]:
         game: The recorded game.
 
     Returns:
-        How far the earned and the unspent gold are off on average, and how often the band holds
-        the earned gold; nothing without a timeline, the game's details, or an estimate to score.
+        How far the earned and the unspent gold are off on average, and how often each one's band
+        holds it; nothing without a timeline, the game's details, or an estimate to score.
     """
     scored_pairs = [
         (estimate, truth)
@@ -617,6 +618,17 @@ def score_gold(game: RecordedGame) -> list[EstimatorScore]:
                 1
                 for estimate, truth in scored_pairs
                 if abs(estimate.total_gold - truth.total_gold) <= estimate.band_gold
+            )
+            / pair_count,
+            measure="share_within_band",
+        ),
+        EstimatorScore(
+            estimator="gold unspent band",
+            sample_count=pair_count,
+            value=sum(
+                1
+                for estimate, truth in scored_pairs
+                if abs(estimate.unspent_gold - truth.current_gold) <= estimate.unspent_band_gold
             )
             / pair_count,
             measure="share_within_band",
