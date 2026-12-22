@@ -53,6 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var copyPresses = CopyPresses()
     private lazy var toastPanel = ToastPanel()
     private var markHotKeys: [GlobalHotKey] = []
+    // Whether the marking keys were asked for, as they are only while a game runs; apart from
+    // `markHotKeys`, which is empty too when another app has every one of them.
+    private var areMarkHotKeysRegistered = false
+    private var reportKeyPresses = ReportKeyPresses()
     private var markSequence = MarkSequence()
     private var overlayURL: URL?
     private var levelChoice = WindowLevelChoice.initialChoice
@@ -128,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keyCode: UInt32(kVK_ANSI_R),
             modifiers: UInt32(cmdKey | optionKey | controlKey)
         ) { [weak self] in
-            self?.sendProblemReport(note: "")
+            self?.reportKeyPressed()
         }
         if reportHotKey == nil {
             NSLog("LeagueasyMode: the shortcut %@ is taken; use the menu", Self.reportShortcutDescription)
@@ -143,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if copyHotKey == nil {
             NSLog("LeagueasyMode: the shortcut %@ is taken by another app", Self.copyShortcutDescription)
         }
-        registerMarkHotKeys()
+        updateMarkHotKeys()
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(screensDidChange(_:)),
@@ -636,6 +640,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Marking cooldowns
 
+    /// Whether a game is on, from where the overlay was last put and whether League's game app
+    /// runs; the game window's timer keeps the placement current.
+    private var isGameRunningOrLastSeenOnScreen: Bool {
+        if case .some(.mainScreen) = gamePlacement {
+            return Self.isLeaguesGameRunning
+        }
+        return gamePlacement != nil
+    }
+
+    /// Takes the marking keys when a game starts and lets them go when it is over, so that they
+    /// are every other app's again outside a game (`MarkHotKeys`).
+    private func updateMarkHotKeys() {
+        let change = MarkHotKeys.change(
+            isGameRunning: isGameRunningOrLastSeenOnScreen, areRegistered: areMarkHotKeysRegistered
+        )
+        switch change {
+        case .register:
+            registerMarkHotKeys()
+            areMarkHotKeysRegistered = true
+        case .unregister:
+            // Letting a hot key go unregisters it.
+            markHotKeys = []
+            areMarkHotKeysRegistered = false
+        case .keep:
+            break
+        }
+    }
+
     private func registerMarkHotKeys() {
         let pickHotKeys = Self.pickKeys.enumerated().compactMap { offset, pickKey in
             GlobalHotKey(
@@ -748,6 +780,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         sendProblemReport(note: noteField.stringValue)
+    }
+
+    /// The report key: the first press asks, in a toast that leaves the keyboard with the game,
+    /// and a second press within a few seconds sends a report without a note (`ReportKeyPresses`).
+    private func reportKeyPressed() {
+        switch reportKeyPresses.press(atSeconds: ProcessInfo.processInfo.systemUptime) {
+        case .askToConfirm:
+            showToast(ReportKeyPresses.confirmText)
+        case .send:
+            sendProblemReport(note: "")
+        }
     }
 
     /// Asks the engine for a problem report with the app's own lines, which it then sends.
@@ -875,7 +918,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         levelItem.submenu = makeLevelMenu()
         menu.addItem(levelItem)
         menu.addItem(.separator())
-        let reportTitle = "Report a problem… (\(Self.reportShortcutDescription) sends one without a note)"
+        let reportTitle = "Report a problem… (\(Self.reportShortcutDescription) twice sends one without a note)"
         if overlayURL != nil {
             let reportItem = NSMenuItem(
                 title: reportTitle, action: #selector(reportProblemFromMenu(_:)), keyEquivalent: ""
@@ -1083,6 +1126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func gameWindowTimerFired(_ timer: Timer) {
         followGameWindow()
+        updateMarkHotKeys()
         installAutomaticallyIfPossible()
         stopAnEngineThatDoesNotAnnounce()
         if let editingStartedAt, LayoutEditing.hasRunOut(startedAt: editingStartedAt, now: Date()) {

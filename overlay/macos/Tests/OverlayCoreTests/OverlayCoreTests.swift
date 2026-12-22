@@ -1208,3 +1208,51 @@ final class UpdateRelaunchTests: XCTestCase {
         )
     }
 }
+
+final class MarkHotKeysTests: XCTestCase {
+    func testTheMarkingKeysAreTakenWhenAGameStarts() {
+        XCTAssertEqual(MarkHotKeys.change(isGameRunning: true, areRegistered: false), .register)
+    }
+
+    func testTheMarkingKeysAreLetGoWhenTheGameIsOver() {
+        XCTAssertEqual(MarkHotKeys.change(isGameRunning: false, areRegistered: true), .unregister)
+    }
+
+    func testNothingChangesOtherwise() {
+        XCTAssertEqual(MarkHotKeys.change(isGameRunning: true, areRegistered: true), .keep)
+        // Outside a game the keys stay every other app's.
+        XCTAssertEqual(MarkHotKeys.change(isGameRunning: false, areRegistered: false), .keep)
+    }
+}
+
+final class ReportKeyPressesTests: XCTestCase {
+    func testOnePressAsksAndSendsNothing() {
+        var presses = ReportKeyPresses()
+        XCTAssertEqual(presses.press(atSeconds: 100), .askToConfirm)
+    }
+
+    func testASecondPressWithinFiveSecondsSendsTheReport() {
+        var presses = ReportKeyPresses()
+        _ = presses.press(atSeconds: 100)
+        XCTAssertEqual(presses.press(atSeconds: 105), .send)
+        // The press after a report asks again.
+        XCTAssertEqual(presses.press(atSeconds: 106), .askToConfirm)
+    }
+
+    func testASecondPressTooLateAsksAgain() {
+        var presses = ReportKeyPresses()
+        _ = presses.press(atSeconds: 100)
+        XCTAssertEqual(presses.press(atSeconds: 105.5), .askToConfirm)
+        XCTAssertEqual(presses.press(atSeconds: 107), .send)
+    }
+
+    func testAClockThatWentBackAsksAgain() {
+        var presses = ReportKeyPresses()
+        _ = presses.press(atSeconds: 100)
+        XCTAssertEqual(presses.press(atSeconds: 50), .askToConfirm)
+    }
+
+    func testTheToastNamesTheKey() {
+        XCTAssertEqual(ReportKeyPresses.confirmText, "Press ⌃⌥⌘R again to send a problem report")
+    }
+}

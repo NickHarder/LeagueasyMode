@@ -117,3 +117,41 @@ public struct EngineRestartPolicy: Sendable {
         return "Engine: no address after \(timeoutMinutes) minutes; starting it again\u{2026}"
     }
 }
+
+/// What a press of the report key does.
+public enum ReportKeyStep: Equatable, Sendable {
+    /// Say that a second press sends a report.
+    case askToConfirm
+    /// Send the report.
+    case send
+}
+
+/// The report key, ⌃⌥⌘R, sends a problem report only when pressed twice within a few seconds:
+/// one press, which a slip of the hand can make, sent the game so far to the games' repository
+/// with no question. The question is a toast, not an alert, which would take the keyboard from
+/// the game.
+public struct ReportKeyPresses: Sendable {
+    /// How soon after the first press the second one sends the report.
+    public static let confirmWithinSeconds: Double = 5
+    /// What the toast says after the first press.
+    public static let confirmText = "Press ⌃⌥⌘R again to send a problem report"
+
+    private var askedAtSeconds: Double?
+
+    public init() {}
+
+    /// Counts a press.
+    ///
+    /// - Parameter atSeconds: When the key was pressed, on any steady clock.
+    /// - Returns: `.send` for a press within `confirmWithinSeconds` of one that asked; else
+    ///   `.askToConfirm`. A press after a report was sent asks again.
+    public mutating func press(atSeconds: Double) -> ReportKeyStep {
+        let secondsSinceAsked = askedAtSeconds.map { atSeconds - $0 }
+        if let secondsSinceAsked, (0...Self.confirmWithinSeconds).contains(secondsSinceAsked) {
+            askedAtSeconds = nil
+            return .send
+        }
+        askedAtSeconds = atSeconds
+        return .askToConfirm
+    }
+}
