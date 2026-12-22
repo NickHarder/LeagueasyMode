@@ -98,6 +98,33 @@ def test_haste_from_items_shortens_the_cooldown() -> None:
     assert flash.ready_at_game_time_seconds == pytest.approx(600.0 + 300.0 * 100 / 110)
 
 
+def test_in_aram_the_maps_own_haste_brings_a_summoner_spell_back_sooner() -> None:
+    # In 37 of the owner's games of ARAM: Mayhem 104 of 354 spells were cast more often than the
+    # patch's cooldown allows; by the 70 haste the map gives everyone, one was.
+    players = tuple(
+        dataclasses.replace(ZED, items=(IONIAN_BOOTS,)) if seed is ZED else seed
+        for seed in DEFAULT_PLAYERS
+    )
+    in_aram = GameSnapshot.model_validate(
+        all_game_data(600.0, players=players, map_number=12, game_mode="KIWI")
+    )
+    slot = [enemy.champion_name for enemy in enemies_in_strip_order(in_aram)].index("Zed") + 1
+    flash = marked_cooldown(in_aram, slot, "flash", fixture_patch_stats())
+    ultimate = marked_cooldown(in_aram, slot, "ultimate", fixture_patch_stats())
+    assert flash is not None
+    assert ultimate is not None
+    assert flash.ready_at_game_time_seconds == pytest.approx(600.0 + 300.0 * 100 / (100 + 70 + 10))
+    # It is no haste of an ultimate's: the boots' 15 alone shortens that one.
+    on_the_rift = marked_cooldown(
+        snapshot_with(dataclasses.replace(ZED, items=(IONIAN_BOOTS,))),
+        MIDDLE_SLOT,
+        "ultimate",
+        fixture_patch_stats(),
+    )
+    assert on_the_rift is not None
+    assert ultimate.ready_at_game_time_seconds == on_the_rift.ready_at_game_time_seconds
+
+
 def test_a_player_without_flash_has_their_first_spell_marked_as_flash() -> None:
     zed = dataclasses.replace(ZED, summoner_spells=("Ghost", "Ignite"))
     timer = marked_cooldown(snapshot_with(zed), MIDDLE_SLOT, "flash", fixture_patch_stats())

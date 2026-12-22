@@ -4,8 +4,9 @@ The game never says when another player casts a spell, so the player marks it, w
 the macOS app: an enemy by their place in the enemy strip (on the Rift in role order, 1 top to 5
 support; elsewhere as the game lists them), then the spell. The timer starts at the game time of
 the mark. Its length is the patch's cooldown (Data Dragon), the ultimate's at the rank the enemy's
-level gives (6, 11 and 16), shortened by the haste the enemy's items give: cooldown * 100 / (100 +
-haste). Runes and other haste are not known, so the spell may be back a little sooner than shown.
+level gives (6, 11 and 16), shortened by the haste the enemy's items give, and for a summoner spell
+by the Howling Abyss's own: cooldown * 100 / (100 + haste). Runes, augments and other haste are not
+known, so the spell may be back a little sooner than shown.
 """
 
 from typing import Final, Literal
@@ -17,6 +18,7 @@ from leagueasymode.game_state import (
     SummonerSpell,
     champion_alias_of,
 )
+from leagueasymode.inference.objectives import HOWLING_ABYSS_MAP_NUMBER
 from leagueasymode.inference.roles import assign_roles
 from leagueasymode.overlay_state import CooldownTimer
 
@@ -54,6 +56,11 @@ SUMMONER_SPELL_LABELS: Final = {
     "SummonerHaste": "GHO",
     "SummonerSmite": "SMT",
 }
+# The summoner spell haste ARAM's map gives everyone, by the League wiki's "Howling Abyss Aura" as a
+# web search quoted it on 2026-12-22. In 37 recorded games of ARAM: Mayhem 104 of the 354 spells of
+# players without haste boots or an augment that changes a spell were cast more often than the
+# patch's cooldown allows, and 1 more often than this haste does.
+HOWLING_ABYSS_SUMMONER_SPELL_HASTE: Final = 70.0
 PERCENT: Final = 100.0
 
 
@@ -119,7 +126,12 @@ def marked_cooldown(
     base_cooldown_seconds = _summoner_spell_cooldown_seconds(summoner_spell, patch_stats)
     if base_cooldown_seconds is None:
         return None
-    summoner_spell_haste = sum(haste.summoner_spell_haste for haste in item_hastes)
+    map_haste = (
+        HOWLING_ABYSS_SUMMONER_SPELL_HASTE
+        if snapshot.game_data.map_number == HOWLING_ABYSS_MAP_NUMBER
+        else 0.0
+    )
+    summoner_spell_haste = map_haste + sum(haste.summoner_spell_haste for haste in item_hastes)
     return CooldownTimer(
         cooldown_id=f"{enemy.champion_name}-{spell}-{marked_at_seconds:.1f}",
         champion_name=enemy.champion_name,
