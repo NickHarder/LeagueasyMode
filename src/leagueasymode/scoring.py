@@ -28,7 +28,8 @@ compared with what is known to be true:
   would say (`lines_on_enemy_places`).
 - **Jungle path** (estimator 8): at each minute of the timeline, a jungler whose decoded camp was
   finished within 30 seconds before it should be near that camp; how far the timeline puts them
-  from it, on average.
+  from it, on average. The enemy jungler's, the only path the overlay writes out, is also judged
+  apart, beside the middle of their jungle (`lines_on_enemy_jungler`).
 - **Control wards** (estimator 9): the timeline records each control ward placed; one seen
   within 10 seconds of it is matched, both ways. Where it was is not recorded, so only the moment
   is scored.
@@ -863,14 +864,8 @@ def score_jungle_path(game: RecordedGame) -> EstimatorScore | None:
         camp; None without such a minute.
     """
     distances = [
-        math.hypot(
-            truth.position.x - RIFT_MAP.points[camp].x_position,
-            truth.position.y - RIFT_MAP.points[camp].y_position,
-        )
-        for game_minute, camp_and_time, truth in _timeline_items(game, game.minute_jungle_camps)
-        if truth.position is not None
-        for camp, cleared_at_seconds in [camp_and_time]
-        if game_minute * SECONDS_PER_MINUTE - cleared_at_seconds <= RECENT_CAMP_SECONDS
+        _units_from(position, RIFT_MAP.points[camp].x_position, RIFT_MAP.points[camp].y_position)
+        for _, camp, position in _recent_camps(game)
     ]
     if not distances:
         return None
@@ -880,6 +875,48 @@ def score_jungle_path(game: RecordedGame) -> EstimatorScore | None:
         value=sum(distances) / len(distances),
         measure="mean_distance_units",
     )
+
+
+def lines_on_enemy_jungler(game: RecordedGame) -> list[str]:
+    """Say how far the enemy jungler's path is off, beside a guess that needs no path.
+
+    The overlay writes out the enemy jungler's path alone, and `score_jungle_path` weighs your own
+    team's too.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        One line, with how far the middle of their own jungle is from them at the same moments;
+        none without such a moment.
+    """
+    if not _is_on_the_rift(game) or not game.minute_snapshots:
+        return []
+    ally_team = game.minute_snapshots[-1].ally_team()
+    enemy_teams = {
+        participant.participant_id: key[0]
+        for key, participant in _details_participants(game)
+        if key[0] != ally_team
+    }
+    enemy_camps = [
+        (enemy_teams[participant_id], camp, position)
+        for participant_id, camp, position in _recent_camps(game)
+        if participant_id in enemy_teams
+    ]
+    if not enemy_camps:
+        return []
+    path_units = [
+        _units_from(position, RIFT_MAP.points[camp].x_position, RIFT_MAP.points[camp].y_position)
+        for _, camp, position in enemy_camps
+    ]
+    middle_units = [
+        _units_from(position, *_jungle_middle(team)) for team, _, position in enemy_camps
+    ]
+    return [
+        f"enemy jungler's path: {sum(path_units) / len(path_units):.0f} units off on average over "
+        f"{len(path_units)} positions, the middle of their jungle "
+        f"{sum(middle_units) / len(middle_units):.0f}"
+    ]
 
 
 def score_jungle_habits(game: RecordedGame) -> list[EstimatorScore]:
@@ -1556,6 +1593,55 @@ def _position_estimates(
         for player, role_guess in zip(snapshot.players, assign_roles(snapshot), strict=True)
     }
     return {key: estimate for key, estimate in estimates.items() if estimate is not None}
+
+
+def _recent_camps(game: RecordedGame) -> Iterator[tuple[int, str, TimelinePosition]]:
+    """Yield each jungler's decoded camp, finished lately, with where the timeline puts them.
+
+    Args:
+        game: The recorded game.
+
+    Yields:
+        The participant, the camp and their position, at each minute whose start came within 30
+        seconds of the camp.
+    """
+    for game_minute, (camp, cleared_at_seconds), truth in _timeline_items(
+        game, game.minute_jungle_camps
+    ):
+        is_recent = game_minute * SECONDS_PER_MINUTE - cleared_at_seconds <= RECENT_CAMP_SECONDS
+        if truth.position is not None and is_recent:
+            yield truth.participant_id, camp, truth.position
+
+
+def _units_from(position: TimelinePosition, x_position: float, y_position: float) -> float:
+    """Return how far a position of the timeline is from a point.
+
+    Args:
+        position: The position.
+        x_position: The point's x.
+        y_position: The point's y.
+
+    Returns:
+        The distance, in game units.
+    """
+    return math.hypot(position.x - x_position, position.y - y_position)
+
+
+def _jungle_middle(team: str) -> tuple[float, float]:
+    """Return the middle of a team's jungle: the mean of its points on the map.
+
+    Args:
+        team: "ORDER" or "CHAOS".
+
+    Returns:
+        The middle's x and y.
+    """
+    jungle_regions = home_regions_of("JUNGLE", team)
+    points = [point for point in RIFT_MAP.points.values() if point.region in jungle_regions]
+    return (
+        sum(point.x_position for point in points) / len(points),
+        sum(point.y_position for point in points) / len(points),
+    )
 
 
 def _line_on_places(subject: str, places: Sequence[_EnemyPlace]) -> str:

@@ -64,7 +64,8 @@ minute against the region nearest their timeline position (how often the likelie
 the chance on the true one; the enemies' apart too, the only ones the overlay draws, beside what
 their roles' habits alone would say); each jungler's decoded camp, by how far the timeline puts them from
 it at a minute that came within 30 seconds of it, decoded with each jungler's usual start as the
-engine has it; each jungler's habits from their past games (the side they usually start on, and
+engine has it (the enemy jungler's apart too, the only path written out, beside the middle of
+their jungle); each jungler's habits from their past games (the side they usually start on, and
 the half of the map they are usually on at 4:00) against where this game's timeline puts them,
 the players' records rebuilt from the client's recorded answers as the engine had them; the
 control wards seen placed against the

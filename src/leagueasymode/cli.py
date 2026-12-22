@@ -138,6 +138,7 @@ from leagueasymode.scoring import (
     RecordedGame,
     counts_toward_thresholds,
     fight_samples,
+    lines_on_enemy_jungler,
     lines_on_enemy_places,
     lines_on_missing_truth,
     read_recorded_game,
@@ -825,6 +826,7 @@ def _score(recording_path: Path, settings: Settings, *, should_keep: bool) -> in
     for line in (
         *(score.describe() for score in scores),
         *lines_on_enemy_places(game),
+        *lines_on_enemy_jungler(game),
         *lines_on_missing_truth(game),
     ):
         print(line)  # noqa: T201 - the command's output

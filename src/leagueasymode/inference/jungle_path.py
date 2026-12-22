@@ -17,10 +17,12 @@ from past seasons and unconfirmed for this one.
 What five recorded games say of it: the game gives everyone's creep score in tens, and a camp counts
 four, so that a rise is two or three camps and not one; and the enemy jungler's camps out of your
 team's sight are mostly not counted (50 to 80 at the end of games in which they took 110 to 206).
-Over 44 positions of the timelines the camp decoded last is 4,448 units from the jungler on average:
-nearer than a camp of their own jungle picked at random (4,860), farther than the middle of that
-jungle (4,188). Counting two or three camps a rise is farther than the middle too. So it stays an
-experiment, not shown unless asked for.
+The enemy jungler's path, the only one written out, is not judged yet: at 9 timeline positions
+the camp decoded last is 3,967 units from them on average, the middle of their own jungle 5,055.
+Over all 44, most of them your own team's, it is 4,448: nearer than a camp of their own jungle
+picked at random (4,860), farther than the middle of that jungle (4,179). Counting two or three
+camps a rise is farther than the middle too. So the path stays an experiment, not shown unless asked
+for; the camps' timers, from both junglers' paths, are shown.
 """
 
 import math
