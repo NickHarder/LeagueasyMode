@@ -186,6 +186,21 @@ async def test_the_host_is_read_whole_with_nothing_but_a_port_after_it(
             assert await status_line_for(overlay_url, request) == answer
 
 
+async def test_a_request_that_names_no_host_is_refused() -> None:
+    # HTTP/1.0 lets a request leave its Host out, and aiohttp then gives the socket's own address.
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameApiClient(session, unused_local_url(), tls_context=None), poll_interval_seconds=1
+        )
+        async with serve(create_overlay_application(engine)) as overlay_url:
+            nameless = await status_line_for(overlay_url, "GET /state HTTP/1.0\r\n\r\n")
+            named = await status_line_for(
+                overlay_url, "GET /state HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n"
+            )
+    assert nameless == "HTTP/1.0 403 Forbidden"
+    assert named == "HTTP/1.0 200 OK"
+
+
 def test_the_state_carries_every_objective_buff_and_inhibitor() -> None:
     state = compute_overlay_state(game_with_a_dragon_taken_at(400.0, 450.0))
     assert [timer.objective for timer in state.objectives] == ["voidgrubs", "rift_herald", "baron"]

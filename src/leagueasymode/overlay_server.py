@@ -15,7 +15,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
-from aiohttp import web
+from aiohttp import hdrs, web
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -595,7 +595,10 @@ def _offset_within(offset: WidgetOffset, limits: OffsetLimits) -> WidgetOffset:
 
 @web.middleware
 async def _refuse_other_hosts(request: web.Request, handler: Handler) -> web.StreamResponse:
-    """Refuse a request whose Host names anything but this machine.
+    """Refuse a request whose Host names anything but this machine, or that has none.
+
+    The header itself is read: for a request without one, `request.host` is the socket's own
+    address.
 
     Args:
         request: The request.
@@ -604,7 +607,7 @@ async def _refuse_other_hosts(request: web.Request, handler: Handler) -> web.Str
     Returns:
         The handler's response, or 403.
     """
-    if LOCAL_HOST_PATTERN.fullmatch(request.host) is None:
+    if LOCAL_HOST_PATTERN.fullmatch(request.headers.get(hdrs.HOST, "")) is None:
         return web.json_response({"message": "this server answers only 127.0.0.1"}, status=403)
     return await handler(request)
 
