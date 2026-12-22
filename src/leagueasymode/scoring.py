@@ -100,6 +100,7 @@ from leagueasymode.overlay_state import (
     PositionEstimate,
 )
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH, ITEMS_PATH, ItemCatalog
+from leagueasymode.player_forms import PlayerFormTracker
 from leagueasymode.player_intel import (
     SHORTEST_COUNTED_GAME_SECONDS,
     PlayerRecords,
@@ -401,11 +402,7 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
     fight_snapshots: dict[float, GameSnapshot] = {}
     take_times = [take.seconds for take in monster_takes(timeline)] if timeline else []
     contest_moments: dict[float, tuple[GameSnapshot, Mapping[PlayerKey, list[PositionClue]]]] = {}
-    for frame in iter_game_frames(recording_path):
-        try:
-            snapshot = GameSnapshot.model_validate(frame.payload)
-        except ValidationError:
-            continue
+    for snapshot in _snapshots_of(recording_path):
         game_time_seconds = snapshot.game_data.game_time_seconds
         game_minute = int(game_time_seconds // SECONDS_PER_MINUTE)
         snapshot_by_minute[game_minute] = snapshot
@@ -458,6 +455,27 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
         player_records=player_records,
         tuning=tuning,
     )
+
+
+def _snapshots_of(recording_path: Path) -> Iterator[GameSnapshot]:
+    """Yield a recording's answers, every player on the champion they play.
+
+    A champion in another form is given back their own, as the engine does before its estimators
+    read an answer and as the match timeline names them.
+
+    Args:
+        recording_path: The recording.
+
+    Yields:
+        Each answer that can be read, in order.
+    """
+    player_forms = PlayerFormTracker()
+    for frame in iter_game_frames(recording_path):
+        try:
+            answer = GameSnapshot.model_validate(frame.payload)
+        except ValidationError:
+            continue
+        yield player_forms.in_own_forms(answer)
 
 
 def score_roles(game: RecordedGame) -> EstimatorScore | None:

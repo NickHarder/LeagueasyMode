@@ -301,24 +301,15 @@ class GameSnapshot(RiotPayloadModel):
     def _number_players_on_one_champion(
         cls, players: list[ScoreboardPlayer]
     ) -> list[ScoreboardPlayer]:
-        """Number the players of a team who play the same champion, so that each has a key.
+        """Number the players of a team who play the same champion, as the answer is read.
 
         Args:
             players: The scoreboard's players, in its order.
 
         Returns:
-            The same players; the second and later of a champion on one team know their place.
+            The same players, numbered.
         """
-        seen_counts: Counter[tuple[str, str]] = Counter()
-        numbered_players: list[ScoreboardPlayer] = []
-        for player in players:
-            team_and_champion = (player.team, player.champion_alias().lower())
-            seen_counts[team_and_champion] += 1
-            place = seen_counts[team_and_champion]
-            numbered_players.append(
-                player if place == 1 else player.model_copy(update={"same_champion_place": place})
-            )
-        return numbered_players
+        return _numbered_by_champion(players)
 
     @field_validator("active_player", mode="before")
     @classmethod
@@ -338,6 +329,23 @@ class GameSnapshot(RiotPayloadModel):
         if isinstance(value, dict) and "error" in value:
             return None
         return value
+
+    def with_players(self, players: list[ScoreboardPlayer]) -> "GameSnapshot":
+        """Return this answer with other players, those of a team on one champion numbered anew.
+
+        Args:
+            players: The players, in the scoreboard's order.
+
+        Returns:
+            The answer; what was worked out from the old players is worked out again.
+        """
+        # Not `model_copy`, which would keep `players_by_feed_name` as the old players had it.
+        return GameSnapshot.model_construct(
+            active_player=self.active_player,
+            players=_numbered_by_champion(players),
+            event_list=self.event_list,
+            game_data=self.game_data,
+        )
 
     def team_of(self, name: str | None) -> str | None:
         """Return the team of the player the feed names, or None for a monster, a turret or nobody.
@@ -412,3 +420,26 @@ class GameSnapshot(RiotPayloadModel):
                 if active_team is not None:
                     return active_team
         return "ORDER"
+
+
+def _numbered_by_champion(players: list[ScoreboardPlayer]) -> list[ScoreboardPlayer]:
+    """Number the players of a team who play the same champion, so that each has a key.
+
+    Args:
+        players: The scoreboard's players, in its order.
+
+    Returns:
+        The same players; the second and later of a champion on one team know their place.
+    """
+    seen_counts: Counter[tuple[str, str]] = Counter()
+    numbered_players: list[ScoreboardPlayer] = []
+    for player in players:
+        team_and_champion = (player.team, player.champion_alias().lower())
+        seen_counts[team_and_champion] += 1
+        place = seen_counts[team_and_champion]
+        numbered_players.append(
+            player
+            if player.same_champion_place == place
+            else player.model_copy(update={"same_champion_place": place})
+        )
+    return numbered_players

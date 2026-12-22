@@ -389,6 +389,26 @@ async def test_champion_details_are_asked_for_when_the_first_answer_is_the_loadi
     } <= paths
 
 
+def test_a_champion_is_found_by_either_form_of_its_raw_name() -> None:
+    # Ten of the 47 recorded games name Seraphine or Aatrox "Character_<alias>_Name". The session
+    # is not always there to name them.
+    answer = all_game_data(600.0)
+    assert isinstance(answer, dict)
+    players = answer["allPlayers"]
+    assert isinstance(players, list)
+    in_the_other_form: JsonValue = {
+        **answer,
+        "allPlayers": [
+            {**player, "rawChampionName": f"Character_{player['championName']}_Name"}
+            for player in players
+            if isinstance(player, dict)
+        ],
+    }
+    every_id = [CHAMPION_IDS[seed.champion_name] for seed in DEFAULT_PLAYERS]
+    for first_payload in (answer, in_the_other_form):
+        assert recorder._champion_ids_in_game(champion_summary(), first_payload, None) == every_id
+
+
 def a_game_that_answers_for_good_after_its_end(snapshot_count: int) -> web.Application:
     """A game whose victory screen stays up: after its snapshots, the ended game answers on."""
     snapshots = [

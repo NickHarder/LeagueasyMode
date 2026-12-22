@@ -120,15 +120,15 @@ class TeamCallTracker:
 
         Args:
             state: The overlay's state for the answer.
-            snapshot: The game's answer, for the kill feed; None when no game is running.
+            snapshot: The game's answer, for the kill feed; None when the game is over, which
+                forgets it.
 
         Returns:
             The new call, or None; at most one a minute.
         """
         game_time_seconds = state.game_time_seconds
         if not state.is_game_running or game_time_seconds is None or snapshot is None:
-            self._calls = []
-            self._last_game_time_seconds = None
+            self.forget_the_game()
             return None
         last_game_time_seconds = self._last_game_time_seconds
         if (
@@ -157,6 +157,11 @@ class TeamCallTracker:
         if new_call is not None:
             self._calls.append(new_call)
         return new_call
+
+    def forget_the_game(self) -> None:
+        """Start over, for a new game: by its clock, or when the engine says it is one."""
+        self._calls = []
+        self._last_game_time_seconds = None
 
     def callouts(
         self, game_time_seconds: float | None, *, is_numbers_window_shown: bool = False

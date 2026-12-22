@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Final, Self
 
@@ -35,7 +35,12 @@ from leagueasymode.inference.objectives import (
     inhibitor_timers,
     objective_timers,
 )
-from leagueasymode.inference.players import numbers_window, player_cards, team_item_gold
+from leagueasymode.inference.players import (
+    numbers_window,
+    player_cards,
+    players_in_card_order,
+    team_item_gold,
+)
 from leagueasymode.inference.sightings import SightingTracker
 from leagueasymode.inference.structures import lane_structures
 from leagueasymode.inference.wards import WardTracker
@@ -57,6 +62,11 @@ from leagueasymode.overlay_state import (
     PositionEstimate,
 )
 from leagueasymode.patch_data import GAME_VERSION_PATH, ITEMS_PATH, ItemCatalog, game_version_of
+from leagueasymode.player_forms import (
+    PlayerFormTracker,
+    PlayerIdentity,
+    champions_by_identity,
+)
 from leagueasymode.player_intel import (
     DEFAULT_PAUSE_SECONDS,
     PlayerRecord,
@@ -80,7 +90,7 @@ logger = logging.getLogger(__name__)
 
 
 def compute_overlay_state(
-    payload: JsonValue | None,
+    payload: JsonValue | GameSnapshot | None,
     item_catalog: ItemCatalog | None = None,
     *,
     patch_stats: PatchStats | None = None,
@@ -104,7 +114,8 @@ def compute_overlay_state(
     """Return what the overlay shows for one answer of the game's API.
 
     Args:
-        payload: The answer, or None when no game answered.
+        payload: The answer, as it came or read already, or None when no game answered. The engine
+            gives it read, with every player as themselves (`player_forms.py`).
         item_catalog: The patch's items, for the item facts; None while unknown.
         patch_stats: The patch's champion and item stats, for the combat stats; None while
             unknown.
@@ -307,14 +318,14 @@ def _locations_by_key(
 
     Args:
         snapshot: The game's state.
-        cards: Every player's card, in the scoreboard's order (`player_cards`).
+        cards: Every player's card, as `player_cards` lists them.
 
     Returns:
         The positions; a player without one is left out.
     """
     return {
         player_key(player): card.location
-        for player, card in zip(snapshot.players, cards, strict=True)
+        for player, card in zip(players_in_card_order(snapshot), cards, strict=True)
         if card.location is not None
     }
 
@@ -323,6 +334,7 @@ def _locations_by_key(
 class GameTrackers:
     """What follows one game from answer to answer: made anew when a new game starts."""
 
+    player_forms: PlayerFormTracker
     gold: GoldTracker
     experience: ExperienceTracker
     backs: BackTracker
@@ -343,6 +355,7 @@ class GameTrackers:
             The trackers.
         """
         return cls(
+            player_forms=PlayerFormTracker(),
             gold=GoldTracker(rules=tuning.gold),
             experience=ExperienceTracker(rules=tuning.experience),
             backs=BackTracker(rules=tuning.backs),
@@ -356,21 +369,26 @@ class GameTrackers:
 
 @dataclass(frozen=True)
 class GameSeen:
-    """The game the engine last had an answer from: its clock then, and who played in it."""
+    """The game the engine last had an answer from: its clock then, and who played what in it."""
 
     game_time_seconds: float
-    # Each player's team, champion and name; empty while the loading screen names nobody.
-    player_names: frozenset[str]
+    # Each player's champion, by who they are; empty while the loading screen names nobody.
+    champion_by_player: Mapping[PlayerIdentity, str]
 
-    def is_another_game_than(self, snapshot: GameSnapshot) -> bool:
+    def is_another_game_than(self, snapshot: GameSnapshot, *, is_after_a_silence: bool) -> bool:
         """Return whether an answer is from another game than this one.
 
-        A game that stopped answering for a while and comes back has the same players and a
-        clock that went on. Another game's clock starts over, or, when the overlay first sees it
-        later than it saw the last, has other players.
+        Another game's clock starts over, or, when the overlay first sees it later than it saw
+        the last, fewer than half of its players were in the last. Half, because one game's
+        players change a little: a bot added in the Practice Tool is one more, and a champion in
+        another form (`player_forms.py`) is a player on another champion. A champion says nothing
+        while the game keeps answering, since no other game can start then; after a silence it
+        tells a game from the same people's next one.
 
         Args:
             snapshot: The answer.
+            is_after_a_silence: Whether the game had stopped answering for long enough to count
+                as over.
 
         Returns:
             Whether the answer is a new game's.
@@ -378,26 +396,17 @@ class GameSeen:
         has_clock_started_over = (
             snapshot.game_data.game_time_seconds < self.game_time_seconds - NEW_GAME_SLACK_SECONDS
         )
-        player_names = _player_names_of(snapshot)
-        has_other_players = (
-            bool(player_names) and bool(self.player_names) and player_names != self.player_names
+        champions_now = champions_by_identity(snapshot)
+        known_player_count = sum(
+            1
+            for player, champion in champions_now.items()
+            if player in self.champion_by_player
+            and (not is_after_a_silence or self.champion_by_player[player] == champion)
+        )
+        has_other_players = bool(self.champion_by_player) and known_player_count * 2 < len(
+            champions_now
         )
         return has_clock_started_over or has_other_players
-
-
-def _player_names_of(snapshot: GameSnapshot) -> frozenset[str]:
-    """Return each player of an answer by team, champion and name, to tell two games apart.
-
-    Args:
-        snapshot: The answer.
-
-    Returns:
-        One text per player; empty on the loading screen.
-    """
-    return frozenset(
-        f"{player.team}:{player.champion_alias()}:{player.riot_id or player.summoner_name}"
-        for player in snapshot.players
-    )
 
 
 class OverlayEngine:
@@ -406,7 +415,8 @@ class OverlayEngine:
     One unanswered poll is not the game's end: the state stands until several in a row had no
     answer (`PollingRules`). A game that answers again after a longer silence is the same game,
     by its clock and its players (`GameSeen`), and keeps its marked cooldowns, its players'
-    records and the callouts already made; only a new game starts without them.
+    records and the callouts, moments and team calls already made; only a new game starts
+    without them.
 
     The state of one answer is worked out on its own (`compute_overlay_state`); the callouts, which
     depend on what changed since the last answer, are added by the engine, which remembers. The
@@ -474,7 +484,7 @@ class OverlayEngine:
         self._record_cache: Final[dict[str, PlayerRecord]] = {}
         self._game_data_task: asyncio.Task[None] | None = None
         # The last answer of the game, which a mark is read against.
-        self._last_payload: JsonValue | None = None
+        self._last_snapshot: GameSnapshot | None = None
         self._cooldown_timers: list[CooldownTimer] = []
         # The game last answered from, and how many polls in a row have had no answer since.
         self._game_seen: GameSeen | None = None
@@ -538,8 +548,10 @@ class OverlayEngine:
         """Return this game's moments and team calls as approved, in the order they were made.
 
         Each kind only while its switch is on; neither is ever on screen, so the switch says
-        whether ⌃⌥C copies it.
+        whether ⌃⌥C copies it. None while no game runs.
         """
+        if self._last_snapshot is None:
+            return []
         preferences = self.preferences
         made = [
             *(
@@ -604,13 +616,9 @@ class OverlayEngine:
             The timer, or None when no game runs, there is no such enemy, or the patch's
             cooldowns are not known yet.
         """
-        if self._last_payload is None:
+        if self._last_snapshot is None:
             return None
-        try:
-            snapshot = GameSnapshot.model_validate(self._last_payload)
-        except ValidationError:
-            return None
-        timer = marked_cooldown(snapshot, enemy_slot, spell, self._patch_stats)
+        timer = marked_cooldown(self._last_snapshot, enemy_slot, spell, self._patch_stats)
         if timer is not None:
             self._cooldown_timers = [*self._cooldown_timers, timer]
             logger.info("marked %s's %s", timer.champion_name, timer.spell_name)
@@ -661,14 +669,19 @@ class OverlayEngine:
         no_answer = self.game_api.last_no_answer
         if payload is None and no_answer is not None:
             self.status.note_no_answer(no_answer)
-        snapshot = _snapshot_or_none(payload)
-        is_new_game = snapshot is not None and (
-            self._game_seen is None or self._game_seen.is_another_game_than(snapshot)
+        answer = _snapshot_or_none(payload)
+        is_new_game = answer is not None and (
+            self._game_seen is None
+            or self._game_seen.is_another_game_than(
+                answer, is_after_a_silence=not self._current_state.is_game_running
+            )
         )
         if is_new_game:
             self._forget_the_last_game()
+        # Every player as themselves, before anything is worked out or remembered about them.
+        snapshot = self._trackers.player_forms.in_own_forms(answer) if answer is not None else None
         computed_state = compute_overlay_state(
-            payload,
+            snapshot if snapshot is not None else payload,
             self._item_catalog,
             patch_stats=self._patch_stats,
             player_records=self._player_records,
@@ -703,18 +716,25 @@ class OverlayEngine:
                 return
         if snapshot is not None:
             self._unanswered_poll_count = 0
+            # A new game's loading screen names nobody, and the last game's players are not its.
+            last_champion_by_player = (
+                self._game_seen.champion_by_player
+                if self._game_seen is not None and not is_new_game
+                else {}
+            )
             self._game_seen = GameSeen(
                 game_time_seconds=snapshot.game_data.game_time_seconds,
-                player_names=_player_names_of(snapshot)
-                or (self._game_seen.player_names if self._game_seen is not None else frozenset()),
+                champion_by_player=champions_by_identity(snapshot) or last_champion_by_player,
             )
-        self._last_payload = payload if answer_state.is_game_running else None
+        self._last_snapshot = snapshot if answer_state.is_game_running else None
         if answer_state.is_game_running and (
             is_new_game or not self._current_state.is_game_running
         ):
             self._start_loading_the_games_data()
-        self._moments.update(snapshot, answer_state.players)
-        self._team_calls.update(answer_state, snapshot)
+        if snapshot is not None:
+            # Not told of a silence, since they would forget a game that may answer again.
+            self._moments.update(snapshot, answer_state.players)
+            self._team_calls.update(answer_state, snapshot)
         # Each new moment and call starts its take at once, so it is ready when ⌃⌥C is pressed.
         self._champion_names = frozenset(card.champion_name for card in answer_state.players)
         for approved_line in self._approved_lines_to_copy():
@@ -745,14 +765,17 @@ class OverlayEngine:
         """Drop what belongs to one game, when an answer is a new game's.
 
         The last game's players are forgotten at once, so that none of them is shown as one of
-        this game's, and so are its marked cooldowns and the callouts made in it. Every tracker
-        starts over: each does so by itself when the clock starts over, but not when a new game
-        is first seen later than the last was (after a remake, or a game left early), where a
-        player on the same champion would inherit the last game's gold, creeps and trips.
+        this game's, and so are its marked cooldowns and the callouts, moments and team calls
+        made in it. Every tracker starts over: each does so by itself when the clock starts over,
+        but not when a new game is first seen later than the last was (after a remake, or a game
+        left early), where a player on the same champion would inherit the last game's gold,
+        creeps and trips.
         """
         self._player_records = None
         self._cooldown_timers = []
         self._callouts.forget_the_game()
+        self._moments.forget_the_game()
+        self._team_calls.forget_the_game()
         self._trackers = GameTrackers.starting_over(self.tuning)
 
     def _start_loading_the_games_data(self) -> None:
@@ -917,7 +940,7 @@ class OverlayEngine:
 
 
 def _snapshot_or_none(payload: JsonValue | None) -> GameSnapshot | None:
-    """Return the game's answer as a snapshot, for the moments.
+    """Return the game's answer as a snapshot.
 
     Args:
         payload: The answer.
