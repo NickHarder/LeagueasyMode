@@ -17,7 +17,7 @@ from leagueasymode.inference.combat_stats import (
     move_speed_of,
     stat_growth,
 )
-from leagueasymode.inference.jungle_path import JunglePathTracker
+from leagueasymode.inference.jungle_path import JunglePathTracker, travel_seconds
 from leagueasymode.inference.players import player_cards
 from leagueasymode.overlay_state import CombatStats
 
@@ -202,3 +202,10 @@ def test_stats_the_game_has_not_worked_out_yet_are_not_shown_as_exact() -> None:
     state = compute_overlay_state(loading_payload())
     own_card = next(card for card in state.players if card.is_you)
     assert own_card.combat_stats is None
+
+
+def test_a_walk_at_no_speed_takes_as_long_as_at_the_usual_speed() -> None:
+    # A second line of defence: every caller hands a speed already checked (`move_speed_of`).
+    usual_seconds = travel_seconds("chaos_red_buff", "chaos_krugs", DEFAULT_MOVE_SPEED)
+    assert travel_seconds("chaos_red_buff", "chaos_krugs", 0.0) == usual_seconds
+    assert travel_seconds("chaos_red_buff", "chaos_krugs", -5.0) == usual_seconds
