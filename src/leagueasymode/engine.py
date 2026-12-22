@@ -716,10 +716,15 @@ class OverlayEngine:
                 return
         if snapshot is not None:
             self._unanswered_poll_count = 0
+            # A new game's loading screen names nobody, and the last game's players are not its.
+            last_champion_by_player = (
+                self._game_seen.champion_by_player
+                if self._game_seen is not None and not is_new_game
+                else {}
+            )
             self._game_seen = GameSeen(
                 game_time_seconds=snapshot.game_data.game_time_seconds,
-                champion_by_player=champions_by_identity(snapshot)
-                or (self._game_seen.champion_by_player if self._game_seen is not None else {}),
+                champion_by_player=champions_by_identity(snapshot) or last_champion_by_player,
             )
         self._last_snapshot = snapshot if answer_state.is_game_running else None
         if answer_state.is_game_running and (

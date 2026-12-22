@@ -24,6 +24,7 @@ from game_payloads import (
     all_game_data,
     champion_kill_event,
     game_start_event,
+    loading_screen_answer,
 )
 from leagueasymode.data_dragon import PatchStats
 from leagueasymode.engine import OverlayEngine
@@ -438,3 +439,28 @@ async def test_a_new_game_starts_without_the_last_ones_lines_to_copy() -> None:
         await engine._take_one_answer()
     assert is_game_running(engine)
     assert not any(line.startswith("Dragon") for line in engine.lines_to_copy)
+
+
+async def test_a_game_first_seen_on_its_loading_screen_is_new_once() -> None:
+    # The loading screen names nobody, and what is loaded on it is kept when it names the players.
+    silence: list[JsonValue | None] = [None] * MISSES_BEFORE_NO_GAME
+    engine = await engine_on(
+        ScriptedGame(
+            [
+                game_at(600.0),
+                *silence,
+                loading_screen_answer(),
+                game_at(0.5, OTHER_GAMES_PLAYERS),
+                game_at(1.0, OTHER_GAMES_PLAYERS),
+            ]
+        )
+    )
+    last_games_trackers = engine._trackers
+    for _ in range(len(silence) + 1):
+        await engine._take_one_answer()
+    new_games_trackers = engine._trackers
+    assert new_games_trackers is not last_games_trackers
+    for _ in range(2):
+        await engine._take_one_answer()
+        assert engine._trackers is new_games_trackers
+    assert engine.current_state.game_time_seconds == 1.0
