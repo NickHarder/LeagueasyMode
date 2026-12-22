@@ -89,10 +89,26 @@ def test_a_numbers_window_opening_is_called_out() -> None:
 def test_an_objective_a_minute_away_is_called_out() -> None:
     tracker = CalloutTracker()
     tracker.update(state_at(630.0, dragon=dragon_spawning_at(700.0)))
-    callouts = tracker.update(state_at(641.0, dragon=dragon_spawning_at(700.0)))
+    callouts = tracker.update(state_at(640.5, dragon=dragon_spawning_at(700.0)))
     assert [(callout.kind, callout.text) for callout in callouts] == [
         ("objective_soon", "Dragon in 1:00")
     ]
+
+
+def test_an_objective_first_seen_inside_its_last_minute_is_called_out_with_the_time_left() -> None:
+    # The overlay starts mid-game, or the game answers again after a silence: at 4:39 the first
+    # dragon is 21 seconds away, not a minute.
+    tracker = CalloutTracker()
+    callouts = tracker.update(state_at(279.0, dragon=dragon_spawning_at(300.0)))
+    assert [callout.text for callout in callouts] == ["Dragon in 0:21"]
+    baron = ObjectiveTimer(
+        objective="baron",
+        status="respawning",
+        spawns_at_game_time_seconds=1860.0,
+        is_rule_verified=False,
+    )
+    late_callouts = tracker.update(state_at(1829.5, objectives=[baron]))
+    assert [callout.text for callout in late_callouts] == ["Baron in ~0:31"]
 
 
 def test_a_provisional_spawn_time_is_called_out_as_such() -> None:
@@ -104,7 +120,7 @@ def test_a_provisional_spawn_time_is_called_out_as_such() -> None:
     )
     tracker = CalloutTracker()
     tracker.update(state_at(1130.0, objectives=[baron]))
-    callouts = tracker.update(state_at(1141.0, objectives=[baron]))
+    callouts = tracker.update(state_at(1140.5, objectives=[baron]))
     assert [callout.text for callout in callouts] == ["Baron in ~1:00"]
 
 
