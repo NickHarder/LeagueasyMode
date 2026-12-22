@@ -123,7 +123,7 @@ game API ─▶ GameApiClient ─▶ GameSnapshot ─▶ estimators ─▶ Overl
 | Numbers window | exact | open while more enemies than allies are dead; it closes at the first respawn after which no more enemies than allies are dead; a death to come cannot be known, so it is never counted |
 | Callouts | exact: each states a fact at the moment it becomes true | "Zed is level 6" when an enemy crosses 6, 11 or 16 between two answers (not for levels already reached when the overlay starts); "2 enemies down for 0:24" when a numbers window opens or widens; "Baron in 1:00" (with "~" when the spawn time is provisional) when an objective comes within a minute; each once per game, shown for six game seconds; a clock that runs back more than five seconds starts a new game. The page never shows a level ("Zed is level 6") or an item likely bought as a callout, nor a moment or a team call (the owner, 2026-10-29: "I don't want the extra clutter"): the enemy's row shows the rank of their ultimate and their gold, and the item is a guess, not a build seen |
 | Callouts in a fight | a rule over the callouts | a fight is on until 8 seconds after the last death on either side (`callouts.fight_quiet_seconds`). Meanwhile, news about an enemy's level, items, trip to base or absence waits, and is shown when the fight ends if it waited no more than 15 seconds (`held_callout_seconds`); an objective, an inhibitor open, a marked spell back and a suggestion are shown at once. A numbers window is called out once, when the fight ends, and only with at least 2 enemies down (`numbers_window_min_enemies`). The owner, after a game: each death made a callout, "its like i know" |
-| Focused enemy rows | a rule over the strip | by default each enemy's row is one line of facts; a second line shows only what may change a decision now: rank and record before 3:00 and never a bare "Unranked", the next item when it is likely and they can likely afford it, the likely place of the jungler or a roaming laner, a power level soon, a jungle path, a recent clue, a trip to base. "Detailed enemy rows" in Settings shows every line. The fight chance shows only with at least 2 alive on each side; the You panel's creep score pace only on the Rift |
+| Focused enemy rows | a rule over the strip | by default each enemy's row is one line of facts; a second line shows only what may change a decision now: rank and record before 3:00 and never a bare "Unranked", the next item when it is likely and they can likely afford it, the likely place of the jungler or a roaming laner, a power level soon, a jungle path, a recent clue, a trip to base. "Detailed enemy rows" in Settings shows every line there is room for ("The widgets", below), their health, armor, magic resist and unspent gold on one line. The fight chance shows only with at least 2 alive on each side; the You panel's creep score pace only on the Rift |
 | Item gold, finished items, each team's item gold | exact, at the patch's prices | each player's inventory priced at the catalog's total price (the scoreboard's price for an item the catalog lacks); a finished item is built from parts and into nothing, is not boots or a consumable, and costs at least 2000 gold, a floor to check on real data; a team's item gold is gold earned and spent, not gold in hand |
 | Item callouts | exact | "Caitlyn finished Infinity Edge" when a finished item appears in an enemy's inventory between two answers whose items were both known |
 | Roles (estimator 1) | given where the game assigns them; otherwise likely or a guess | each player gets a cost for each role from Smite, a support item, the other summoner spells and, after 3:00, the least CS on the team; each team's open roles go to its open players in the assignment of least total cost, found by trying all of them (120 for five); a player's role is "likely" when every assignment that changes it costs at least 2 more, otherwise a "guess". The costs are a hand-set prior, to be fitted on the roles the post-game timeline records |
@@ -170,13 +170,13 @@ down, and each enemy
 in role order with their role (in
 italics when worked out, with "?" when only a guess), champion, level, item gold and death timer,
 and under each the spells marked ("F 4:12", "R 1:05"), their record ("P4 · 3–2 W3 · 3 on champ ·
-off-role (MID)"), their health, armor and magic resist ("1.3k HP · 59 AR · 39 MR"), when they
+off-role (MID)"), their health, armor and magic resist beside the gold they hold ("1.3k HP ·
+59 AR · 39 MR", "1.4k ±0.3k unspent"; a band under 50 gold is left out), when they
 reach their next power level once it is within 1:30 ("6 in ~0:35"), their last trip to base for
 1:30 after it ("went back 7:42 · returns ~0:24"), the latest clue to where they are for 2:00
 after it ("at Dragon 0:40 ago"), where they likely are once unseen for 0:10 ("likely bot lane 60%
-· unseen 0:25"), their likely next item ("next Infinity Edge ·
-2.1k left · 40% now", with "?" when less likely than not, in the enemy color from 75%), and the
-gold they hold ("1.4k ±0.3k unspent"; a band under 50 gold is left out).
+· unseen 0:25"), and their likely next item ("next Infinity Edge ·
+2.1k left · 40% now", with "?" when less likely than not, in the enemy color from 75%).
 
 # Patch data
 
@@ -457,10 +457,14 @@ moves up to make room for them, as far as the end of League's kill feed, and bac
 glance.[^layout]
 
 **Lines left out of the enemy strip.** Only when it is still taller than that room are lines left
-out, one kind at a time, in the order of `ENEMY_STRIP_DROP_ORDER`. Each enemy's own line, their
-marked spells and the buttons to mark them always stay.[^widgets] While the strip is dragged it has
-the lines that fit in its usual place, so it is dropped at a height with a place clear of League's
-HUD.[^layout]
+out, one line of one row at a time until it fits: where an enemy was last seen first, then the
+jungle path, the next item, rank and record, the trip to base, the likely place, the stats and
+unspent gold, and a power level soon (`ENEMY_LINE_DROP_ORDER`). Of each kind a dead enemy's line
+goes first and the jungler's last. The strip's header lines go after those, the fight and win
+chances last. Each enemy's own line, their marked spells and the buttons to mark them always stay.
+With "Detailed enemy rows" on, a window 692 points high has room for every enemy's stats and unspent
+gold and a few lines more.[^widgets] While the strip is dragged it has the lines that fit in its
+usual place, so it is dropped at a height with a place clear of League's HUD.[^layout]
 
 # Working without a game
 

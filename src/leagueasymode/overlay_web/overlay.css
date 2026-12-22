@@ -265,11 +265,17 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
   color: var(--widget-alive);
 }
 
-.enemy-stats {
+/* What only "Detailed enemy rows" shows: their health, armor and magic resist, and unspent gold. */
+.enemy-numbers {
   grid-column: 2 / -1;
-  color: var(--widget-muted);
+  display: flex;
+  gap: 8px;
   font-size: 10px;
   font-weight: 500;
+}
+
+.enemy-stats {
+  color: var(--widget-muted);
 }
 
 .enemy-power-level {
@@ -328,10 +334,7 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
 }
 
 .enemy-unspent {
-  grid-column: 2 / -1;
   color: var(--widget-alive);
-  font-size: 10px;
-  font-weight: 500;
 }
 
 .enemy-row[data-dead="true"] .enemy-name {

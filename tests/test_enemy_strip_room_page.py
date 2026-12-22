@@ -11,8 +11,16 @@ import pytest
 from playwright.async_api import Page, expect
 
 from leagueasymode.engine import OverlayEngine
-from leagueasymode.overlay_state import OverlayLayout, OverlayState, WidgetOffset
+from leagueasymode.overlay_state import (
+    OverlayLayout,
+    OverlayPreferences,
+    OverlayState,
+    PlayerCard,
+    WidgetOffset,
+)
 from pushed_states import (
+    ENEMY_CHAMPIONS,
+    busiest_enemy_card,
     everyday_state,
     hold_details,
     open_pushed_page,
@@ -204,3 +212,89 @@ async def test_off_the_rift_a_strip_kept_low_keeps_its_details_too(tmp_path: Pat
         lines = {kind: count for kind, count in EVERYDAY_LINES.items() if kind != "camp-timers"}
         assert await page.evaluate(LINE_COUNTS) == lines
         assert (await strip_box(page))[3] <= OWNERS_HEIGHT + 0.5
+
+
+def with_enemies(state: OverlayState, enemies: list[PlayerCard]) -> OverlayState:
+    allies = [card for card in state.players if card.side == "ally"]
+    return state.model_copy(update={"players": allies + enemies})
+
+
+def enemies_of(state: OverlayState) -> list[PlayerCard]:
+    return [card for card in state.players if card.side == "enemy"]
+
+
+async def test_a_strip_one_line_too_tall_leaves_out_one_line_not_one_of_every_row(
+    tmp_path: Path,
+) -> None:
+    # An overflow of 12 points took the "last seen" line out of all five rows and left 78 points
+    # of the room unused.
+    everyday = everyday_state()
+    enemies = enemies_of(everyday)
+    three_trips = [
+        card.model_copy(update={"last_back": enemies[1].last_back}) if slot in (1, 2, 3) else card
+        for slot, card in enumerate(enemies)
+    ]
+    async with open_pushed_page(tmp_path, OWNERS_WIDTH, OWNERS_HEIGHT) as (page, _engine):
+        await hold_details(page, is_held=True)
+        await push_state(page, with_enemies(everyday, three_trips))
+        lines = await page.evaluate(LINE_COUNTS)
+        assert lines == {**EVERYDAY_LINES, "enemy-seen": 4, "enemy-back": 3}
+        seen = page.locator("#enemy-strip .enemy-row", has=page.locator(".enemy-seen"))
+        await expect(seen.locator(".enemy-name")).to_contain_text(list(ENEMY_CHAMPIONS[:4]))
+
+
+async def test_a_dead_enemys_line_goes_first_and_the_junglers_last(tmp_path: Path) -> None:
+    everyday = everyday_state()
+    busiest = [busiest_enemy_card(slot, 900.0) for slot in range(5)]
+    enemies = [
+        card.model_copy(
+            update={
+                "last_clue": None,
+                "last_back": busiest[slot].last_back,
+                "next_item": busiest[slot].next_item,
+                "is_dead": slot == 0,
+                "respawns_at_game_time_seconds": 930.0 if slot == 0 else None,
+            }
+        )
+        for slot, card in enumerate(enemies_of(everyday))
+    ]
+    async with open_pushed_page(tmp_path, OWNERS_WIDTH, OWNERS_HEIGHT) as (page, _engine):
+        await hold_details(page, is_held=True)
+        await push_state(page, with_enemies(everyday, enemies))
+        # Three lines too many: the dead top laner's next item, the support's and the bot laner's.
+        with_next_item = page.locator(
+            "#enemy-strip .enemy-row", has=page.locator(".enemy-next-item")
+        )
+        await expect(with_next_item.locator(".enemy-name")).to_contain_text(
+            [ENEMY_CHAMPIONS[1], ENEMY_CHAMPIONS[2]]
+        )
+        assert (await page.evaluate(LINE_COUNTS))["enemy-back"] == 5
+
+
+@pytest.mark.parametrize(("width", "height"), [(OWNERS_WIDTH, OWNERS_HEIGHT), (1512, 982)])
+async def test_detailed_rows_keep_each_enemys_stats_and_unspent_gold_in_a_small_window(
+    tmp_path: Path, width: int, height: int
+) -> None:
+    # "Detailed enemy rows" lost exactly the lines it adds: the first left out were the unspent
+    # gold and the stats, gone in most states of a game on the owner's window.
+    everyday = everyday_state(preferences=OverlayPreferences(detailed_enemy_rows=True))
+    busiest = [busiest_enemy_card(slot, 900.0) for slot in range(5)]
+    detailed = [
+        card.model_copy(
+            update={
+                "combat_stats": busiest[slot].combat_stats,
+                "intel": busiest[slot].intel,
+                "gold": busiest[slot].gold,
+            }
+        )
+        for slot, card in enumerate(enemies_of(everyday))
+    ]
+    async with open_pushed_page(tmp_path, width, height) as (page, _engine):
+        await hold_details(page, is_held=True)
+        await push_state(page, with_enemies(everyday, detailed))
+        strip = page.locator("#enemy-strip")
+        await expect(strip.locator(".enemy-stats")).to_have_text(["3.5k HP · 187 AR · 92 MR"] * 5)
+        await expect(strip.locator(".enemy-unspent")).to_have_text(["1.4k ±0.3k unspent"] * 5)
+        # The strip's headers stay, and it is still above the minimap layer.
+        await expect(strip.locator(".item-lead")).to_have_count(3)
+        assert (await strip_box(page))[3] <= MINIMAP_TOP_SHARE * height

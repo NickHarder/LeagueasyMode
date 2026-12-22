@@ -772,9 +772,7 @@ async def test_the_enemy_strip_shows_what_each_enemy_holds_and_the_gold_lead(
         preferences=OverlayPreferences(detailed_enemy_rows=True),
     ) as page:
         # Five detailed rows are taller than a 720-point window has room for above the minimap
-        # layer, and what each enemy holds unspent is the first line left out there; a window
-        # with room for every line shows it.
-        await page.set_viewport_size({"width": 1280, "height": 1440})
+        # layer; what each enemy holds unspent is among the last lines left out there.
         caitlyn_unspent = page.locator("#enemy-strip .enemy-row", has_text="Caitlyn").locator(
             ".enemy-unspent"
         )

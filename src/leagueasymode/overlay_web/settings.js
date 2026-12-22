@@ -57,7 +57,7 @@ const DESCRIPTIONS = {
     speak_callouts: ["Speak callouts", "Each new callout read aloud in macOS’s voice, as it shows. Off unless turned on."],
     detailed_enemy_rows: [
         "Detailed enemy rows",
-        "Every line on each enemy’s row: rank and record all game, health, armor and magic resist, unspent gold, next item and likely place. Off: only what may change a decision now.",
+        "Every line on each enemy’s row that there is room for above League’s minimap: rank and record all game, health, armor and magic resist, unspent gold, next item and likely place. In a small window the last-seen and next-item lines are left out first. Off: only what may change a decision now.",
     ],
     minimap_roamers_only: [
         "Minimap: jungler and roamers only",
