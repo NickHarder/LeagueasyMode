@@ -63,9 +63,11 @@ SUMMONER_SPELL_LABELS: Final = {
     "SummonerSmite": "SMT",
 }
 # The summoner spell haste ARAM's map gives everyone, by the League wiki's "Howling Abyss Aura" as a
-# web search quoted it on 2026-12-22. In 37 recorded games of ARAM: Mayhem 104 of the 354 spells of
-# players without haste boots or an augment that changes a spell were cast more often than the
-# patch's cooldown allows, and 1 more often than this haste does.
+# web search quoted it on 2026-12-22. Held against how often each spell was cast in 37 recorded
+# games of ARAM: Mayhem, by players without haste boots, Cosmic Insight or an augment in the spell's
+# place. Of the 354 spells but the snowball cast at least twice, 104 were cast more often than the
+# patch's cooldown allows, and 1 more often than this haste does. Of the 187 snowballs 98 and 22
+# were, and 3 more often than this haste and a dash each time do (`snowballs.py`).
 HOWLING_ABYSS_SUMMONER_SPELL_HASTE: Final = 70.0
 PERCENT: Final = 100.0
 

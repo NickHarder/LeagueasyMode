@@ -100,7 +100,9 @@ def test_haste_from_items_shortens_the_cooldown() -> None:
 
 def test_in_aram_the_maps_own_haste_brings_a_summoner_spell_back_sooner() -> None:
     # In 37 of the owner's games of ARAM: Mayhem 104 of 354 spells were cast more often than the
-    # patch's cooldown allows; by the 70 haste the map gives everyone, one was.
+    # patch's cooldown allows; by the 70 haste the map gives everyone, one was. Those are the spells
+    # but the snowball (`test_snowballs.py`), cast at least twice, of players without haste boots,
+    # Cosmic Insight or an augment in the spell's place.
     players = tuple(
         dataclasses.replace(ZED, items=(IONIAN_BOOTS,)) if seed is ZED else seed
         for seed in DEFAULT_PLAYERS
