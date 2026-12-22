@@ -4,6 +4,14 @@ What changed in this project and why, newest first. A commit shows the differenc
 gives the reason. The `handoff` skill adds to it at every checkpoint, and the `write-okf-concept`
 skill has the format.
 
+## 2026-12-22
+
+- A whole-project review, asked for by the owner: eight critics and six verifiers, 73 claims checked.
+  Its findings and their order are in `docs/audit/review-2026-12-22.md`. The gravest: the anonymized
+  copies of the recorded games, the two fixtures included, have every 0 replaced by a pseudonym
+  number and most champion aliases by "Player N", so no score computed from them can be trusted.
+  No code changed.
+
 ## 2026-11-04
 
 - HANDOFF.md refreshed after the review's fixes (#120 to #126): the gate's 1435 tests, the 17
