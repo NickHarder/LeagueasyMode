@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check and open at login, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T07:13:31Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T08:41:00Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -108,7 +108,8 @@ your team above the enemy's, each player's rank, recent record, games and win ra
 champion, tags and item gold, and on the Rift each lane's item-gold lead beside your laner (the owner,
 with Mobalytics' "Player Overview" in mind: "When tabbed we can show the detailed stats"); it is a
 fifth movable widget. Callouts that reach into its rows wrap where the room beside it is too narrow
-for them; callouts wholly above or below it stay as wide as their text.
+for them, unless that would make them higher than the window; callouts wholly above or below it stay
+as wide as their text.
 
 **Moving the widgets:** "Edit layout (Esc to finish)" in the menu makes the overlay take clicks,
 tints the whole overlay so that the layer catching them shows even when the page shows nothing,
