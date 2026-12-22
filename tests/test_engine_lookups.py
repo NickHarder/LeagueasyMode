@@ -127,6 +127,33 @@ async def test_a_new_game_drops_the_last_ones_lookups_and_starts_its_own() -> No
     assert points_shown(engine) == {2}
 
 
+async def test_each_game_asks_again_what_a_player_met_before_is_now() -> None:
+    # The same ten people play a second game, whose client has the first one's result in it.
+    client = client_in_a_game(league_points=1)
+    engine = engine_with(
+        client,
+        [game_at(600.0), game_at(601.0), *SILENCE, *(game_at(clock) for clock in (1.0, 2.0))],
+    )
+    await take_answers(engine, 2 + len(SILENCE))
+    client.answers.update(client_in_a_game(league_points=2).answers)
+    await take_answers(engine, 2)
+    assert points_shown(engine) == {2}
+
+
+async def test_a_game_that_comes_back_asks_nothing_about_players_it_knows() -> None:
+    client = client_in_a_game(league_points=1)
+    engine = engine_with(client, [game_at(600.0), *SILENCE, game_at(640.0), game_at(641.0)])
+    await take_answers(engine, 1 + len(SILENCE))
+    client.answers.update(client_in_a_game(league_points=2).answers)
+    asked_before = len(client.asked_paths)
+    await take_answers(engine, 2)
+    assert points_shown(engine) == {1}
+    assert client.asked_paths[asked_before:].count(GAMEFLOW_SESSION_PATH) == 1
+    assert not any(
+        path.startswith(PLAYER_LOOKUP_PATH_PREFIXES) for path in client.asked_paths[asked_before:]
+    )
+
+
 async def test_lookups_are_dropped_with_their_game_when_the_patchs_stats_failed_too() -> None:
     async def broken_loader(_game_version: str | None) -> PatchStats | None:
         raise OSError

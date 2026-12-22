@@ -485,7 +485,7 @@ class OverlayEngine:
         self._item_catalog: ItemCatalog | None = None
         self._patch_stats: PatchStats | None = None
         self._player_records: PlayerRecords | None = None
-        # Every player looked up so far, by PUUID, so that none is asked about twice.
+        # Every player looked up in this game, by PUUID, so that none is asked about twice in it.
         self._record_cache: Final[dict[str, PlayerRecord]] = {}
         self._game_data_task: asyncio.Task[None] | None = None
         # The last answer of the game, which a mark is read against.
@@ -771,16 +771,20 @@ class OverlayEngine:
 
         The last game's players are forgotten at once, so that none of them is shown as one of
         this game's, and so are its marked cooldowns and the callouts, moments and team calls
-        made in it. Every tracker starts over: each does so by itself when the clock starts over,
-        but not when a new game is first seen later than the last was (after a remake, or a game
-        left early), where a player on the same champion would inherit the last game's gold,
-        creeps and trips. Lookups still running, as a client slow to answer leaves them, are
-        stopped: they ask about the last game's players, and would be shown as this game's.
+        made in it. A player met again is asked about again: their rank, their record and their
+        streak have moved since, by that very game for one. Lookups still running, as a client
+        slow to answer leaves them, are stopped: they ask about the last game's players, and
+        would be shown as this game's.
+
+        Every tracker starts over: each does so by itself when the clock starts over, but not when
+        a new game is first seen later than the last was (after a remake, or a game left early),
+        where a player on the same champion would inherit the last game's gold, creeps and trips.
         """
         if self._game_data_task is not None:
             self._game_data_task.cancel()
             self._game_data_task = None
         self._player_records = None
+        self._record_cache.clear()
         self._cooldown_timers = []
         self._callouts.forget_the_game()
         self._moments.forget_the_game()

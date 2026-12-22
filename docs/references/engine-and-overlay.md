@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T07:17:27Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T07:18:43Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -215,9 +215,11 @@ and champion, and asks the client for each player's ranked stats
 likely jungler, of up to five of their recent jungle games, the same games for the most part. That
 is about 70 requests a game at most. The client asks Riot with its own session, so no developer
 key is involved; at the usual pause of a quarter of a second, even a developer key's limits (20 a
-second, 100 in two minutes) would hold. Each player is asked about once, one request at a time,
-and kept for the engine's lifetime; a player the client does not answer for is asked again at the next
-game. The answers are matched to the scoreboard by team and champion, through the champion
+second, 100 in two minutes) would hold. Each player is asked about once a game, one request at a
+time; one met again in a later game is asked about again, since their rank, record and streak have
+moved since. While a game is recorded too, that costs the client no request: the recorder asks about
+every player of every game, and the two share the answers for three minutes. A player the client
+does not answer for is asked again at the next game. The answers are matched to the scoreboard by team and champion, through the champion
 summary's aliases. The last game's players are forgotten as soon as a new game starts, and lookups
 still running for them are stopped, so that the new game's start at once. While the client gives no
 record at all, as when it lists no game yet, it is found and asked again every 20 seconds for as

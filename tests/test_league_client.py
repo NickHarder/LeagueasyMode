@@ -193,6 +193,27 @@ async def test_a_shared_answer_is_forgotten_once_every_sharer_has_had_it() -> No
     assert requested_paths.count("/lol-ranked/v1/ranked-stats/puuid-1") == 2
 
 
+async def test_a_shared_answer_is_not_kept_for_a_later_game() -> None:
+    # The recorder had an answer the engine never asked for: a game later it is no longer true.
+    clock_seconds = [100.0]
+    shared_answers = SharedAnswers(("/lol-ranked/",), clock=lambda: clock_seconds[0])
+    league_points = [1]
+
+    async def ask() -> JsonValue | None:
+        return {"leaguePoints": league_points[0]}
+
+    path = "/lol-ranked/v1/ranked-stats/puuid-1"
+    assert await shared_answers.answer(path, ask) == {"leaguePoints": 1}
+    league_points[0] = 2
+    clock_seconds[0] += 78.0
+    # The two may be a game's whole lookups apart, 78 seconds in the slowest recorded game.
+    assert await shared_answers.answer(path, ask) == {"leaguePoints": 1}
+    assert await shared_answers.answer(path, ask) == {"leaguePoints": 2}
+    league_points[0] = 3
+    clock_seconds[0] += 300.0
+    assert await shared_answers.answer(path, ask) == {"leaguePoints": 3}
+
+
 async def test_one_who_stops_waiting_for_a_shared_answer_leaves_it_to_the_other() -> None:
     # The engine drops its lookups when a new game starts; the recorder goes on with its own.
     shared_answers = SharedAnswers(("/lol-ranked/",))

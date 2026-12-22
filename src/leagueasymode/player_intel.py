@@ -3,8 +3,8 @@
 The client's gameflow session lists every player in the game by PUUID, and the client can look up
 any of them: their ranked stats and their recent match history. It asks Riot with its own session,
 so no developer key is involved. To stay gentle on the client and on Riot, each player is asked
-about once, one request at a time with a pause between, and the answers are kept for the engine's
-lifetime, so a player met again in a later game is not asked again. A player the client will not
+about once a game, one request at a time with a pause between. A player met again in a later game
+is asked about again, since that game's result, at the least, is new. A player the client will not
 answer for is left out of this game and asked again at the next.
 
 The shapes read here are the client's as other tools describe them; the recorder keeps each answer
@@ -312,8 +312,8 @@ class PlayerRecord:
     four_minute_sides: FourMinuteSides | None = None
     # Their newest games at 10:00, newest first; a game whose timeline did not say is left out.
     early_games: tuple[EarlyGame, ...] = ()
-    # The recent games on any other map, newest first, whatever their queue: the record is kept
-    # for later games, which may be of another queue than this one.
+    # The recent games on any other map, newest first, whatever their queue: those of the queue
+    # being played are picked out for the card (`intel.queue_record_of`).
     games_off_the_rift: tuple[QueueGame, ...] = ()
 
 
@@ -523,7 +523,7 @@ async def load_player_records(
 
     Args:
         client: The League client.
-        cache: Records already known, by PUUID; new ones are added to it.
+        cache: Records already known, by PUUID, as of this game; new ones are added to it.
         pause_seconds: The pause after each request.
         rules: What the lookups read.
 

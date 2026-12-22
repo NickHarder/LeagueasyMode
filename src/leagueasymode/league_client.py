@@ -10,6 +10,7 @@ import base64
 import logging
 import re
 import ssl
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +36,10 @@ DEFAULT_REQUEST_TIMEOUT_SECONDS: Final = 5.0
 # The shared answers kept at most: a game's ten ranked stats and ten match histories, and up to
 # five past timelines for each player, with room to spare.
 DEFAULT_KEPT_ANSWER_COUNT: Final = 80
+# How long an answer is shared. The engine and the recorder both ask when a game starts, and a
+# game's lookups took 78 seconds at most in the recorded games; the next game, by which a rank and
+# a history may have changed, starts later than this even after a remake.
+DEFAULT_SHARED_FOR_SECONDS: Final = 180.0
 # The game the client is in: its id and each team's players.
 GAMEFLOW_SESSION_PATH: Final = "/lol-gameflow/v1/session"
 
@@ -132,6 +137,15 @@ async def find_client_credentials(
     return parse_process_arguments(process_list_text)
 
 
+@dataclass
+class _SharedAnswer:
+    """One question's answer, on its way or come, and how many have had it."""
+
+    task: asyncio.Task[JsonValue | None]
+    asked_at_seconds: float
+    handed_out_count: int = 0
+
+
 class SharedAnswers:
     """The client's answers to some questions, shared by everyone who asks them.
 
@@ -139,7 +153,8 @@ class SharedAnswers:
     the client, and Riot behind it, is asked once. Only the questions under the given path
     prefixes are shared, and an answer that did not come is not kept, so it is asked again. An
     answer every sharer has had is forgotten, and only the latest answers are kept in any case,
-    so that a long session's match timelines do not pile up.
+    so that a long session's match timelines do not pile up. One that a sharer never asked for is
+    not kept for a later game either, where it would say what a player's rank was a game ago.
     """
 
     def __init__(
@@ -148,6 +163,8 @@ class SharedAnswers:
         *,
         kept_answer_count: int = DEFAULT_KEPT_ANSWER_COUNT,
         sharer_count: int = 2,
+        shared_for_seconds: float = DEFAULT_SHARED_FOR_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Keep which questions are shared.
 
@@ -156,12 +173,15 @@ class SharedAnswers:
             kept_answer_count: How many of the latest answers are kept.
             sharer_count: How many ask each question: an answer every one of them has had is
                 forgotten.
+            shared_for_seconds: How long after a question its answer is shared.
+            clock: Gives the time in seconds.
         """
         self.shared_path_prefixes: Final = shared_path_prefixes
         self.kept_answer_count: Final = kept_answer_count
         self.sharer_count: Final = sharer_count
-        self._answers: Final[dict[str, asyncio.Task[JsonValue | None]]] = {}
-        self._handed_out: Final[dict[str, int]] = {}
+        self.shared_for_seconds: Final = shared_for_seconds
+        self.clock: Final = clock
+        self._answers: Final[dict[str, _SharedAnswer]] = {}
 
     def is_shared(self, path: str) -> bool:
         """Return whether a question's answer is shared.
@@ -189,19 +209,40 @@ class SharedAnswers:
         Returns:
             The answer, or None when the client gave none.
         """
-        if path not in self._answers:
-            self._answers[path] = asyncio.ensure_future(ask())
-            for oldest_path in list(self._answers)[: -self.kept_answer_count]:
-                del self._answers[oldest_path]
-                self._handed_out.pop(oldest_path, None)
-        answer = await asyncio.shield(self._answers[path])
-        handed_out = self._handed_out.get(path, 0) + 1
-        if answer is None or handed_out >= self.sharer_count:
-            self._answers.pop(path, None)
-            self._handed_out.pop(path, None)
-        else:
-            self._handed_out[path] = handed_out
+        shared_answer = self._shared_answer(path, ask)
+        answer = await asyncio.shield(shared_answer.task)
+        shared_answer.handed_out_count += 1
+        is_done_with = answer is None or shared_answer.handed_out_count >= self.sharer_count
+        if is_done_with and self._answers.get(path) is shared_answer:
+            del self._answers[path]
         return answer
+
+    def _shared_answer(
+        self, path: str, ask: Callable[[], Awaitable[JsonValue | None]]
+    ) -> _SharedAnswer:
+        """Return the answer kept for a question, asking when none is or it is too old.
+
+        Args:
+            path: The resource's path.
+            ask: Asks the client.
+
+        Returns:
+            The answer, which may be still on its way.
+        """
+        now_seconds = self.clock()
+        kept_answer = self._answers.get(path)
+        if (
+            kept_answer is not None
+            and now_seconds - kept_answer.asked_at_seconds <= self.shared_for_seconds
+        ):
+            return kept_answer
+        # Taken out first, so that the new one is among the latest and not the first to go.
+        self._answers.pop(path, None)
+        new_answer = _SharedAnswer(task=asyncio.ensure_future(ask()), asked_at_seconds=now_seconds)
+        self._answers[path] = new_answer
+        for oldest_path in list(self._answers)[: -self.kept_answer_count]:
+            del self._answers[oldest_path]
+        return new_answer
 
 
 class LeagueClient:
