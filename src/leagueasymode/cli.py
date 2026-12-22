@@ -55,6 +55,7 @@ from leagueasymode.data_dragon import (
 from leagueasymode.doctor import examine_recordings
 from leagueasymode.engine import OverlayEngine, PatchStatsLoader
 from leagueasymode.engine_status import StatusBoard
+from leagueasymode.finished_games import recordings_in
 from leagueasymode.friends import load_friends
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.game_summary import game_summary
@@ -68,6 +69,7 @@ from leagueasymode.league_client import (
     game_id_of,
 )
 from leagueasymode.league_settings import DEFAULT_GAME_CONFIG_PATH, read_minimap_layout
+from leagueasymode.objective_rules_check import check_recorded_objectives
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.overlay_state import MinimapLayout
 from leagueasymode.parent_watch import stop_when_reader_is_gone
@@ -160,6 +162,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
             Path(parsed.recording), Path(parsed.output) if parsed.output else None
         ),
         "doctor": lambda: _doctor(Path(parsed.recordings)),
+        "objectives": lambda: _objectives(
+            [Path(file_or_folder) for file_or_folder in parsed.recordings], settings
+        ),
         "record": lambda: asyncio.run(
             _until_interrupted(
                 lambda stop_requested: record_until_stopped(settings, stop_requested)
@@ -1128,6 +1133,25 @@ def _doctor(file_or_folder: Path) -> int:
     return EXIT_FAILURE if report.is_any_damaged else EXIT_SUCCESS
 
 
+def _objectives(files_and_folders: list[Path], settings: Settings) -> int:
+    """Print every recorded epic monster kill against the overlay's spawn rules, and each rule.
+
+    Args:
+        files_and_folders: Recordings, and folders of them.
+        settings: Where the tuning file is, which holds the dragons' rules.
+
+    Returns:
+        The exit code: a failure when a kill contradicts a rule or a file cannot be read.
+    """
+    report = check_recorded_objectives(
+        [path for file_or_folder in files_and_folders for path in recordings_in(file_or_folder)],
+        _tuning_of(settings).dragon,
+    )
+    for line in report.lines:
+        print(line)  # noqa: T201 - the command's output
+    return EXIT_FAILURE if report.has_contradiction or report.has_unreadable_file else EXIT_SUCCESS
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Return the command line's parser.
 
@@ -1216,4 +1240,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="print what each recording holds and the signs of a damaged copy, a line each",
     )
     doctor_command.add_argument("recordings", help="a recording (.jsonl.xz) or a folder of them")
+    objectives_command = commands.add_parser(
+        "objectives",
+        help="hold the overlay's dragon, Baron, Herald and Voidgrub rules against recorded kills",
+    )
+    objectives_command.add_argument(
+        "recordings", nargs="+", help="recordings (.jsonl.xz), or folders of them"
+    )
     return parser
