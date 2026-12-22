@@ -25,8 +25,10 @@ The copy fails closed: after replacing, every string is searched again for every
 found anywhere stops the copy before anything is written. A field this module does not know yet
 then has to be added here, rather than slipping through. Names are not searched for in what Riot
 writes about the game (`GAME_CONTENT_FIELDS`, and the client's game files), which is the same for
-everyone; and a player called like a champion is not searched for at all, as nothing tells the two
-apart in a text: their name is replaced where names are written, and only there.
+everyone; a PUUID, a token and a long number are, as Riot's words hold no player's, and a field not
+known yet may be called `id` as an item's is. A player called like a champion is not searched for at
+all, as nothing tells the two apart in a text: their name is replaced where names are written, and
+only there.
 """
 
 import logging
@@ -96,8 +98,8 @@ JWT_LEAK: Final = "a JWT"
 # Shown in place of a pointer when a key on the way is itself an identity.
 HIDDEN_POINTER: Final = "(a place whose own name holds it)"
 MOST_LEAKS_SHOWN: Final = 5
-# Text that Riot writes about the game itself. It is neither changed nor searched: a champion
-# called like a player is still that champion.
+# Text that Riot writes about the game itself. It is not changed, nor searched for a name: a
+# champion called like a player is still that champion.
 GAME_CONTENT_FIELDS: Final = frozenset(
     {
         "championName",
@@ -673,7 +675,7 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
             for leak in (
                 [f"{path}/{key} (as a key): {kind}" for kind in identity_map.leaks_in(key)]
                 + (
-                    _jwt_leaks(item, f"{path}/{key}", identity_map)
+                    _leaks_but_names(find_identity_leaks(item, f"{path}/{key}", identity_map))
                     if key in GAME_CONTENT_FIELDS
                     else find_identity_leaks(item, f"{path}/{key}", identity_map)
                 )
@@ -698,20 +700,16 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
     return []
 
 
-def _jwt_leaks(value: JsonValue, path: str, identity_map: IdentityMap) -> list[str]:
-    """Return a leak for a string that holds a JWT, the one search made in game content too.
+def _leaks_but_names(leaks: list[str]) -> list[str]:
+    """Return the leaks that are one in the game's own words too: every kind but a name.
 
     Args:
-        value: The value; anything but a string holds none.
-        path: The value's own pointer.
-        identity_map: The identities, which know what is left in a string.
+        leaks: What was found, one entry each, as `<pointer>: <kind of identity>`.
 
     Returns:
-        One entry, `<pointer>: a JWT`, or none.
+        Those that are not a player's name.
     """
-    if isinstance(value, str) and JWT_LEAK in identity_map.leaks_in(value):
-        return [f"{path}: {JWT_LEAK}"]
-    return []
+    return [leak for leak in leaks if not leak.endswith(f": {NAME_LEAK}")]
 
 
 def _holds_pseudonym(value: JsonValue, field_name: str | None) -> bool:
@@ -926,7 +924,7 @@ def _anonymized_and_checked(
     # A name found in the client's files about the game is the game's own word: an item, a rune
     # or an ability a player is called like.
     is_game_data = where.startswith(GAME_DATA_PATH_PREFIX)
-    leaks = [leak for leak in all_leaks if not (is_game_data and leak.endswith(f": {NAME_LEAK}"))]
+    leaks = _leaks_but_names(all_leaks) if is_game_data else all_leaks
     _handle_leaks(leaks, where, identity_map, is_strict=is_strict)
     return anonymized_payload
 

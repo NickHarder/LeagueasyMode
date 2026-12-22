@@ -499,6 +499,35 @@ def test_a_leftover_identity_stops_the_strict_copy_without_being_printed(tmp_pat
     assert not (tmp_path / "copy.jsonl.xz").exists()
 
 
+@pytest.mark.parametrize(
+    ("answer", "place"),
+    [
+        ({"game": {"id": RAW_GAME_ID}}, "/game/id: an account, summoner or game number"),
+        ({"game": {"id": str(RAW_GAME_ID)}}, "/game/id: an account, summoner or game number"),
+        ({"id": SYNTHETIC_PLAYERS[1].puuid}, "/id: a PUUID"),
+        (
+            {"description": [{"playedIn": RAW_GAME_ID}]},
+            "/description/0/playedIn: an account, summoner or game number",
+        ),
+    ],
+    ids=["number", "digits", "puuid", "nested"],
+)
+def test_an_id_under_a_key_of_the_games_own_words_stops_the_strict_copy(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, answer: JsonValue, place: str
+) -> None:
+    # `id`, `name` and `description` are Riot's own words for a champion or an item, and were
+    # searched for a token alone: a game's number under one was written to a public copy.
+    source_path = write_raw_recording(tmp_path, extra_resources=[("/lol-test/v1/new", answer)])
+    with pytest.raises(IdentityLeakError, match=place):
+        anonymize_recording(source_path, tmp_path / "copy.jsonl")
+    assert not (tmp_path / "copy.jsonl.xz").exists()
+    # A copy that is sent keeps it, as under any key not known yet, and the log says where.
+    anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    [record] = caplog.records
+    pointer = place.partition(":")[0]
+    assert record.getMessage().startswith(f"a name was left in the copy at {pointer}")
+
+
 @pytest.mark.parametrize("is_strict", [True, False])
 def test_an_anonymized_copy_is_not_anonymized_again(tmp_path: Path, *, is_strict: bool) -> None:
     # Review A-new3: a copy's ids are the small numbers 1..N and its names `Player N`. Taken for

@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, and how a copy is anonymized before it may enter the repository.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-10-29T18:47:15Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:06:26Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -157,7 +157,9 @@ A recording holds other players' names, so only an anonymized copy is committed:
   the same one everywhere: the scoreboard's first player is `Player 1` in the scoreboard, the kill
   feed and the client's answers alike, and a tag line becomes `ANON`.
 - Game content (champion, item, rune and spell names and their texts, turret names) is left alone,
-  so a player named like a champion does not rename the champion.
+  so a player named like a champion does not rename the champion. A PUUID, a token or a long number
+  known to be someone's is searched for there all the same: a field not known yet may be called
+  `id`, as an item's is.
 - The copy is searched again for every identity. `leagueasymode anonymize` fails closed: one found
   anywhere stops it with the JSON Pointer of where, and nothing is written. Sending games and the
   problem report do not (`is_strict=False`): the copy keeps it, and the log gives only the pointer,
