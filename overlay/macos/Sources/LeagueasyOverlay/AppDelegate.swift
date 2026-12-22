@@ -3,6 +3,10 @@ import Carbon.HIToolbox
 import OverlayCore
 import ServiceManagement
 
+/// Does nothing with a signal: what `quitOnTerminateSignal` has SIGTERM call. A function of its
+/// own, for it runs on whichever thread the signal reaches, not on the app delegate's main actor.
+private func takeNoAction(onSignal signalNumber: Int32) {}
+
 /// The app: a menu bar item, the overlay panel, the engine it starts and the show/hide shortcut.
 /// It runs on the main thread, as AppKit does.
 @MainActor
@@ -94,6 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var restartPolicy = EngineRestartPolicy()
     // When the running engine was started, until it announces its address; nil otherwise.
     private var engineStartedAt: Date?
+    // When an engine that did not announce its address was asked to stop, until it has; nil otherwise.
+    private var engineAskedToStopAt: Date?
     private var isTerminating = false
     // Hears SIGTERM, to quit as from the menu; kept so that it goes on hearing.
     private var terminateSignalSource: (any DispatchSourceSignal)?
@@ -209,8 +215,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// so that its engine is asked to stop too. The signal alone ends the app at once, without
     /// `applicationWillTerminate`, and left the engine running with no app.
     private func quitOnTerminateSignal() {
-        // Ignored as a signal, so that only the source below hears it.
-        _ = signal(SIGTERM, SIG_IGN)
+        // The source below hears the signal; the handler only keeps it from ending the app. Not
+        // SIG_IGN: the programs the app starts would inherit that, and `uv` then went on with its
+        // download when asked to stop. A handler is not inherited.
+        _ = signal(SIGTERM, takeNoAction)
         let signalSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         signalSource.setEventHandler {
             // The main queue runs on the main thread, where AppKit's calls belong.
@@ -267,6 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func engineDidAnnounce(_ overlayURL: URL) {
         self.overlayURL = overlayURL
         engineStartedAt = nil
+        engineAskedToStopAt = nil
         // A page loaded afresh is out of edit mode; so is the app.
         isEditingLayout = false
         editingStartedAt = nil
@@ -298,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         engineProcess = nil
         overlayURL = nil
         engineStartedAt = nil
+        engineAskedToStopAt = nil
         guard !isTerminating else {
             return
         }
@@ -325,9 +335,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Stops an engine that has not announced its address in time (`EngineRestartPolicy`); its
-    /// stopping starts it again as any other stop does.
+    /// Stops an engine that has not announced its address in time (`EngineRestartPolicy`), for good
+    /// when it still runs a while after it was asked; its stopping starts it again as any other
+    /// stop does.
     private func stopAnEngineThatDoesNotAnnounce() {
+        if let engineAskedToStopAt, EngineRestartPolicy.hasStopTimedOut(askedAt: engineAskedToStopAt, now: Date()) {
+            self.engineAskedToStopAt = nil
+            engineProcess?.endForGood()
+            return
+        }
         guard
             let engineStartedAt,
             overlayURL == nil,
@@ -336,6 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         self.engineStartedAt = nil
+        engineAskedToStopAt = Date()
         updateEngineStatus(EngineRestartPolicy.announceTimeoutText)
         engineProcess?.stop()
     }

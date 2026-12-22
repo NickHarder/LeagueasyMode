@@ -158,9 +158,15 @@ writes it to `reports/` beside the recordings and sends it to the games' reposit
 (`recordings.md`). ⌃⌥⌘R pressed twice within five seconds sends one without a note, from inside a
 game: the first press only asks, in a toast, so that a slip of the hand sends nothing
 (`ReportKeyPresses`). The menu and a toast then say "Report: made at 21:40, being sent", or why it
-could not be made (`ProblemReportRequest`; `problem_report.py`). An engine that stops is started again three seconds later, with a new log,
-at most five times in ten minutes; after that the menu says "Engine: stopped (exit 1) after
-repeated restarts" (`EngineRestartPolicy`).
+could not be made (`ProblemReportRequest`; `problem_report.py`).
+
+An engine that stops is started again, with a new log: after 3, 6, 12, 24 and 48 seconds, at most
+five times in ten minutes, and after those every five minutes, when the menu says "Engine: stopped
+(exit 1) after repeated restarts; trying again in 5 minutes". While no engine runs the menu also has
+"Start engine", which does not wait. An engine that has not announced its address after ten minutes
+is asked to stop, ended if it still runs 15 seconds later, and started again the same way; its
+first start downloads its dependencies, so it is given that long (`EngineRestartPolicy`). Quitting
+the app, from its menu or with SIGTERM as a shutdown does, asks the engine to stop.
 
 **Copying the roast.** After a game, ⌃⌥C puts the closing line the post-game window shows on the
 clipboard, for the player to paste in chat themselves; the app never sends anything to chat.

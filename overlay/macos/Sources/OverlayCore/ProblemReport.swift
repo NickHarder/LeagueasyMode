@@ -44,7 +44,7 @@ public struct EngineStart: Equatable, Sendable {
 /// its first start, a full disk) comes back by itself. Before, an engine that stopped ("Engine:
 /// stopped (exit 1)") left the overlay empty until the app was quit and opened again, and so did
 /// one that had used up its restarts. An engine that never announces its address is stopped after
-/// ten minutes, which starts it again the same way.
+/// ten minutes, and ended if it still runs 15 seconds later, which starts it again the same way.
 public struct EngineRestartPolicy: Sendable {
     public static let mostRestarts = 5
     public static let window: TimeInterval = 10 * 60
@@ -55,6 +55,8 @@ public struct EngineRestartPolicy: Sendable {
     /// How long an engine may take to announce its address. Its first start downloads its
     /// dependencies and Python, a minute or so on a good line; ten minutes allows a slow one.
     public static let announceTimeoutSeconds: TimeInterval = 10 * 60
+    /// How long an engine that was asked to stop for that may still run before it is ended.
+    public static let stopTimeoutSeconds: TimeInterval = 15
 
     private var restartTimes: [Date] = []
 
@@ -95,6 +97,16 @@ public struct EngineRestartPolicy: Sendable {
     /// - Returns: Whether `announceTimeoutSeconds` have passed.
     public static func hasAnnounceTimedOut(startedAt: Date, now: Date) -> Bool {
         now.timeIntervalSince(startedAt) >= announceTimeoutSeconds
+    }
+
+    /// Returns whether an engine that was asked to stop has had its time.
+    ///
+    /// - Parameters:
+    ///   - askedAt: When the engine was asked to stop.
+    ///   - now: The time.
+    /// - Returns: Whether `stopTimeoutSeconds` have passed.
+    public static func hasStopTimedOut(askedAt: Date, now: Date) -> Bool {
+        now.timeIntervalSince(askedAt) >= stopTimeoutSeconds
     }
 
     /// The menu's line for an engine that stopped.
