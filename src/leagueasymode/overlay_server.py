@@ -12,10 +12,17 @@ import logging
 from collections.abc import Awaitable, Callable
 from importlib import resources
 from pathlib import Path
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 
 from aiohttp import web
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StringConstraints,
+    ValidationError,
+)
 
 from leagueasymode.accuracy_history import read_accuracy_history
 from leagueasymode.engine import OverlayEngine
@@ -45,6 +52,11 @@ SEND_GAMES_REQUEST_VALUE: Final = "send-games"
 # And for a problem report, from the macOS app.
 REPORT_REQUEST_VALUE: Final = "report"
 LONGEST_NOTE: Final = 4000
+# The app's lines are a few words each (a build, a state, a window's place); these are far above
+# any of them, and keep one request from writing a megabyte into a report that is then sent.
+LONGEST_APP_LINE_NAME: Final = 100
+LONGEST_APP_LINE: Final = 2000
+MOST_APP_LINES: Final = 20
 
 
 class ReportRequest(BaseModel):
@@ -53,7 +65,10 @@ class ReportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     note: str = Field(default="", max_length=LONGEST_NOTE)
-    app: dict[str, str] = Field(default_factory=dict, max_length=20)
+    app: dict[
+        Annotated[str, StringConstraints(max_length=LONGEST_APP_LINE_NAME)],
+        Annotated[str, StringConstraints(max_length=LONGEST_APP_LINE)],
+    ] = Field(default_factory=dict, max_length=MOST_APP_LINES)
 
 
 # And for a move of the widgets, from the overlay page in edit mode.
