@@ -258,6 +258,36 @@ def test_an_app_that_is_back_is_opened_and_its_next_absence_counts_anew(
     assert players_mac.look() == players_mac.opens_the_app
 
 
+def test_an_app_that_was_quit_and_out_of_its_place_for_a_while_stays_closed(
+    players_mac: PlayersMac,
+) -> None:
+    # Moved about in Finder, replaced by a newer copy, or on a disk that was away for a moment.
+    players_mac.client_runs(for_text="45:00")
+    players_mac.note.write_text(f"quit {NOW_SECONDS - 600}\n")
+    players_mac.app.rmdir()
+    assert players_mac.look() == []
+    players_mac.app.mkdir()
+    players_mac.now_seconds += 60
+    assert players_mac.look() == []
+    assert players_mac.note.read_text() == f"quit {NOW_SECONDS - 600}\n"
+    players_mac.client_runs(for_text="00:20")
+    assert players_mac.look() == players_mac.opens_the_app
+
+
+def test_an_app_that_was_quit_and_deleted_is_waited_for_a_week_too(
+    players_mac: PlayersMac,
+) -> None:
+    players_mac.note.write_text(f"quit {NOW_SECONDS - 600}\n")
+    players_mac.app.rmdir()
+    assert players_mac.look() == []
+    players_mac.now_seconds += 7 * 24 * 3600 - 1
+    assert players_mac.look() == []
+    assert players_mac.agent.exists()
+    players_mac.now_seconds += 1
+    assert players_mac.look() == [f"launchctl bootout gui/{PLAYER_ID}/{AGENT_LABEL}"]
+    assert not players_mac.note.exists()
+
+
 def test_deleting_the_agents_file_by_hand_is_enough(players_mac: PlayersMac) -> None:
     players_mac.client_runs(for_text="00:20")
     players_mac.agent.unlink()

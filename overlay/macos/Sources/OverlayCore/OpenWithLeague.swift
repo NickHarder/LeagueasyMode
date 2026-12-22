@@ -118,7 +118,7 @@ struct OpenWithLeagueInstallation: Equatable, Sendable {
     }
 }
 
-/// What the app tells the script, in a file of one line: a word and the time.
+/// What the app tells the script, in a file of its own: a word and the time.
 public enum OpenWithLeagueNote: String, Equatable, Sendable {
     /// The app was quit. A player who quits it while League's client runs means it, so it stays
     /// closed until the client is started after that; quit at any other time, by a shutdown too,

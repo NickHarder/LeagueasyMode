@@ -6,12 +6,15 @@
 #
 #     "Open LeagueasyMode with League" <LeagueasyMode.app> <note> <the agent's property list>
 #
-# The note is one line, a word and a time in seconds since 1970, which the app and this script write:
+# The note says, by a word and a time in seconds since 1970, what the app or this script did last:
 #
 #     quit <time>      The app was quit. It stays closed until League's client is started after that.
 #     opened <time>    The app was opened, by this script or not, or an update restarts it. It is not
 #                      opened again for five minutes: the update opens it itself, and an app that
 #                      crashes while it starts does not do so over a game every minute.
+#
+# and in a line below that, which goes once the app is back:
+#
 #     missing <time>   The app was first found gone. A week later the agent takes itself away.
 #
 # An app that crashed leaves "opened", so it is opened again. To take the agent away by hand, delete
@@ -40,29 +43,41 @@ take_away() {
   exec launchctl bootout "gui/$user/$label"
 }
 
-# The note's word and time; no word for no note, or for one that is not whole.
+# Reads the note: its word and time, with no word for no note or for one that is not whole; and
+# since when the app is missing, empty for one that is not.
 read_note() {
   word=""
+  missing_since=""
   [ -f "$note" ] || return 0
-  read -r word noted_at < "$note"
-  case $noted_at in
-    '' | *[!0-9]*) word="" ;;
-  esac
+  while read -r line_word line_time; do
+    case $line_time in
+      '' | *[!0-9]*) continue ;;
+    esac
+    if [ "$line_word" = missing ]; then
+      missing_since=$line_time
+    else
+      word=$line_word
+      noted_at=$line_time
+    fi
+  done < "$note"
 }
 
 [ -f "$agent" ] || take_away
 
 read_note
 if [ ! -d "$app" ]; then
-  if [ "$word" != missing ]; then
-    echo "missing $now" > "$note"
-  elif [ $((now - noted_at)) -ge "$SECONDS_BEFORE_GIVING_UP" ]; then
+  if [ -z "$missing_since" ]; then
+    echo "missing $now" >> "$note"
+  elif [ $((now - missing_since)) -ge "$SECONDS_BEFORE_GIVING_UP" ]; then
     take_away
   fi
   exit 0
 fi
-if [ "$word" = missing ]; then
+if [ -n "$missing_since" ]; then
+  # Back in its place. That it was quit before still holds.
+  last_word=$(grep -v '^missing ' "$note")
   rm -f "$note"
+  [ -z "$last_word" ] || echo "$last_word" > "$note"
 fi
 
 # The client's engine, LeagueClient, is older than its window, LeagueClientUx, which it can close
