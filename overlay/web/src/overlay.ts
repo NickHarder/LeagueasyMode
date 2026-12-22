@@ -463,9 +463,17 @@ export function formatThousands(amount: number): string {
   return `${(amount / ONE_THOUSAND).toFixed(1)}k`;
 }
 
+/**
+ * Return a lead as it is shown, to the nearest 100 gold. A lead is colored by this too, so that
+ * one that reads "even" is not in a team's color.
+ */
+export function shownGoldLead(leadGold: number): number {
+  return Math.round(leadGold / 100) * 100;
+}
+
 /** Return a team's item-gold lead with its sign: "+1.2k", "−0.8k", or "even". */
 export function formatGoldLead(leadGold: number): string {
-  const roundedLead = Math.round(leadGold / 100) * 100;
+  const roundedLead = shownGoldLead(leadGold);
   if (roundedLead === 0) {
     return "even";
   }
@@ -645,13 +653,15 @@ function leadElements(state: OverlayState): HTMLElement[] {
   const itemGold = state.team_item_gold;
   if (itemGold !== null) {
     const itemLeadGold = itemGold.ally_item_gold - itemGold.enemy_item_gold;
-    headers.push(leadElement("items", "Item gold", itemLeadGold, formatGoldLead(itemLeadGold)));
+    headers.push(
+      leadElement("items", "Item gold", shownGoldLead(itemLeadGold), formatGoldLead(itemLeadGold)),
+    );
   }
   const teamGold = state.team_gold;
   if (teamGold !== null) {
     const goldLead = teamGold.ally_total_gold - teamGold.enemy_total_gold;
     const valueText = `${formatGoldLead(goldLead)}${formatBand(teamGold.lead_band_gold)}`;
-    headers.push(leadElement("gold-lead", "Gold", goldLead, valueText));
+    headers.push(leadElement("gold-lead", "Gold", shownGoldLead(goldLead), valueText));
   }
   return headers;
 }
@@ -1438,7 +1448,8 @@ function renderOverview(): void {
         lane.className = "overview-lane";
         const lead =
           ally?.item_gold == null || enemy?.item_gold == null ? null : ally.item_gold - enemy.item_gold;
-        lane.dataset["lead"] = lead === null ? "even" : lead > 0 ? "ally" : lead < 0 ? "enemy" : "even";
+        const shownLead = lead === null ? 0 : shownGoldLead(lead);
+        lane.dataset["lead"] = shownLead > 0 ? "ally" : shownLead < 0 ? "enemy" : "even";
         lane.textContent = lead === null ? "" : formatGoldLead(lead);
         return lane;
       }),

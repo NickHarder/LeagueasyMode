@@ -12,7 +12,7 @@ from typing import Final
 import pytest
 from playwright.async_api import Page, Route, expect
 
-from leagueasymode.overlay_state import OverlayPreferences
+from leagueasymode.overlay_state import OverlayPreferences, TeamGold, TeamItemGold
 
 from pushed_states import (
     hold_details,
@@ -257,3 +257,42 @@ async def test_a_state_the_page_cannot_read_is_logged_with_the_reason(tmp_path: 
         # The next state it can read shows as ever.
         await push_state(page, readable)
         await expect(page.locator("#dragon-widget")).to_be_visible()
+
+
+async def test_a_lead_that_reads_even_is_colored_even(tmp_path: Path) -> None:
+    # The review of 2026-12-22, W10: a lead is shown to the nearest 100 gold, but was colored by
+    # its sign, so +40 read "even" in your team's color and −40 "even" in the enemy's.
+    quiet = quiet_state(600.0)
+    item_gold_by_role = {"TOP": 6230, "JUNGLE": 6160, "MIDDLE": 6300, "BOTTOM": 6100, "UTILITY": 6200}
+    state = quiet.model_copy(
+        update={
+            "players": [
+                card.model_copy(update={"item_gold": item_gold_by_role[card.role]})
+                if card.side == "ally"
+                else card
+                for card in quiet.players
+            ],
+            "team_item_gold": TeamItemGold(ally_item_gold=31040, enemy_item_gold=31000),
+            "team_gold": TeamGold(ally_total_gold=40000, enemy_total_gold=40030, lead_band_gold=0),
+        }
+    )
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        await hold_details(page, is_held=True)
+        await push_state(page, state)
+        item_lead = page.locator("#enemy-strip .item-lead.items")
+        await expect(item_lead.locator(".item-lead-value")).to_have_text("even")
+        await expect(item_lead).to_have_attribute("data-lead", "even")
+        gold_lead = page.locator("#enemy-strip .gold-lead")
+        await expect(gold_lead.locator(".item-lead-value")).to_have_text("even")
+        await expect(gold_lead).to_have_attribute("data-lead", "even")
+        # Each lane in the overview: against 6.2k of item gold, +30 and −40 are even, +100 and
+        # −100 are leads.
+        lanes = page.locator("#overview .overview-lane")
+        await expect(lanes).to_have_text(["even", "even", "+0.1k", "\u22120.1k", "even"])
+        assert await lanes.evaluate_all("lanes => lanes.map((lane) => lane.dataset.lead)") == [
+            "even",
+            "even",
+            "ally",
+            "enemy",
+            "even",
+        ]
