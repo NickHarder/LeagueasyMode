@@ -12,9 +12,9 @@ A recording is up to several megabytes, and holds the player's list somewhere am
 hundred lines or so. Each is read once for a player, no further than that list, and again only when
 its size or its time has changed; which were read is remembered with the games.
 
-That is a file of its own, and no field of the catch-up log beside it, because a build that does
-not know a field of that log takes the whole log for empty. This file such a build leaves alone,
-and what a newer build adds to it is kept.
+`known-games.json` is a file of its own, and no field of the catch-up log beside it, because a build
+that does not know a field of that log takes the whole log for empty. Such a build leaves this file
+alone, and what a newer build adds to it is kept.
 """
 
 import datetime
@@ -266,8 +266,8 @@ class KnownGames:
         """Add the games that a recording's list of the player's holds; `save` writes them down.
 
         Args:
-            recording_path: The recording. One that is damaged is read as far as it goes; one that
-                the system does not open is left for another time.
+            recording_path: The recording. One damaged before that list names no game, and is let
+                be until it changes; one that the system does not open is left for another time.
         """
         try:
             # Looked at first: what is added to an open recording meanwhile is read the next time.

@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T20:19:44Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T20:29:29Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -295,9 +295,10 @@ two for each missed game, the latest game first. What the client does not give i
 try, after 10 minutes (a minute when it gave no list at all), then twice as long each time, up to an
 hour; a game that did not come is asked for after those that did not less often. After five games in
 a row whose answer does not come it stops asking for that time; a 404 for a game asked for by its id
-alone does not count there, for the client answers, and only the game is gone. A game is kept without its timeline
-once the client has said twice that it has none, or has not given it five times in all: an answer
-too late, an error of the client's own and a connection broken off do not say that there is none.
+alone does not count there, for the client answers, and only the game is gone. A game is kept without
+its timeline once the client has said twice that it has none, or has not given it five times in all:
+an answer too late, an error of the client's own and a connection broken off do not say that there
+is none.
 
 **What is kept.** A file a game in `missed-games/`, a folder of its own in the recordings' folder:
 `missed-<gameCreation in UTC>.jsonl.xz`, in the format above, written whole or not at all. It has

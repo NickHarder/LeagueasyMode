@@ -458,7 +458,7 @@ class _Questions:
         self._has_asked = False
 
     async def raise_if_cut_short(self) -> None:
-        """Do nothing while the catch-up may go on.
+        """Stop the catch-up here when it cannot go on now, and do nothing when it can.
 
         Raises:
             _CutShortError: A stop is requested, or a game runs.
