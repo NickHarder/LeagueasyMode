@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T21:11:03Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T21:11:17Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -259,7 +259,8 @@ said here holds for them as for the others. The ids come from two places:[^match
 - **The raw recordings.** At the start of each recorded game the last 20 games of all ten players are
   asked for ("What is asked, and when", above), the player's own among them. A game played without
   the app is named there if one of the next 20 or so was recorded, and the client gave the list
-  then: 42 of the 47 recordings hold the owner's.
+  then: 45 of the 47 recordings hold the owner's (one of the others holds no list, one only
+  other players').
 
 Only lists asked for by the PUUID that the client gives for the player signed in count, never
 another player's. When it gives none, no game is asked for by its id alone. If its list ends after
