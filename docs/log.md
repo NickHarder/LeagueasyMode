@@ -6,6 +6,21 @@ skill has the format.
 
 ## 2026-12-22
 
+- What the overlay says in ARAM: Mayhem was held against the 38 sound recordings of it. In that mode
+  a mark named another enemy than the one in the row counted to in 2,877 of 3,500 sampled marks,
+  since it counted in role order and the strip lists them as the game does; it now counts the rows.
+  Marked summoner spells run by the map's own haste (Flash 2:56, not 5:00), and nothing is said of a
+  jungle start, a lane opponent or the usual numbers at 10:00, which are facts of the Rift.
+- ARAM's snowball has no name on the scoreboard for the 3 seconds in which its owner can dash. It can
+  be marked then too, and a marked one dashed with is back a quarter sooner, as the games show. It
+  is the first sign of an enemy's spell seen in the game's API: 1,370 hits in 38 games.
+- After a reconnect the game lists its events anew, so the inhibitors and kills from before it were
+  forgotten, in 1 of 47 games. The whole feed is kept now. The last game's window tells the turrets
+  and inhibitors a minion took. The quick roast case has the time spent dead, which was read under a
+  name none of the 44 end-of-game answers uses; no line's wording changed.
+- "Item gold" on Tab is a true sum, but names the side that leads in gold in only 371 of 714 minutes
+  of ARAM: Mayhem. It is left as it is: what is shown there is the owner's to say. The enemy's
+  damage mix is scored after each game from now on.
 - The owner merged the pull request of the night's work (`eeb66cb`) and sent the recorded games
   again: all 47 copies in the recordings repository were replaced, `doctor` finds no damage in any,
   and every field that can hold a name holds a pseudonym, a champion or nothing. The damaged copies

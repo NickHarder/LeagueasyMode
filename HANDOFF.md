@@ -6,7 +6,7 @@ refreshes it; it describes the current state.
 Last updated: 2026-12-22, on `claude/exciting-wozniak-a1u8l8`. The whole-project review and the work
 on it were merged into `main` that day (`eeb66cb`), which publishes build 270 once CI has had a Mac;
 the owner's Mac runs build 262 until then. On the branch since: the public test games made again
-from sound copies.
+from sound copies, and what ARAM: Mayhem's recordings showed to be wrong.
 
 ## Where things stand
 
@@ -18,14 +18,15 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 2085 tests (168 more in Chromium), secrets; about 2 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-22) |
+| Gate | Green: lint, 2108 tests (168 more in Chromium), secrets; about 2 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-22) |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
 | Real game data | 47 games in the recordings repository, the newest of 2026-11-15: 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 2 Practice Tool. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
 | Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |
 | Tests on real games | Two trimmed, anonymized games, every other answer replayed, scores pinned (both made again from sound copies on 2026-12-22, without the server's region); every standard Rift game in the recordings repository, where it is beside the clone or named by `LEAGUEASYMODE_RECORDED_GAMES_DIRECTORY` | `tests/test_real_recordings.py`, `tests/test_fixture_scores.py` |
 | Accuracy | On the Rift no estimator has yet beaten chance; CI's thresholds are empty until 20 Rift games (3 standard ones and 2 Swiftplay so far). The next item, trips to base and control wards cannot be scored: the client's timeline holds no purchase and no ward | `uv run leagueasymode score <recording>`; `tests/accuracy_thresholds.json` |
+| ARAM: Mayhem | What is shown was held against 38 sound games: scoreboard, respawns, inhibitors, records and the last game's window are right. "Fight now", the damage mix and other players' armor are not checked: the patch's files cannot be reached from the cloud | `docs/log.md`, 2026-12-22; `tests/test_snowballs.py`, `tests/test_cooldowns.py` |
 | Experimental estimates | Win chance (in game and post-game), likely places, jungle path, estimated control wards: hidden unless "Show experimental estimates" is on | `tests/test_unproven_estimates.py` |
-| Structures | Turrets and inhibitors read by the names real games send; ARAM's inhibitors respawn 4:10 (all 9 seen) | `src/leagueasymode/inference/structure_names.py`; `tests/test_other_maps.py` |
+| Structures | Turrets and inhibitors read by the names real games send; ARAM's inhibitors respawn 4:10 (32 of 32 seen) | `src/leagueasymode/inference/structure_names.py`; `tests/test_other_maps.py` |
 | Overlay | Quiet at a glance; details and the Tab overview only while Tab or Option is held; grey and dim when the engine has gone; no widget over another or outside the window in the busiest state | `tests/test_overlay_page.py`, `tests/test_pushed_states_page.py` |
 | New, off by default | "Records in this mode" and "Count the ultimates learned" in Settings; and a trends page over every recorded game, linked from "Last game…" | `tests/test_pushed_states_page.py`, `tests/test_trends_page.py` |
 | Recording and sending | Each game recorded and sent to the private repository; a leftover name no longer withholds a game; the server address, the spectator key and any JWT are blanked; two engines never write one recording, and none outlives the app | `tests/test_sender.py`, `tests/test_anonymize.py`, `tests/test_parent_watch.py`, `tests/test_recording_ownership.py` |
@@ -77,6 +78,10 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    names `pip-audit` must now name `dependency-audit / pip-audit`.
 11. **Compare Riot's root certificate** once with Riot's own `riotgames.pem` (fingerprint in
    `src/leagueasymode/riot_tls.py`).
+12. **Three choices on ARAM: Mayhem.** Turn "Records in this mode" on by default (355 of 357 players
+   have such games to show, against 172 of 380 with Rift games). Replace "Item gold", a coin flip
+   there, by a lead worked out from kills and assists (right in 567 of 714 minutes). Start an enemy's
+   snowball timer by itself when it hits, which the rule under "Settled" on marks asks for.
 
 ## Where everything is
 

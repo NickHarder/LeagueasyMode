@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T16:43:47Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T18:02:03Z }
 ---
 
 # Users, moments and use cases
@@ -265,7 +265,8 @@ is scored from the post-game timeline, so it has no value until the owner's game
 - **Several turns or chained tools:** two keys, or one click.
 - **Guarded today by:** `tests/test_cooldowns.py`, `tests/test_click_to_mark.py`, the mark
   browser tests.
-- **Metric:** none: a mark is the player's, and its timer the patch's cooldown, exact.
+- **Metric:** none: a mark is the player's. Its timer is an estimate, the patch's cooldown less the
+  haste that is known; runes and augments are not, so a spell may be back sooner.
 
 ### UC-04: Can we take it
 

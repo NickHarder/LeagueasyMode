@@ -4,7 +4,7 @@ title: "Architecture"
 description: How the engine, the widgets and the macOS app are layered, where each file on the Mac is written, which League APIs the code relies on and which of them a real recording has confirmed, and how the engine-to-page contract is held.
 tags: [audit, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T15:18:47Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T18:01:50Z }
 ---
 
 # Architecture audit
@@ -153,6 +153,7 @@ The application directory is `~/Library/Application Support/LeagueasyMode`
 - **Reproduction:** `grep -ni "cooldown\|abilities" src/leagueasymode/game_state.py src/leagueasymode/game_api.py` → one line, the docstring at `game_state.py:63`. `grep -rniE "cooldown_?(remaining|left)" src/leagueasymode overlay/web/src` → nothing.
 - **Impact on the project:** None. A timer starts only from a hotkey mark. Its length is the patch cooldown, with item haste only. The model says that runes are unknown.
 - **Mitigation:** None needed. Keep the "estimate" wording in the widget.
+- **Since:** from 2026-12-22 one sign is read: ARAM's snowball loses its name for the seconds its owner can dash, which shortens a timer the player marked (`inference/snowballs.py`).
 
 ### [ARCH-08] Schema → TypeScript is a hand mirror, and the bounds are written three times
 - **Severity:** low
