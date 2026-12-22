@@ -39,6 +39,14 @@ def test_a_dragon_nobody_has_taken_is_alive_after_its_spawn() -> None:
     assert dragon_timer(snapshot_at(301.0)).status == "alive"
 
 
+def test_a_dragon_is_up_from_the_moment_it_spawns_and_respawns() -> None:
+    assert dragon_timer(snapshot_at(299.9)).status == "not_spawned"
+    assert dragon_timer(snapshot_at(300.0)).status == "alive"
+    dragon_kill = (410.5, ALLY_JUNGLER, "Fire")
+    assert dragon_timer(snapshot_at(710.4, dragon_kill)).status == "respawning"
+    assert dragon_timer(snapshot_at(710.5, dragon_kill)).status == "alive"
+
+
 def test_a_taken_dragon_respawns_five_minutes_later() -> None:
     timer = dragon_timer(snapshot_at(500.0, (410.5, ALLY_JUNGLER, "Fire")))
     assert timer.status == "respawning"

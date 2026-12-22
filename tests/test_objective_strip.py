@@ -126,6 +126,23 @@ def test_an_untaken_herald_leaves_at_nineteen_forty_five_before_baron_comes() ->
     assert timer_of(snapshot_at(1185.0), "rift_herald").status == "gone"
 
 
+@pytest.mark.parametrize(
+    ("objective", "spawns_at_seconds"),
+    [("voidgrubs", 480.0), ("rift_herald", 900.0), ("baron", 1200.0)],
+)
+def test_an_epic_monster_is_up_from_the_moment_it_spawns(
+    objective: str, spawns_at_seconds: float
+) -> None:
+    assert timer_of(snapshot_at(spawns_at_seconds - 0.1), objective).status == "not_spawned"
+    assert timer_of(snapshot_at(spawns_at_seconds), objective).status == "alive"
+
+
+def test_a_taken_baron_is_up_again_from_the_moment_it_respawns() -> None:
+    baron_kill = baron_kill_event(1, 1500.0, ENEMY_JUNGLER)
+    assert timer_of(snapshot_at(1859.9, baron_kill), "baron").status == "respawning"
+    assert timer_of(snapshot_at(1860.0, baron_kill), "baron").status == "alive"
+
+
 def test_every_spawn_rule_is_confirmed_for_this_season() -> None:
     timers = objective_timers(snapshot_at(600.0))
     assert [timer.is_rule_verified for timer in timers] == [True, True, True]
@@ -142,6 +159,12 @@ def test_an_expired_buff_is_not_shown() -> None:
     assert buff_timers(snapshot_at(1700.0, baron_kill_event(1, 1500.0, ENEMY_JUNGLER))) == []
 
 
+def test_a_buff_is_over_the_moment_it_ends() -> None:
+    baron_kill = baron_kill_event(1, 1500.0, ENEMY_JUNGLER)
+    assert len(buff_timers(snapshot_at(1679.9, baron_kill))) == 1
+    assert buff_timers(snapshot_at(1680.0, baron_kill)) == []
+
+
 def test_the_elder_buff_lasts_two_and_a_half_minutes() -> None:
     elder_kill = dragon_kill_event(1, 2100.0, ALLY_JUNGLER, "Elder")
     buffs = buff_timers(snapshot_at(2150.0, elder_kill))
@@ -156,6 +179,12 @@ def test_a_destroyed_inhibitor_respawns_five_minutes_later() -> None:
     assert [
         (timer.side, timer.lane, timer.respawns_at_game_time_seconds) for timer in inhibitors
     ] == [("enemy", "top", 2100.0)]
+
+
+def test_an_inhibitor_is_back_the_moment_its_time_is_up() -> None:
+    inhibitor_kill = inhibitor_killed_event(1, 1800.0, "Inhib_TChaos_L2_P1_1_0", ALLY_TOP)
+    assert len(inhibitor_timers(snapshot_at(2099.9, inhibitor_kill))) == 1
+    assert inhibitor_timers(snapshot_at(2100.0, inhibitor_kill)) == []
 
 
 def test_an_inhibitor_named_as_the_game_names_it_is_timed() -> None:

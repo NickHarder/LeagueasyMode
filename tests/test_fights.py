@@ -89,6 +89,13 @@ def test_a_team_with_nobody_alive_loses_and_no_fight_has_no_chance() -> None:
     assert fight_estimate([], []) is None
 
 
+def test_a_team_that_deals_no_damage_counts_as_half_physical() -> None:
+    # Nobody alive says nothing of what kind of damage to expect, so neither kind is favored.
+    fight = fight_estimate([BRUISER], [])
+    assert fight is not None
+    assert (fight.ally_physical_share, fight.enemy_physical_share) == (1.0, 0.5)
+
+
 def test_the_game_gives_the_fighters_alive() -> None:
     patch_stats = fixture_patch_stats()
     even = team_fight(GameSnapshot.model_validate(all_game_data(600.0)), patch_stats)

@@ -104,6 +104,24 @@ def test_the_two_largest_reasons_are_named_from_your_side() -> None:
     assert isinstance(reasons[0], WinReason)
 
 
+@pytest.mark.parametrize(
+    ("gold_lead", "expected_labels"),
+    [
+        (1000.0, []),  # 4% of the gold, for an effect of 0.04
+        (1500.0, ["gold +1.5k"]),  # 0.06
+        (-1000.0, []),
+        (-1500.0, ["gold \u22121.5k"]),
+    ],
+)
+def test_a_reason_is_named_only_when_it_moves_the_chance_by_a_percent_or_so(
+    gold_lead: float, expected_labels: list[str]
+) -> None:
+    # A pull of 0.05 on the log-odds takes an even game from 50% to 51.2%.
+    rules = dataclasses.replace(NO_SIDE, gold_share_weight=1.0)
+    chance = win_chance(dataclasses.replace(EVEN_GAME, gold_lead=gold_lead), rules)
+    assert [reason.label for reason in chance.reasons] == expected_labels
+
+
 def test_each_reason_reads_from_your_side() -> None:
     def labels(features: WinFeatures) -> list[str]:
         rules = dataclasses.replace(NO_SIDE, gold_share_weight=0.0)

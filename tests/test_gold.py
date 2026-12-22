@@ -414,6 +414,19 @@ def test_a_new_game_starts_the_tracker_over() -> None:
     assert darius.total_gold == 500
 
 
+def test_a_clock_a_few_seconds_back_is_the_same_game_and_one_further_back_is_not() -> None:
+    def darius_after(second_answer_seconds: float) -> int:
+        tracker = GoldTracker()
+        rich = players_with(Darius={"items": (INFINITY_EDGE,)})
+        tracker.update(snapshot_at(60.0, players=rich), CATALOG)
+        return tracker.update(snapshot_at(second_answer_seconds), CATALOG)[DARIUS].total_gold
+
+    # What he is known to have spent stays known within one game. A remake's clock is back by less
+    # than a minute, and he starts it with 500 like everyone.
+    assert darius_after(55.0) > 1000
+    assert darius_after(54.9) == 500
+
+
 def test_the_chance_of_affording_follows_the_band() -> None:
     # A band of 256 gold is 200 gold of standard deviation.
     estimate = GoldEstimate(source="estimate", total_gold=3000, unspent_gold=1000, band_gold=256)
