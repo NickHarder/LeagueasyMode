@@ -182,6 +182,24 @@ async def test_in_edit_mode_scrolling_over_a_widget_resizes_it(tmp_path: Path) -
         await expect(page.locator("#enemy-strip")).to_have_css("scale", "0.9")
 
 
+async def test_a_wheel_resize_made_while_states_stream_is_kept(tmp_path: Path) -> None:
+    # During a game a state arrives twice a second, each with the layout the engine has; one that
+    # comes before the wheel's size is saved must not put the old size back (the review of
+    # 2026-12-22, W2: one wheel step was lost in 7 tries of 10).
+    async with open_overlay(tmp_path / "layout.json") as (page, engine):
+        await page.evaluate("window.leagueasymodeSetEditing(true)")
+        bounds = await page.locator("#enemy-strip").bounding_box()
+        assert bounds is not None
+        await page.mouse.move(bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2)
+        await page.mouse.wheel(0, 100)
+        for _ in range(8):
+            engine.set_layout(engine.layout)
+            await asyncio.sleep(0.05)
+        smaller = OverlayLayout(scales={"enemy_strip": 0.95})
+        assert await layout_when(engine, smaller) == smaller
+        await expect(page.locator("#enemy-strip")).to_have_css("scale", "0.95")
+
+
 async def test_out_of_edit_mode_scrolling_sizes_nothing(tmp_path: Path) -> None:
     async with open_overlay(tmp_path / "layout.json") as (page, engine):
         await page.evaluate("window.leagueasymodeSetEditing(true)")

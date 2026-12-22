@@ -74,6 +74,10 @@ let currentOpacity = 1;
 let currentHidden: readonly MovableWidget[] = [];
 let draggedWidget: MovableWidget | null = null;
 let wheelSaveTimer: number | undefined;
+// How many changes made on this page the engine has not kept yet. While there is one, a state's
+// layout is older than what the page shows, and is not applied: a state arrives twice a second
+// during a game, and would put a widget back before its new size or place is saved.
+let unsavedChangeCount = 0;
 
 function shareOf(value: number): number {
   return Math.round(Math.min(1, Math.max(-1, value)) * SHARE_PRECISION) / SHARE_PRECISION;
@@ -122,8 +126,20 @@ function fitMinimap(fit: MinimapFit): void {
   minimap.style.translate = isUsualPlace ? "" : `${String(fit.x_share * 100)}vw ${String(fit.y_share * 100)}vh`;
 }
 
-/** Put each widget where the layout says, at the size it says, but the one being dragged. */
+/**
+ * Put each widget where the layout says, at the size it says, but the one being dragged. A layout
+ * that arrives while a change made here waits to be kept is left out: the engine sends the kept
+ * one with its next state.
+ */
 export function applyLayout(layout: OverlayLayout): void {
+  if (unsavedChangeCount > 0) {
+    return;
+  }
+  showLayout(layout);
+}
+
+/** Put each widget where a layout says, at the size it says, but the one being dragged. */
+function showLayout(layout: OverlayLayout): void {
   currentOffsets = { ...layout.offsets };
   currentScales = { ...layout.scales };
   currentMinimapFit = layout.minimap_fit;
@@ -153,6 +169,13 @@ async function saveLayout(layout: OverlayLayout): Promise<void> {
   } catch {
     // The engine has stopped; the widget stays where it was dropped until the page reloads.
   }
+}
+
+/** Keep a change made on this page, holding off the engine's older layouts until it is kept. */
+async function keepChange(layout: OverlayLayout): Promise<void> {
+  unsavedChangeCount += 1;
+  await saveLayout(layout);
+  unsavedChangeCount -= 1;
 }
 
 export function isEditingLayout(): boolean {
@@ -331,8 +354,8 @@ function resetLayout(): void {
     opacity: currentOpacity,
     hidden: currentHidden,
   };
-  applyLayout(usualLayout);
-  void saveLayout(usualLayout);
+  showLayout(usualLayout);
+  void keepChange(usualLayout);
 }
 
 /**
@@ -361,7 +384,7 @@ function toggleHidden(widget: MovableWidget): void {
     ? [...currentHidden, widget]
     : currentHidden.filter((hiddenWidget) => hiddenWidget !== widget);
   showOrHide(widget, isHidden);
-  void saveLayout(currentLayout());
+  void keepChange(currentLayout());
 }
 
 /** Return whether a point is on a widget's handle, its bottom right corner. */
@@ -421,7 +444,7 @@ function makeMovable(widget: MovableWidget, element: HTMLElement): void {
       // A resize that leaves the widget in its usual place keeps no offset for it, as before.
       currentOffsets =
         isResizing && isUsualPlace ? otherOffsets : { ...otherOffsets, [widget]: settledOffset };
-      void saveLayout(currentLayout());
+      void keepChange(currentLayout());
     };
     element.addEventListener("pointermove", move);
     element.addEventListener("pointerup", drop);
@@ -436,8 +459,18 @@ function makeMovable(widget: MovableWidget, element: HTMLElement): void {
     const scale = scaleOf((currentScales[widget] ?? USUAL_SCALE) + step);
     currentScales = withScale(widget, scale);
     sizeWidget(widget, scale);
-    window.clearTimeout(wheelSaveTimer);
-    wheelSaveTimer = window.setTimeout(() => void saveLayout(currentLayout()), WHEEL_SAVE_DELAY_MILLISECONDS);
+    // Unsaved from the wheel's first step until its size is kept, however many steps follow.
+    if (wheelSaveTimer === undefined) {
+      unsavedChangeCount += 1;
+    } else {
+      window.clearTimeout(wheelSaveTimer);
+    }
+    wheelSaveTimer = window.setTimeout(() => {
+      wheelSaveTimer = undefined;
+      void saveLayout(currentLayout()).then(() => {
+        unsavedChangeCount -= 1;
+      });
+    }, WHEEL_SAVE_DELAY_MILLISECONDS);
   });
 }
 

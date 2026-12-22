@@ -51,6 +51,10 @@ let currentOpacity = 1;
 let currentHidden = [];
 let draggedWidget = null;
 let wheelSaveTimer;
+// How many changes made on this page the engine has not kept yet. While there is one, a state's
+// layout is older than what the page shows, and is not applied: a state arrives twice a second
+// during a game, and would put a widget back before its new size or place is saved.
+let unsavedChangeCount = 0;
 function shareOf(value) {
     return Math.round(Math.min(1, Math.max(-1, value)) * SHARE_PRECISION) / SHARE_PRECISION;
 }
@@ -92,8 +96,19 @@ function fitMinimap(fit) {
     const isUsualPlace = fit.x_share === 0 && fit.y_share === 0;
     minimap.style.translate = isUsualPlace ? "" : `${String(fit.x_share * 100)}vw ${String(fit.y_share * 100)}vh`;
 }
-/** Put each widget where the layout says, at the size it says, but the one being dragged. */
+/**
+ * Put each widget where the layout says, at the size it says, but the one being dragged. A layout
+ * that arrives while a change made here waits to be kept is left out: the engine sends the kept
+ * one with its next state.
+ */
 export function applyLayout(layout) {
+    if (unsavedChangeCount > 0) {
+        return;
+    }
+    showLayout(layout);
+}
+/** Put each widget where a layout says, at the size it says, but the one being dragged. */
+function showLayout(layout) {
     currentOffsets = { ...layout.offsets };
     currentScales = { ...layout.scales };
     currentMinimapFit = layout.minimap_fit;
@@ -123,6 +138,12 @@ async function saveLayout(layout) {
     catch {
         // The engine has stopped; the widget stays where it was dropped until the page reloads.
     }
+}
+/** Keep a change made on this page, holding off the engine's older layouts until it is kept. */
+async function keepChange(layout) {
+    unsavedChangeCount += 1;
+    await saveLayout(layout);
+    unsavedChangeCount -= 1;
 }
 export function isEditingLayout() {
     return document.body.classList.contains(EDITING_CLASS);
@@ -273,8 +294,8 @@ function resetLayout() {
         opacity: currentOpacity,
         hidden: currentHidden,
     };
-    applyLayout(usualLayout);
-    void saveLayout(usualLayout);
+    showLayout(usualLayout);
+    void keepChange(usualLayout);
 }
 /**
  * Turn a widget off or on (layout slice L.5): off, it never shows over the game; in edit mode it
@@ -302,7 +323,7 @@ function toggleHidden(widget) {
         ? [...currentHidden, widget]
         : currentHidden.filter((hiddenWidget) => hiddenWidget !== widget);
     showOrHide(widget, isHidden);
-    void saveLayout(currentLayout());
+    void keepChange(currentLayout());
 }
 /** Return whether a point is on a widget's handle, its bottom right corner. */
 function isOnHandle(element, clientX, clientY) {
@@ -359,7 +380,7 @@ function makeMovable(widget, element) {
             // A resize that leaves the widget in its usual place keeps no offset for it, as before.
             currentOffsets =
                 isResizing && isUsualPlace ? otherOffsets : { ...otherOffsets, [widget]: settledOffset };
-            void saveLayout(currentLayout());
+            void keepChange(currentLayout());
         };
         element.addEventListener("pointermove", move);
         element.addEventListener("pointerup", drop);
@@ -374,8 +395,19 @@ function makeMovable(widget, element) {
         const scale = scaleOf((currentScales[widget] ?? USUAL_SCALE) + step);
         currentScales = withScale(widget, scale);
         sizeWidget(widget, scale);
-        window.clearTimeout(wheelSaveTimer);
-        wheelSaveTimer = window.setTimeout(() => void saveLayout(currentLayout()), WHEEL_SAVE_DELAY_MILLISECONDS);
+        // Unsaved from the wheel's first step until its size is kept, however many steps follow.
+        if (wheelSaveTimer === undefined) {
+            unsavedChangeCount += 1;
+        }
+        else {
+            window.clearTimeout(wheelSaveTimer);
+        }
+        wheelSaveTimer = window.setTimeout(() => {
+            wheelSaveTimer = undefined;
+            void saveLayout(currentLayout()).then(() => {
+                unsavedChangeCount -= 1;
+            });
+        }, WHEEL_SAVE_DELAY_MILLISECONDS);
     });
 }
 /** Make the widgets movable, add edit mode's notice, and let the macOS app turn edit mode on. */
