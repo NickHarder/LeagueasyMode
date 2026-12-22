@@ -296,3 +296,39 @@ async def test_a_lead_that_reads_even_is_colored_even(tmp_path: Path) -> None:
             "enemy",
             "even",
         ]
+
+
+async def test_a_countdown_does_not_run_ahead_while_the_games_clock_stands_still(
+    tmp_path: Path,
+) -> None:
+    # The review of 2026-12-22, W11: the engine sends a state only when it changed, so a game
+    # whose clock stands still sends none, and every countdown ran two seconds ahead and then
+    # stepped back with the next state.
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        dragon_time = page.locator("#dragon-time")
+        # The dragon is 100.4 seconds away: "1:41".
+        await push_state(page, quiet_state(600.0))
+        await expect(dragon_time).to_have_text("1:41")
+        await page.wait_for_timeout(2500)
+        await expect(dragon_time).to_have_text("1:41")
+        # The same clock again, as when a setting changes during a pause: still held.
+        await push_state(page, quiet_state(600.0, CLICK_TO_MARK))
+        await page.wait_for_timeout(1500)
+        await expect(dragon_time).to_have_text("1:41")
+
+
+async def test_a_countdown_ticks_between_two_states_of_a_running_game(tmp_path: Path) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        dragon_time = page.locator("#dragon-time")
+        # The dragon spawns at 11:39.7, 99.7 seconds after the first state.
+        dragon = quiet_state(599.3).dragon
+        await push_state(page, quiet_state(600.0).model_copy(update={"dragon": dragon}))
+        await expect(dragon_time).to_have_text("1:40")
+        await page.wait_for_timeout(500)
+        # Half a second on, as the engine sends them: 99.2 seconds away.
+        await push_state(page, quiet_state(600.5).model_copy(update={"dragon": dragon}))
+        # No state for a while, a slow answer from the game: the countdown goes on for as long
+        # as the last two states were apart, past 99.0, and no further.
+        await expect(dragon_time).to_have_text("1:39", timeout=2000)
+        await page.wait_for_timeout(1500)
+        await expect(dragon_time).to_have_text("1:39")

@@ -2,8 +2,10 @@
  * The overlay's widgets: listen to the engine's stream of states and draw them.
  *
  * The engine sends a state about twice a second. Between two, the countdown is moved on from the
- * time the last one arrived, so it ticks smoothly; it is never moved on by more than a couple of
- * seconds, so a paused or stalled game does not run its timers down.
+ * time the last one arrived, so it ticks smoothly. It is moved on only while the game's clock is
+ * seen to run, the last state's clock ahead of the one before, and by no more than those two were
+ * apart: the engine sends no state while the clock stands still, and a countdown that ran ahead
+ * then would step back with the next state.
  *
  * With no new state the engine sends a sign of life every two seconds. Five seconds without a
  * word from it, during a game, and the page dims its widgets: their timers stand still then, and
@@ -151,14 +153,30 @@ const OFF_SCREEN_CALLOUT_KINDS = new Set([
 function areDetailsShown(state) {
     return !state.preferences.details_on_hold || isDetailsKeyHeld || isEditingLayout();
 }
-/** Return the game's clock now, moved on from the last state by at most a couple of seconds. */
+/**
+ * Return how far the game's clock may be moved on from a new state: as long as it and the state
+ * before were apart, a couple of seconds at most, when the clock ran between the two; not at all
+ * when it stood still, or when there is no state before to tell.
+ */
+function longestExtrapolationSeconds(previous, gameTimeSeconds, receivedAtMilliseconds) {
+    const previousGameTimeSeconds = previous?.state.game_time_seconds ?? null;
+    if (previous === null ||
+        previousGameTimeSeconds === null ||
+        gameTimeSeconds === null ||
+        gameTimeSeconds <= previousGameTimeSeconds) {
+        return 0;
+    }
+    const secondsApart = (receivedAtMilliseconds - previous.receivedAtMilliseconds) / MILLISECONDS_PER_SECOND;
+    return Math.min(Math.max(secondsApart, 0), LONGEST_EXTRAPOLATION_SECONDS);
+}
+/** Return the game's clock now, moved on from the last state while the clock is seen to run. */
 function currentGameTimeSeconds(received, nowMilliseconds) {
     const reportedGameTimeSeconds = received.state.game_time_seconds;
     if (reportedGameTimeSeconds === null) {
         return null;
     }
     const elapsedSeconds = (nowMilliseconds - received.receivedAtMilliseconds) / MILLISECONDS_PER_SECOND;
-    return reportedGameTimeSeconds + Math.min(Math.max(elapsedSeconds, 0), LONGEST_EXTRAPOLATION_SECONDS);
+    return reportedGameTimeSeconds + Math.min(Math.max(elapsedSeconds, 0), received.longestExtrapolationSeconds);
 }
 /** Return a duration as minutes and seconds, rounded up: 61.2 seconds is "1:02". */
 export function formatCountdown(remainingSeconds) {
@@ -1331,7 +1349,11 @@ function listenToEngine() {
         }
         lastLeftOutProblem = null;
         const receivedAtMilliseconds = performance.now();
-        latestReceivedState = { state: parsedState.value, receivedAtMilliseconds };
+        latestReceivedState = {
+            state: parsedState.value,
+            receivedAtMilliseconds,
+            longestExtrapolationSeconds: longestExtrapolationSeconds(latestReceivedState, parsedState.value.game_time_seconds, receivedAtMilliseconds),
+        };
         engineHeardAtMilliseconds = receivedAtMilliseconds;
         applyLayout(parsedState.value.layout);
         render();
