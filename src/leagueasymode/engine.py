@@ -35,7 +35,12 @@ from leagueasymode.inference.objectives import (
     inhibitor_timers,
     objective_timers,
 )
-from leagueasymode.inference.players import numbers_window, player_cards, team_item_gold
+from leagueasymode.inference.players import (
+    numbers_window,
+    player_cards,
+    players_in_card_order,
+    team_item_gold,
+)
 from leagueasymode.inference.sightings import SightingTracker
 from leagueasymode.inference.structures import lane_structures
 from leagueasymode.inference.wards import WardTracker
@@ -308,14 +313,14 @@ def _locations_by_key(
 
     Args:
         snapshot: The game's state.
-        cards: Every player's card, in the scoreboard's order (`player_cards`).
+        cards: Every player's card, as `player_cards` lists them.
 
     Returns:
         The positions; a player without one is left out.
     """
     return {
         player_key(player): card.location
-        for player, card in zip(snapshot.players, cards, strict=True)
+        for player, card in zip(players_in_card_order(snapshot), cards, strict=True)
         if card.location is not None
     }
 

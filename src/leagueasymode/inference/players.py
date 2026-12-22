@@ -40,6 +40,23 @@ from leagueasymode.patch_data import ItemCatalog
 from leagueasymode.player_intel import PlayerRecords
 
 
+def players_in_card_order(snapshot: GameSnapshot) -> list[ScoreboardPlayer]:
+    """Return the players as their cards list them: your team first, each in scoreboard order.
+
+    The scoreboard lists Order first, whichever team is yours.
+
+    Args:
+        snapshot: The game's state.
+
+    Returns:
+        Every player, the first for the first card.
+    """
+    ally_team = snapshot.ally_team()
+    allies = [player for player in snapshot.players if player.team == ally_team]
+    enemies = [player for player in snapshot.players if player.team != ally_team]
+    return [*allies, *enemies]
+
+
 def player_cards(
     snapshot: GameSnapshot,
     item_catalog: ItemCatalog | None = None,
@@ -56,7 +73,7 @@ def player_cards(
     build_rules: BuildRules = BUILD_RULES,
     friend_riot_ids: frozenset[str] = frozenset(),
 ) -> list[PlayerCard]:
-    """Return a card for every player, the player's own team first, each team in scoreboard order.
+    """Return a card for every player, in the order of `players_in_card_order`.
 
     Args:
         snapshot: The game's state.
@@ -81,10 +98,10 @@ def player_cards(
     """
     ally_team = snapshot.ally_team()
     game_time_seconds = snapshot.game_data.game_time_seconds
-    role_guesses = assign_roles(snapshot)
-    indexed_players = list(enumerate(snapshot.players))
-    allies = [(index, player) for index, player in indexed_players if player.team == ally_team]
-    enemies = [(index, player) for index, player in indexed_players if player.team != ally_team]
+    role_guesses = {
+        player_key(player): role_guess
+        for player, role_guess in zip(snapshot.players, assign_roles(snapshot), strict=True)
+    }
     # The order a mark counts enemies in, so that a click and a shortcut name the same enemy.
     enemy_slots = {
         player_key(enemy): slot
@@ -97,15 +114,15 @@ def player_cards(
             is_you=snapshot.is_active_player(player),
             is_friend=_riot_id_key(player) in friend_riot_ids,
             position=player.position,
-            role=role_guesses[index].role,
-            role_confidence=role_guesses[index].confidence,
+            role=role_guesses[player_key(player)].role,
+            role_confidence=role_guesses[player_key(player)].confidence,
             level=player.level,
             is_dead=player.is_dead,
             respawns_at_game_time_seconds=_respawns_at_seconds(player, game_time_seconds),
             item_gold=_item_gold(player, item_catalog),
             finished_item_names=_finished_item_names(player, item_catalog),
             combat_stats=combat_stats_of(snapshot, player, patch_stats),
-            intel=_intel(player, role_guesses[index], player_records, intel_rules),
+            intel=_intel(player, role_guesses[player_key(player)], player_records, intel_rules),
             gold=gold_estimates.get(player_key(player)) if gold_estimates is not None else None,
             level_estimate=(
                 level_estimates.get(player_key(player)) if level_estimates is not None else None
@@ -129,14 +146,14 @@ def player_cards(
             location=_location(
                 snapshot,
                 player,
-                role_guesses[index].role,
+                role_guesses[player_key(player)].role,
                 patch_stats,
                 position_clues,
                 player_records=player_records,
                 rules=position_rules,
             ),
         )
-        for index, player in [*allies, *enemies]
+        for player in players_in_card_order(snapshot)
     ]
     return [
         card.model_copy(update={"is_roaming": is_roaming(card.role, card.location, position_rules)})
