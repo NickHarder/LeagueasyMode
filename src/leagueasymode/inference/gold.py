@@ -30,7 +30,13 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from leagueasymode.game_state import GameEvent, GameSnapshot, ScoreboardItem, ScoreboardPlayer
+from leagueasymode.game_state import (
+    SMITE_SPELL_ID,
+    GameEvent,
+    GameSnapshot,
+    ScoreboardItem,
+    ScoreboardPlayer,
+)
 from leagueasymode.inference.objectives import BARON_KILL_EVENT, INHIBITOR_KILLED_EVENT
 from leagueasymode.inference.structure_names import read_inhibitor_name, read_turret_name
 from leagueasymode.overlay_state import GoldEstimate, PlayerCard, TeamGold
@@ -44,7 +50,6 @@ type GoldRates = tuple[tuple[float, float], ...]
 
 CHAMPION_KILL_EVENT: Final = "ChampionKill"
 TURRET_KILLED_EVENT: Final = "TurretKilled"
-SMITE_SPELL_ID: Final = "SummonerSmite"
 OTHER_TEAM: Final = {"ORDER": "CHAOS", "CHAOS": "ORDER"}
 # The support item's quest: World Atlas, Runic Compass, then Bounty of Worlds and the item it
 # becomes, by their ids of the 2024 season. An item built from Bounty of Worlds is the last stage
@@ -263,6 +268,9 @@ def player_key(player: ScoreboardPlayer) -> PlayerKey:
 def creep_kind_of(player: ScoreboardPlayer) -> CreepKind:
     """Return which creeps pay a player: the jungle's for one with Smite, the lane's otherwise.
 
+    Smite is Smite under every name the game gives it as the jungle pet evolves, so a jungler
+    stays one for the whole game.
+
     Args:
         player: The player.
 
@@ -270,7 +278,7 @@ def creep_kind_of(player: ScoreboardPlayer) -> CreepKind:
         "jungle" or "lane".
     """
     spells = player.summoner_spells
-    has_smite = SMITE_SPELL_ID in {spells.first.spell_id(), spells.second.spell_id()}
+    has_smite = SMITE_SPELL_ID in {spells.first.base_spell_id(), spells.second.base_spell_id()}
     return "jungle" if has_smite else "lane"
 
 

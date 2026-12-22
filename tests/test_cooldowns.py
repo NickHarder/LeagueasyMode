@@ -56,6 +56,25 @@ def test_the_other_summoner_spell_is_the_one_that_is_not_flash() -> None:
     assert timer.ready_at_game_time_seconds == pytest.approx(780.0)
 
 
+def test_an_upgraded_teleport_or_smite_can_be_marked_by_its_base_spells_cooldown() -> None:
+    # The patch's files in the repository know "SummonerTeleport" and "SummonerSmite" only; the
+    # game renames both in play (recorded: "S12_SummonerTeleportUpgrade" from 8:02,
+    # "S5_SummonerSmitePlayerGanker" from 4:29, "SummonerSmiteAvatarOffensive" from 9:06).
+    patch_stats = fixture_patch_stats()
+    for upgraded_spell_id, base_spell_id, label in (
+        ("S12_SummonerTeleportUpgrade", "SummonerTeleport", "TP"),
+        ("S5_SummonerSmitePlayerGanker", "SummonerSmite", "SMT"),
+        ("SummonerSmiteAvatarOffensive", "SummonerSmite", "SMT"),
+    ):
+        upgraded_zed = dataclasses.replace(ZED, summoner_spells=("Flash", upgraded_spell_id))
+        timer = marked_cooldown(snapshot_with(upgraded_zed), MIDDLE_SLOT, "summoner", patch_stats)
+        base_cooldown_seconds = patch_stats.summoner_spell_cooldown(base_spell_id)
+        assert timer is not None
+        assert base_cooldown_seconds is not None
+        assert timer.label == label
+        assert timer.ready_at_game_time_seconds == pytest.approx(600.0 + base_cooldown_seconds)
+
+
 def test_the_ultimates_cooldown_goes_by_its_rank_from_the_level() -> None:
     patch_stats = fixture_patch_stats()
     for level, cooldown_seconds in ((6, 120.0), (11, 100.0), (16, 80.0), (3, 120.0)):

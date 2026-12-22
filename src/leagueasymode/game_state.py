@@ -16,6 +16,14 @@ RIOT_ID_SEPARATOR: Final = "#"
 RAW_SUMMONER_SPELL_PATTERN: Final = re.compile(
     r"^GeneratedTip_SummonerSpell_(?P<spell_id>\w+?)_DisplayName$"
 )
+# The game renames two summoner spells in play, and a renamed one is still its base spell: Smite
+# when the jungle pet evolves ("S5_SummonerSmitePlayerGanker", then "SummonerSmiteAvatarOffensive",
+# "...Defensive" or "...Utility") and Teleport when it is upgraded ("S12_SummonerTeleportUpgrade").
+# Those five are every variant the recorded games hold; an id that contains the base spell's id is
+# a variant of it, so that a new one is read too.
+SMITE_SPELL_ID: Final = "SummonerSmite"
+TELEPORT_SPELL_ID: Final = "SummonerTeleport"
+RENAMED_BASE_SPELL_IDS: Final = (SMITE_SPELL_ID, TELEPORT_SPELL_ID)
 # The game's raw name of a champion is this prefix and the champion's alias.
 RAW_CHAMPION_NAME_PREFIX: Final = "game_character_displayname_"
 
@@ -75,6 +83,23 @@ class SummonerSpell(RiotPayloadModel):
         """
         id_match = RAW_SUMMONER_SPELL_PATTERN.match(self.raw_display_name)
         return id_match.group("spell_id") if id_match else ""
+
+    def base_spell_id(self) -> str:
+        """Return the id of the spell this one is, whatever the game renamed it to in play.
+
+        Returns:
+            "SummonerSmite" for every Smite and "SummonerTeleport" for every Teleport; any other
+            spell's own id.
+        """
+        own_spell_id = self.spell_id()
+        return next(
+            (
+                base_spell_id
+                for base_spell_id in RENAMED_BASE_SPELL_IDS
+                if base_spell_id in own_spell_id
+            ),
+            own_spell_id,
+        )
 
 
 class SummonerSpells(RiotPayloadModel):

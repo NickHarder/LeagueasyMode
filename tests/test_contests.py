@@ -142,6 +142,32 @@ def test_the_overlay_weighs_each_monster_up_or_soon() -> None:
     assert compute_overlay_state(all_game_data(1230.0, events, players)).contests == []
 
 
+def test_an_ally_with_an_evolved_smite_still_brings_smite() -> None:
+    # The jungler's Smite is renamed when the pet evolves; the kill is as fast as with Smite.
+    def baron_kill_seconds(smite_spell_name: str) -> float:
+        players = tuple(
+            dataclasses.replace(
+                seed,
+                level=11,
+                summoner_spells=("Flash", smite_spell_name)
+                if seed.champion_name == "LeeSin"
+                else seed.summoner_spells,
+            )
+            for seed in DEFAULT_PLAYERS
+        )
+        state = compute_overlay_state(
+            all_game_data(1230.0, [game_start_event()], players),
+            patch_stats=fixture_patch_stats(),
+            clue_tracker=ClueTracker(),
+        )
+        return next(
+            contest.kill_seconds for contest in state.contests if contest.objective == "baron"
+        )
+
+    assert baron_kill_seconds("SummonerSmiteAvatarUtility") == baron_kill_seconds("Smite")
+    assert baron_kill_seconds("Ignite") > baron_kill_seconds("Smite")
+
+
 def test_a_monster_spawning_later_is_not_weighed_yet() -> None:
     state = compute_overlay_state(all_game_data(200.0), patch_stats=fixture_patch_stats())
     assert state.contests == []
