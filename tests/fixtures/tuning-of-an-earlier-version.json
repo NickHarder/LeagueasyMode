@@ -1,0 +1,267 @@
+{
+  "callouts": {
+    "shown_seconds": 6.0,
+    "level_soon_seconds": 20.0,
+    "level_soon_max_band_seconds": 20.0,
+    "item_soon_chance": 0.75,
+    "missing_unseen_seconds": 20.0,
+    "missing_away_chance": 0.5,
+    "missing_reach_seconds": 20.0,
+    "missing_gap_seconds": 30.0,
+    "objective_soon_seconds": 60.0,
+    "fight_quiet_seconds": 8.0,
+    "held_callout_seconds": 15.0,
+    "numbers_window_min_enemies": 2,
+    "scouting_until_seconds": 90.0,
+    "habit_min_share": 0.7,
+    "habit_min_games": 2,
+    "jungle_four_minutes_from_seconds": 165.0,
+    "jungle_four_minutes_until_seconds": 210.0
+  },
+  "suggestions": {
+    "shown_seconds": 6.0,
+    "objective_window_seconds": 30.0,
+    "shortest_usable_seconds": 20.0,
+    "jungler_objective_seconds": 60.0,
+    "fresh_buff_seconds": 120.0
+  },
+  "intel": {
+    "usual_position_min_games": 5,
+    "usual_position_min_share": 0.6,
+    "main_champion_min_games": 3,
+    "one_trick_min_games": 8,
+    "one_trick_min_share": 0.7
+  },
+  "lookups": {
+    "jungler_games_read": 5,
+    "fewest_jungle_games": 2,
+    "laner_games_read": 5
+  },
+  "jungle_path": {
+    "first_spawn_seconds": 90.0,
+    "scuttle_first_spawn_seconds": 210.0,
+    "buff_respawn_seconds": 300.0,
+    "camp_respawn_seconds": 135.0,
+    "scuttle_respawn_seconds": 150.0,
+    "clear_seconds": {
+      "blue_buff": 12.0,
+      "gromp": 10.0,
+      "wolves": 9.0,
+      "raptors": 9.0,
+      "red_buff": 12.0,
+      "krugs": 12.0,
+      "top_river_scuttle": 8.0,
+      "bot_river_scuttle": 8.0
+    },
+    "burst_gap_seconds": 6.0,
+    "slack_seconds": 6.0,
+    "waste_scale_seconds": 20.0,
+    "enemy_camp_share": 0.3,
+    "impossible_penalty": 5.0,
+    "start_prior_pseudo_games": 1.0,
+    "start_prior_until_seconds": 120.0,
+    "beam_width": 40,
+    "default_move_speed": 380.0
+  },
+  "positions": {
+    "moving_share": 0.8,
+    "four_minute_habit_from_seconds": 180.0,
+    "four_minute_habit_until_seconds": 300.0,
+    "seen_for_seconds": 3.0,
+    "roaming_chance": 0.5
+  },
+  "experience": {
+    "starts_at_seconds": 90.0,
+    "solo_rate": 8.5,
+    "duo_rate": 6.0,
+    "jungle_rate": 8.0,
+    "prior_rate_uncertainty": 0.3,
+    "measured_rate_uncertainty": 0.2,
+    "measured_rate_weight": 0.6,
+    "band_width_scale": 2.55
+  },
+  "dragon": {
+    "first_spawn_seconds": 300.0,
+    "respawn_seconds": 300.0,
+    "elder_respawn_seconds": 360.0,
+    "dragons_for_soul": 4
+  },
+  "backs": {
+    "starts_at_seconds": 90.0,
+    "respawn_shopping_seconds": 30.0,
+    "same_trip_seconds": 30.0,
+    "shopping_seconds": 5.0
+  },
+  "gold": {
+    "starting_gold": 500.0,
+    "passive_gold_rates": [
+      [
+        90.0,
+        2.1
+      ],
+      [
+        900.0,
+        2.3
+      ],
+      [
+        1500.0,
+        2.6
+      ]
+    ],
+    "lane_gold_per_creep": [
+      [
+        0.0,
+        18.5
+      ],
+      [
+        900.0,
+        20.1
+      ],
+      [
+        1500.0,
+        23.9
+      ]
+    ],
+    "jungle_gold_per_creep": [
+      [
+        0.0,
+        22.0
+      ]
+    ],
+    "base_bounty_gold": 300.0,
+    "base_bounty_last_flat_level": 6,
+    "base_bounty_gold_per_level": 10.0,
+    "bounty_gold_per_gold_earned": 0.3333333333333333,
+    "unapplied_bounty_gold": 100.0,
+    "max_bounty_gold": 700.0,
+    "assist_share": 0.5,
+    "turret_gold": [
+      [
+        "outer",
+        50.0,
+        250.0
+      ],
+      [
+        "inner",
+        25.0,
+        425.0
+      ],
+      [
+        "inhibitor",
+        25.0,
+        375.0
+      ],
+      [
+        "nexus",
+        0.0,
+        50.0
+      ]
+    ],
+    "inhibitor_gold": 50.0,
+    "baron_gold": 300.0,
+    "support_quest_stage_gold": [
+      400.0,
+      800.0
+    ],
+    "support_quest_starts_at_seconds": 90.0,
+    "support_quest_gold_per_second": 0.75,
+    "support_item_gold_per_second": 0.5,
+    "support_quest_item_gold": 400.0,
+    "leftover_mean_gold": 300.0,
+    "leftover_standard_deviation_gold": 175.0,
+    "shopping_trip_min_gold": 300.0,
+    "shopping_trip_end_seconds": 5.0,
+    "sale_loss_share": 0.3,
+    "creep_gold_uncertainty": 0.12,
+    "champion_gold_uncertainty": 0.25,
+    "objective_gold_uncertainty": 0.3,
+    "quest_gold_uncertainty": 0.3,
+    "unseen_gold_per_second": 0.15,
+    "unseen_gold_starts_at_seconds": 90.0,
+    "tuning_gold_per_weight": 1000.0,
+    "tuning_bounds": [
+      0.75,
+      1.33
+    ],
+    "band_width_scale": 1.7
+  },
+  "contests": {
+    "baron_health": 16300.0,
+    "baron_health_per_minute": 190.0,
+    "baron_armor": 34.0,
+    "baron_magic_resist": 32.0,
+    "elder_health": 11500.0,
+    "elder_health_per_minute": 290.0,
+    "elder_growth_from_minutes": 25.0,
+    "elder_armor": 34.0,
+    "elder_magic_resist": 32.0,
+    "drake_health": 3625.0,
+    "drake_health_per_level": 375.0,
+    "drake_lowest_level": 6.0,
+    "drake_highest_level": 18.0,
+    "drake_armor": 21.0,
+    "drake_magic_resist": 30.0,
+    "smite_damage": 600.0,
+    "upgraded_smite_damage": 1000.0,
+    "smite_upgraded_from_seconds": 720.0,
+    "weighed_before_spawn_seconds": 30.0
+  },
+  "build_path": {
+    "component_weight": 3.0,
+    "history_weight": 2.0,
+    "class_weight": 1.0,
+    "main_class_share": 0.7,
+    "other_champion_history_share": 0.5,
+    "sharpness": 3.0
+  },
+  "you": {
+    "holding_gold_threshold": 1300.0,
+    "creep_pace_from_seconds": 180.0,
+    "lane_opponent_until_seconds": 600.0,
+    "gold_per_armor": 20.0,
+    "gold_per_magic_resist": 18.0,
+    "gold_per_health": 2.6666666666666665
+  },
+  "roast": {
+    "lanes": {
+      "won_gold": 500,
+      "gap_gold": 1500
+    },
+    "verdict": {
+      "smurf_kills": 10,
+      "smurf_distinct_victims": 4,
+      "guilty_held_lanes": 3,
+      "team_diff_lost_lanes": 2
+    },
+    "moments": {
+      "solo_death_counts": [
+        2,
+        3
+      ],
+      "before_objective_seconds": 60.0,
+      "creep_behind_at_ten": 20,
+      "creep_behind_at_fourteen": 30,
+      "opponent_kills_without_reply": 3,
+      "shown_seconds": 8.0
+    },
+    "team_calls": {
+      "least_gap_seconds": 60.0,
+      "fight_quiet_seconds": 8.0,
+      "objective_soon_from_seconds": 60.0,
+      "objective_soon_until_seconds": 90.0,
+      "enemies_down_count": 2,
+      "enemies_down_seconds": 20.0,
+      "enemies_down_allies_alive": 3,
+      "fight_lost_allies_dead": 3,
+      "death_streak_deaths": 3,
+      "death_streak_seconds": 240.0,
+      "behind_gold": 2000,
+      "winnable_chance": 0.35,
+      "shown_seconds": 8.0
+    },
+    "chat_line_max_characters": 140
+  },
+  "polling": {
+    "unanswered_polls_before_no_game": 6
+  }
+}

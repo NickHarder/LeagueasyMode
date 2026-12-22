@@ -18,10 +18,24 @@ from leagueasymode.inference.intel import IntelRules
 from leagueasymode.inference.objectives import DragonRules
 from leagueasymode.player_intel import GamePlayerRecord, PlayerRecord, recent_games_of
 from leagueasymode.scoring import read_recorded_game
-from leagueasymode.tuning import Tuning, changed_values, load_tuning, note_tuning, write_tuning
+from leagueasymode.tuning import (
+    Tuning,
+    changed_values,
+    load_tuning,
+    note_tuning,
+    read_tuning_file,
+    write_tuning,
+)
 from recorded_games import players_at, write_scored_recording
 from test_engine_gaps import ScriptedGame, engine_on
 from test_player_intel import ZED, zed_history
+
+# Every value as `leagueasymode tuning --write` wrote it at `eeb66cb`, the last published version
+# whose gold and experience were estimated in another way: a file an owner may still have. When a
+# default changes, or a name goes, the tests that read it ask for the value it had there.
+WHOLE_FILE_OF_AN_EARLIER_VERSION: Final = (
+    Path(__file__).parent / "fixtures" / "tuning-of-an-earlier-version.json"
+)
 
 
 def test_without_a_file_the_tuning_is_the_hand_set_values(tmp_path: Path) -> None:
@@ -82,6 +96,47 @@ def test_the_written_file_holds_every_value_and_reads_back_the_same(tmp_path: Pa
     assert load_tuning(tuning_path) == (Tuning(), None)
 
 
+def test_a_whole_file_of_an_earlier_version_changes_nothing_by_itself() -> None:
+    # Its names that are gone, and the defaults it holds that were repaired since, are nobody's
+    # edits: they neither cost the file its edits nor bring the old numbers back.
+    tuning_file = read_tuning_file(WHOLE_FILE_OF_AN_EARLIER_VERSION)
+    assert tuning_file.problem is None
+    assert tuning_file.tuning == Tuning()
+    assert "gold.unseen_gold_per_second" in tuning_file.passed_over
+    assert "gold.leftover_mean_gold" in tuning_file.passed_over
+    assert "callouts.shown_seconds" not in tuning_file.passed_over
+
+
+def test_what_was_edited_in_a_file_of_an_earlier_version_still_counts(tmp_path: Path) -> None:
+    file_content = json.loads(WHOLE_FILE_OF_AN_EARLIER_VERSION.read_text())
+    file_content["callouts"]["shown_seconds"] = 12.0
+    file_content["gold"]["leftover_mean_gold"] = 250.0
+    tuning_path = tmp_path / "tuning.json"
+    tuning_path.write_text(json.dumps(file_content))
+    tuning, problem = load_tuning(tuning_path)
+    assert problem is None
+    assert tuning.callouts.shown_seconds == 12.0
+    assert tuning.gold.leftover_mean_gold == 250.0
+    assert changed_values(tuning) == ["callouts.shown_seconds", "gold.leftover_mean_gold"]
+
+
+def test_a_value_set_back_to_an_earlier_default_counts(tmp_path: Path) -> None:
+    # Only a file with names that are gone was written by an earlier version.
+    tuning_path = tmp_path / "tuning.json"
+    tuning_path.write_text('{"gold": {"leftover_mean_gold": 300.0}}')
+    tuning_file = read_tuning_file(tuning_path)
+    assert tuning_file.tuning.gold.leftover_mean_gold == 300.0
+    assert tuning_file.passed_over == ()
+
+
+def test_a_misspelled_name_beside_a_name_that_is_gone_is_still_a_problem(tmp_path: Path) -> None:
+    tuning_path = tmp_path / "tuning.json"
+    tuning_path.write_text(
+        '{"gold": {"unseen_gold_per_second": 0.5}, "callouts": {"habit_min_shar": 0.8}}'
+    )
+    assert load_tuning(tuning_path) == (Tuning(), "callouts.habit_min_shar: extra_forbidden")
+
+
 def test_the_engine_shows_what_the_tuning_says() -> None:
     records = {
         ("CHAOS", "zed"): GamePlayerRecord(
@@ -129,6 +184,25 @@ def test_the_status_page_says_what_the_tuning_changed(tmp_path: Path) -> None:
         "~/tuning.json could not be read (callouts.habit_min_shar: extra_forbidden); the "
         "hand-set values stand",
     )
+    passed_over = ("gold.tuning_bounds", "gold.leftover_mean_gold")
+    note_tuning(board, tuning_path, Tuning(), None, passed_over)
+    assert _part(board, "tuning") == (
+        "ok",
+        "Hand-set values; none changed in ~/tuning.json; passed over, as an earlier version's: "
+        "gold.tuning_bounds, gold.leftover_mean_gold",
+    )
+
+
+def test_the_tuning_command_names_what_it_passed_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tuning_path = tmp_path / "tuning.json"
+    tuning_path.write_text('{"gold": {"tuning_bounds": [0.75, 1.35]}}')
+    monkeypatch.setenv("LEAGUEASYMODE_TUNING", str(tuning_path))
+    assert main(["tuning"]) == 0
+    printed = capsys.readouterr()
+    assert json.loads(printed.out) == json.loads(Tuning().model_dump_json())
+    assert "passed over, as an earlier version's: gold.tuning_bounds" in printed.err
 
 
 def test_the_tuning_command_writes_every_value_once(

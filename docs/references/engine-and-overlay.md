@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T18:37:28Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T19:18:07Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -437,7 +437,10 @@ every value the engine would use, and `uv run leagueasymode tuning --write` writ
 file, to edit, when there is none yet; it never writes over one. The engine reads the file when
 it starts: after an edit, quit the app and open it again. A file that cannot be read (a name
 misspelled, a value of the wrong kind, not JSON) changes nothing, and the status page's "Tuning"
-says where it went wrong; otherwise it names each value the file changed. The scoring after a
+says where it went wrong; otherwise it names each value the file changed. A file an earlier version
+wrote whole keeps its edits: the names that are gone since, and the defaults repaired since that
+nobody edited there, are passed over, and "Tuning" names them (19 names and 13 defaults, when gold
+and experience came to be estimated in another way on 2026-12-22). The scoring after a
 game uses the same values as the engine, so the accuracy history says how a change did.[^tuning]
 
 # Status, and the report after a test
