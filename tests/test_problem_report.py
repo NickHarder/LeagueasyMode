@@ -6,6 +6,7 @@ import itertools
 import json
 import logging
 import lzma
+import traceback
 from pathlib import Path
 from typing import Final
 
@@ -179,6 +180,42 @@ def test_the_last_runs_log_holds_no_name_this_run_does_not_know(tmp_path: Path) 
         f"{own_line} [left out: may hold a name]",
         f"{own_line} stopped",
     ]
+
+
+def test_errors_that_came_together_keep_their_kinds_and_none_of_their_messages(
+    tmp_path: Path,
+) -> None:
+    # What a group of tasks raises is a group of errors, which Python draws inside a frame.
+    name = "Past Rival"
+    message_of_three_lines = f"{name}\nPast\n  {name}"
+    raised_errors: list[Exception] = [KeyError(name)]
+    try:
+        raise ValueError(message_of_three_lines)
+    except ValueError as error:
+        raised_errors.append(error)
+    try:
+        inner_group = ExceptionGroup(f"of {name}", raised_errors)
+        raise ExceptionGroup(f"for {name}", [OSError(name), inner_group])
+    except ExceptionGroup as group:
+        drawn_group = "".join(traceback.format_exception(group))
+    assert drawn_group.count("Past") == 7
+    own_line = "2026-10-28 21:39:00,120 INFO"
+    previous_log = previous_log_of_a_report(
+        tmp_path,
+        f"{own_line} an error\n{drawn_group}{own_line} marked LeBlanc's Flash\n",
+        identities=set(),
+    )
+    assert "Past" not in previous_log
+    assert "Rival" not in previous_log
+    kept_lines = previous_log.splitlines()
+    assert "  + Exception Group Traceback (most recent call last):" in kept_lines
+    assert "  | ExceptionGroup: [left out: may hold a name]" in kept_lines
+    assert "    | OSError: [left out: may hold a name]" in kept_lines
+    assert "      | KeyError: [left out: may hold a name]" in kept_lines
+    assert "      | ValueError: [left out: may hold a name]" in kept_lines
+    assert "    +---------------- 2 ----------------" in kept_lines
+    assert sum("test_problem_report.py" in line for line in kept_lines) == 2
+    assert kept_lines[-1] == f"{own_line} marked LeBlanc's Flash"
 
 
 def test_a_last_runs_log_cut_in_the_middle_of_an_errors_message_holds_none_of_it(

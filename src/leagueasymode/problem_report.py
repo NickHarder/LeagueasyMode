@@ -59,6 +59,13 @@ BETWEEN_TRACEBACKS: Final = frozenset(
         "During handling of the above exception, another exception occurred:",
     }
 )
+# How Python draws a group of errors: its first line, the frame its lines stand in, and the rule
+# before each error of the group and after the last.
+GROUP_START_PATTERN: Final = re.compile(
+    r" *[+|] Exception Group Traceback \(most recent call last\):"
+)
+GROUP_FRAME_PATTERN: Final = re.compile(r"( *\| ?)(.*)")
+GROUP_RULE_PATTERN: Final = re.compile(r" *\+(?:(?:-\+)?-{16} (?:\d+|\.\.\.) -{16}|-{36})")
 NAME_FIELDS: Final = ("summonerName", "riotId", "riotIdGameName")
 RIOT_ID_SEPARATOR: Final = "#"
 
@@ -140,7 +147,8 @@ def without_possible_names(log_text: str) -> str:
     """Return a log without what may hold a player's name, for a run whose names are not known.
 
     What stays is the engine's own words, which name no player: the lines it logs, and of an error
-    its kind and the code it passed through. An error's message goes, whole. In any other line,
+    its kind and the code it passed through. An error's message goes, whole, also that of an error
+    in a group, which Python draws inside a frame. In any other line,
     such as one of `uv`'s or a traceback's note, what is from the first quote on goes, since a value
     is written in quotes. A line that still holds a "#" may hold a Riot ID, and goes.
 
@@ -153,23 +161,36 @@ def without_possible_names(log_text: str) -> str:
     kept_lines: list[str] = []
     is_in_code = False
     is_in_message = False
-    for line in log_text.splitlines():
-        logged_start = LOGGED_LINE_PATTERN.match(line)
-        if logged_start is not None or line == TRACEBACK_START:
-            is_in_code = line == TRACEBACK_START
+    is_in_group = False
+    for whole_line in log_text.splitlines():
+        logged_start = LOGGED_LINE_PATTERN.match(whole_line)
+        if logged_start is not None:
+            is_in_code = is_in_message = is_in_group = False
+            kept_lines.append(
+                f"{logged_start.group()}{LEFT_OUT}" if "#" in whole_line else whole_line
+            )
+            continue
+        framed_line = GROUP_FRAME_PATTERN.fullmatch(whole_line) if is_in_group else None
+        frame, line = framed_line.groups() if framed_line is not None else ("", whole_line)
+        if GROUP_START_PATTERN.fullmatch(whole_line):
+            is_in_code = is_in_group = True
             is_in_message = False
-            start = logged_start.group() if logged_start is not None else ""
-            kept_lines.append(f"{start}{LEFT_OUT}" if "#" in line else line)
+            kept_lines.append(whole_line)
+        elif line == TRACEBACK_START or (is_in_group and GROUP_RULE_PATTERN.fullmatch(line)):
+            # Under a rule an error with no code of its own follows at once.
+            is_in_code = True
+            is_in_message = False
+            kept_lines.append(whole_line)
         elif is_in_code and line.startswith(" "):
-            kept_lines.append(line)
+            kept_lines.append(whole_line)
         elif is_in_code:
             is_in_code = False
             is_in_message = True
-            kept_lines.append(_error_kind(line))
+            kept_lines.append(f"{frame}{_error_kind(line)}")
         elif not is_in_message:
-            kept_lines.append(_before_a_value(line))
+            kept_lines.append(_before_a_value(whole_line))
         elif line in BETWEEN_TRACEBACKS:
-            kept_lines.append(line)
+            kept_lines.append(whole_line)
     return "".join(f"{line}\n" for line in kept_lines)
 
 
