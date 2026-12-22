@@ -289,6 +289,43 @@ async def test_a_client_that_fails_over_older_games_is_let_be_after_five(tmp_pat
         assert [asked_count(client, game) for game in older_games] == [2] * 3 + [1] * 9
 
 
+async def test_older_games_that_fail_do_not_hold_up_a_listed_one_asked_for_again(
+    tmp_path: Path,
+) -> None:
+    client = StandInLeagueClient([], window_game_count=WINDOW)
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        older_games = await machine_with_older_games(machine, client, 12)
+        [newest, *others] = client.games[:WINDOW]
+        client.failing_paths = {
+            timeline_path_of(newest),
+            *(details_path_of(game) for game in older_games),
+        }
+        await catch_up_once(machine, client)
+        assert machine.kept_names() == names_of(others)
+        client.failing_paths.discard(timeline_path_of(newest))
+        # Seven older games were not asked for yet, and it was: it comes first all the same.
+        client.asked_paths.clear()
+        await catch_up_once(machine, client)
+        assert machine.kept_names() == names_of([newest, *others])
+    asked_games = [path for path in client.asked_paths if "/v1/games/" in path]
+    assert asked_games == [
+        details_path_of(newest),
+        *(details_path_of(game) for game in older_games[5:10]),
+    ]
+
+
+async def test_listed_games_that_are_refused_do_not_hold_up_the_older_ones(tmp_path: Path) -> None:
+    client = StandInLeagueClient([], window_game_count=WINDOW)
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        older_games = await machine_with_older_games(machine, client, 3)
+        # The client lists them, and gives none: they are asked for each time, without end.
+        listed_games = client.games[:WINDOW]
+        client.answers_instead = {details_path_of(game): None for game in listed_games}
+        await catch_up_once(machine, client)
+        assert machine.kept_names() == names_of(older_games)
+        assert sum(asked_count(client, game) for game in listed_games) == 5
+
+
 async def test_without_a_puuid_no_game_is_asked_for_by_an_id_known_before(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

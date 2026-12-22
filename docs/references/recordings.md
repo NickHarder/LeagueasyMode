@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T20:32:06Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T21:02:41Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -270,10 +270,14 @@ overlay, was never late by more than 3 ms for it. The owner's lists in those rec
 since the first recording, 25 of them never recorded, from 2026-10-28 to 2026-11-14.
 
 How far back the client answers by id is not known, so such a game is given up once it has not come
-five times, whatever the reason: some two hours of the same client running, or five starts of it. The
-tries are counted in `catch-up.json` and so over any number of starts, apart from those made while
-the game was listed, so that one refused often then has all five to come. Fewer could lose a game to
-one bad evening of Riot's servers; asking without end would leave the status page waiting for good.
+five times, whatever the reason. If the client says each time that it has no such game (a 404), that
+takes some two hours of the same client running, however many the games. With any other answer, or
+none, a catch-up stops after five of them, so it takes about one catch-up for each game, an hour
+apart at most: some 18 hours for 21 games. Which of the two the client gives is not known. Each start
+of the client or of the app is a catch-up too, so five starts can use the five tries up. The tries
+are counted in `catch-up.json` and so over any number of starts, apart from those made while the game
+was listed, so that one refused often then has all five to come. Fewer could lose a game to one bad
+evening of Riot's servers; asking without end would leave the status page waiting for good.
 `MOST_TRIES_BY_ID` in the code changes it. Giving up is in the engine's log and not on the status
 page, whose line stays true: it says how many games were fetched, and how far back the client's list
 goes.
@@ -291,11 +295,13 @@ games since the first recording here are fetched and sent too, wherever they wer
 nothing in a copy sent or on the status page says that they are of another account.
 
 **How gently.** One question at a time, at least a second apart: one for each 20 games of the list,
-two for each missed game, the latest game first. What the client does not give is left for a later
-try, after 10 minutes (a minute when it gave no list at all), then twice as long each time, up to an
-hour; a game that did not come is asked for after those that did not less often. After five games in
-a row whose answer does not come it stops asking for that time; a 404 for a game asked for by its id
-alone does not count there, for the client answers, and only the game is gone. A game is kept without
+two for each missed game, those the client lists before the older ones, and of each the latest
+first. What the client does not give is left for a later try, after 10 minutes (a minute when it gave
+no list at all), then twice as long each time, up to an hour; a game that did not come is asked for
+after those that did not less often. After five listed games in a row whose answer does not come it
+asks for no more of these that time, and likewise for the older ones, so that neither kind holds up
+the other; a 404 for a game asked for by its id alone does not count there, for the client answers,
+and only the game is gone. A game is kept without
 its timeline once the client has said twice that it has none, or has not given it five times in all:
 an answer too late, an error of the client's own and a connection broken off do not say that there
 is none.

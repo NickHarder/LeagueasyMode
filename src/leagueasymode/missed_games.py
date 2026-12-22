@@ -115,7 +115,8 @@ HISTORY_PAGE_PATH_TEMPLATE: Final = (
 GAMES_A_PAGE: Final = 20
 # A catch-up fetches no more games than this; the others wait for the next.
 MOST_GAMES_AT_ONCE: Final = 200
-# A client that gives no details of this many games in a row is asked for no more this time.
+# A client that gives no details of this many games in a row is asked for no more of them this
+# time: the games it lists, and those known by their ids alone, each have their own five.
 MOST_REFUSALS_IN_A_ROW: Final = 5
 # What the client answers when it does not have what it is asked for: that there is none, or
 # something else. After a timeout or an error of the client's own it may still have it.
@@ -127,7 +128,9 @@ REFUSALS_OF_A_TIMELINE: Final = 2
 MOST_TRIES_FOR_A_TIMELINE: Final = 5
 # A game the client's list does not hold is asked for by its id, and no more once it has not come
 # this often, for whatever reason: how far back the client answers by id is not known. As with a
-# timeline, the fifth try is some two hours after the first while the same client runs.
+# timeline, the fifth try is some two hours after the first while the same client runs, if it says
+# each time that it has no such game. After any other answer five such games end the catch-up, so
+# that many of them take longer: about a catch-up for each.
 MOST_TRIES_BY_ID: Final = 5
 # Put after a game's name in the catch-up log for the tries made while the list did not hold it.
 # They are counted apart, so that a game refused often while it was listed has all five to come.
@@ -562,8 +565,9 @@ class _CatchUp:
     since: datetime.datetime
     # The names of the games fetched before, by this start of the app or an earlier one.
     fetched_before: frozenset[str]
-    # The games to fetch now; None until the match history has been read.
-    to_fetch_count: int | None = None
+    # Whether the match history has been read, which says how many games there are to fetch now.
+    is_history_read: bool = False
+    to_fetch_count: int = 0
     fetched_count: int = 0
     # The earliest game the client listed, when its list ended later than `since`.
     earliest_listed_at: datetime.datetime | None = None
@@ -731,6 +735,30 @@ class MissedGamesFetcher:
         games_to_fetch = _in_the_order_to_ask(still_asked_for, catch_up_log)[:MOST_GAMES_AT_ONCE]
         catch_up.is_capped = len(still_asked_for) > len(games_to_fetch)
         catch_up.to_fetch_count = len(games_to_fetch)
+        catch_up.is_history_read = True
+        # Apart, so that neither those the client lists and does not give, which are asked for
+        # without end, nor the older ones it fails over keep the others from being asked for.
+        for is_listed in (True, False):
+            games_of_a_kind = [game for game in games_to_fetch if game.is_listed == is_listed]
+            await self._fetch_in_turn(catch_up, questions, games_of_a_kind)
+        is_all_there = not (catch_up.is_capped or catch_up.is_page_missing or catch_up.unread_count)
+        is_all_fetched = catch_up.fetched_count == catch_up.to_fetch_count
+        return _End.FINISHED if is_all_there and is_all_fetched else _End.INCOMPLETE
+
+    async def _fetch_in_turn(
+        self, catch_up: _CatchUp, questions: _Questions, games_to_fetch: Sequence[_GameToFetch]
+    ) -> None:
+        """Fetch some missed games, one after the other, until too many in a row do not come.
+
+        Args:
+            catch_up: Told how many came, and how many are asked for no more.
+            questions: Asks the client.
+            games_to_fetch: The games, in the order to ask for them.
+
+        Raises:
+            _CutShortError: Nothing more can be asked now.
+            OSError: What was fetched could not be written.
+        """
         refused_in_a_row = 0
         for game_to_fetch in games_to_fetch:
             self._note(
@@ -765,10 +793,7 @@ class MissedGamesFetcher:
                 continue
             refused_in_a_row += 1
             if refused_in_a_row >= MOST_REFUSALS_IN_A_ROW:
-                break
-        is_all_there = not (catch_up.is_capped or catch_up.is_page_missing or catch_up.unread_count)
-        is_all_fetched = catch_up.fetched_count == catch_up.to_fetch_count
-        return _End.FINISHED if is_all_there and is_all_fetched else _End.INCOMPLETE
+                return
 
     async def _own_puuid(self, questions: _Questions) -> str | None:
         """Return the PUUID of the player signed in to the client.
@@ -1040,7 +1065,7 @@ class MissedGamesFetcher:
                 "waiting", "The League client did not give your match history: asked again later"
             )
             return
-        if catch_up.to_fetch_count is None:
+        if not catch_up.is_history_read:
             # A crashed client's lockfile stays, and is tried every minute: what was said of the
             # games still to fetch holds.
             if end is not self._last_end:
@@ -1122,7 +1147,8 @@ def _in_the_order_to_ask(
 ) -> list[_GameToFetch]:
     """Return the missed games in the order to ask for them.
 
-    The latest comes first: were the client to give the details of old games no more, though it
+    Those the client lists come before those known by their ids alone, which it may have no more,
+    and the latest first: were the client to give the details of old games no more, though it
     lists them, the old ones would be refused in a row and hold up the others. One that did not
     come before is asked for after those that did so less often, so that each has its turn.
 
@@ -1134,17 +1160,19 @@ def _in_the_order_to_ask(
         The games.
     """
 
-    def turn_of(game_to_fetch: _GameToFetch) -> tuple[int, int]:
+    def turn_of(game_to_fetch: _GameToFetch) -> tuple[bool, int, int]:
         """Return what puts a game before another: the smaller goes first.
 
         Args:
             game_to_fetch: The game.
 
         Returns:
-            How often it did not come, then its creation, the latest smallest.
+            Whether the client lists it no more, then how often it did not come, then its
+            creation, the latest smallest.
         """
         not_given = catch_up_log.not_given.get(game_to_fetch.name_in_log, GameNotGiven())
         return (
+            not game_to_fetch.is_listed,
             not_given.without_details + not_given.without_timeline,
             -game_to_fetch.game.created_milliseconds,
         )
