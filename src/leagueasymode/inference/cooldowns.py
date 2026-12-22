@@ -98,7 +98,7 @@ def marked_cooldown(
     if spell == "ultimate":
         return _ultimate_timer(enemy, patch_stats, marked_at_seconds, item_hastes)
     summoner_spell = _summoner_spell_marked(enemy, is_flash=spell == "flash")
-    base_cooldown_seconds = patch_stats.summoner_spell_cooldown(summoner_spell.spell_id())
+    base_cooldown_seconds = _summoner_spell_cooldown_seconds(summoner_spell, patch_stats)
     if base_cooldown_seconds is None:
         return None
     summoner_spell_haste = sum(haste.summoner_spell_haste for haste in item_hastes)
@@ -108,7 +108,7 @@ def marked_cooldown(
         spell=spell,
         spell_name=summoner_spell.display_name,
         label=SUMMONER_SPELL_LABELS.get(
-            summoner_spell.spell_id(), summoner_spell.display_name[:3].upper()
+            summoner_spell.base_spell_id(), summoner_spell.display_name[:3].upper()
         ),
         marked_at_game_time_seconds=marked_at_seconds,
         ready_at_game_time_seconds=marked_at_seconds
@@ -245,6 +245,28 @@ def _summoner_spell_marked(enemy: ScoreboardPlayer, *, is_flash: bool) -> Summon
     if is_flash:
         return flash
     return next(spell for spell in spells if spell is not flash)
+
+
+def _summoner_spell_cooldown_seconds(
+    summoner_spell: SummonerSpell, patch_stats: PatchStats
+) -> float | None:
+    """Return a summoner spell's cooldown before haste, an upgraded spell's included.
+
+    The game renames Smite and Teleport in play. The patch's files are asked for the spell under
+    its own id first, since an upgrade may have its own cooldown there, and then under the base
+    spell's, which is the closest known cooldown for an upgrade the files leave out.
+
+    Args:
+        summoner_spell: The spell.
+        patch_stats: The patch's cooldowns.
+
+    Returns:
+        The cooldown in seconds, or None for a spell the patch's files do not have.
+    """
+    own_cooldown_seconds = patch_stats.summoner_spell_cooldown(summoner_spell.spell_id())
+    if own_cooldown_seconds is not None:
+        return own_cooldown_seconds
+    return patch_stats.summoner_spell_cooldown(summoner_spell.base_spell_id())
 
 
 def _hasted(cooldown_seconds: float, haste: float) -> float:

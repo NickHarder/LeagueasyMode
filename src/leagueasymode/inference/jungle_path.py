@@ -146,12 +146,14 @@ def travel_seconds(from_point: str, to_point: str, move_speed: float) -> float:
     Args:
         from_point: Where it starts.
         to_point: Where it ends.
-        move_speed: The walker's speed, in game units a second.
+        move_speed: The walker's speed, in game units a second; the usual speed stands in for
+            one that is not above 0, which the game gives while it loads.
 
     Returns:
         The seconds.
     """
-    return RIFT_MAP.distance(from_point, to_point) / move_speed
+    walking_speed = move_speed if move_speed > 0 else CAMP_RULES.default_move_speed
+    return RIFT_MAP.distance(from_point, to_point) / walking_speed
 
 
 class JunglePathTracker:

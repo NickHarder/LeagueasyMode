@@ -18,10 +18,29 @@ from leagueasymode.overlay_state import BuffTimer, DragonTimer, InhibitorTimer, 
 
 DRAGON_KILL_EVENT: Final = "DragonKill"
 BARON_KILL_EVENT: Final = "BaronKill"
+HERALD_KILL_EVENT: Final = "HeraldKill"
+# One for each Voidgrub: the three standard Rift games recorded with them (2026-10-29 and
+# 2026-11-14) send three, 8 to 20 seconds apart, from 8:35.
+VOIDGRUB_KILL_EVENT: Final = "HordeKill"
+VOIDGRUB_COUNT: Final = 3
 INHIBITOR_KILLED_EVENT: Final = "InhibKilled"
 INHIBITOR_RESPAWNED_EVENT: Final = "InhibRespawned"
 ELDER_DRAGON_TYPE: Final = "Elder"
 DEFAULT_MAP_TERRAIN: Final = "Default"
+# The rift's element, as the game's terrain names it, by the feed's type of an elemental dragon.
+# From the third dragon on every dragon is of the rift's element, which is the soul's: in the 5
+# recorded full Rift games the terrain stayed "Default" throughout, while the dragons died as
+# Water, Earth, then Chemtech three times; Air, Earth, then Water twice.
+TERRAIN_BY_DRAGON_TYPE: Final = {
+    "Fire": "Infernal",
+    "Water": "Ocean",
+    "Earth": "Mountain",
+    "Air": "Cloud",
+    "Hextech": "Hextech",
+    "Chemtech": "Chemtech",
+}
+# The dragon whose element is the rift's and the soul's: the third to spawn.
+RIFT_ELEMENT_DRAGON_NUMBER: Final = 3
 BARON_BUFF_SECONDS: Final = 180.0
 ELDER_BUFF_SECONDS: Final = 150.0
 INHIBITOR_RESPAWN_SECONDS: Final = 300.0
@@ -29,6 +48,11 @@ INHIBITOR_RESPAWN_SECONDS: Final = 300.0
 # every one of 9 inhibitors came back 250 seconds after it fell, to the second.
 HOWLING_ABYSS_MAP_NUMBER: Final = 12
 HOWLING_ABYSS_INHIBITOR_RESPAWN_SECONDS: Final = 250.0
+# Who the feed names as the killer of a structure that fell by itself. From 25:26 of the recorded
+# Swiftplay of 2026-10-30 every standing turret and inhibitor of both teams fell that way, with
+# the game still on: a turret's killer was a turret (its own name), an inhibitor's "Unknown".
+SELF_FALLEN_TURRET_KILLER_PREFIX: Final = "Turret_"
+SELF_FALLEN_INHIBITOR_KILLER: Final = "Unknown"
 
 
 class DragonRules(BaseModel):
@@ -56,7 +80,8 @@ def dragon_timer(snapshot: GameSnapshot, rules: DragonRules = DRAGON_RULES) -> D
         rules: The spawn rules.
 
     Returns:
-        The timer of the next dragon, which is the Elder Dragon once a team has the soul.
+        The timer of the next dragon, which is the Elder Dragon once a team has the soul. The
+        soul's element is the terrain's when the game names one, else the third dragon's.
     """
     game_time_seconds = snapshot.game_data.game_time_seconds
     dragon_kills = sorted(
@@ -64,11 +89,8 @@ def dragon_timer(snapshot: GameSnapshot, rules: DragonRules = DRAGON_RULES) -> D
         key=lambda event: event.event_time_seconds,
     )
     ally_team = snapshot.ally_team()
-    elemental_kill_teams = [
-        snapshot.team_of(event.killer_name)
-        for event in dragon_kills
-        if event.dragon_type != ELDER_DRAGON_TYPE
-    ]
+    elemental_kills = [event for event in dragon_kills if event.dragon_type != ELDER_DRAGON_TYPE]
+    elemental_kill_teams = [snapshot.team_of(event.killer_name) for event in elemental_kills]
     ally_dragon_count = sum(1 for team in elemental_kill_teams if team == ally_team)
     enemy_dragon_count = sum(
         1 for team in elemental_kill_teams if team is not None and team != ally_team
@@ -76,15 +98,40 @@ def dragon_timer(snapshot: GameSnapshot, rules: DragonRules = DRAGON_RULES) -> D
     soul_holder = _soul_holder(ally_dragon_count, enemy_dragon_count, rules)
     spawns_at_seconds = _next_spawn_seconds(dragon_kills, soul_holder is not None, rules)
     terrain = snapshot.game_data.map_terrain
+    soul_type = (
+        terrain if terrain and terrain != DEFAULT_MAP_TERRAIN else _soul_type_of(elemental_kills)
+    )
     return DragonTimer(
         objective="elder_dragon" if soul_holder is not None else "dragon",
         status=_status(game_time_seconds, spawns_at_seconds, has_any_kill=bool(dragon_kills)),
         spawns_at_game_time_seconds=spawns_at_seconds,
         ally_dragon_count=ally_dragon_count,
         enemy_dragon_count=enemy_dragon_count,
-        soul_type=terrain if terrain and terrain != DEFAULT_MAP_TERRAIN else None,
+        soul_type=soul_type,
         soul_holder=soul_holder,
     )
+
+
+def _soul_type_of(elemental_kills: list[GameEvent]) -> str | None:
+    """Return the soul's element, read from the dragons that have died.
+
+    The game's `mapTerrain` should name it and, in every recorded game, says "Default" all game
+    long. The third dragon is of the rift's element, and so is every later one.
+
+    Args:
+        elemental_kills: Every elemental dragon's kill so far, oldest first.
+
+    Returns:
+        The element as the terrain would name it ("Infernal", "Ocean"); the feed's own word for
+        a type not known here; None until the third dragon has died, or when its kill names no
+        type.
+    """
+    if len(elemental_kills) < RIFT_ELEMENT_DRAGON_NUMBER:
+        return None
+    dragon_type = elemental_kills[RIFT_ELEMENT_DRAGON_NUMBER - 1].dragon_type
+    if not dragon_type:
+        return None
+    return TERRAIN_BY_DRAGON_TYPE.get(dragon_type, dragon_type)
 
 
 def _soul_holder(
@@ -160,6 +207,8 @@ class ObjectiveRule:
     kill_event_name: str | None
     is_verified: bool
     source: str
+    # How many of that event the monster's death is: one for each Voidgrub of the camp.
+    kills_to_take: int = 1
 
 
 # The 2026 season's rules. Each leaves 15 seconds before the next monster takes its pit, as in
@@ -170,16 +219,17 @@ OBJECTIVE_RULES: Final = (
         first_spawn_seconds=480.0,
         respawn_seconds=None,
         leaves_at_seconds=885.0,
-        kill_event_name=None,
+        kill_event_name=VOIDGRUB_KILL_EVENT,
         is_verified=True,
         source="8:00, confirmed by the owner on 2026-10-08; they leave at 14:45",
+        kills_to_take=VOIDGRUB_COUNT,
     ),
     ObjectiveRule(
         objective="rift_herald",
         first_spawn_seconds=900.0,
         respawn_seconds=None,
         leaves_at_seconds=1185.0,
-        kill_event_name="HeraldKill",
+        kill_event_name=HERALD_KILL_EVENT,
         is_verified=True,
         source="15:00, confirmed by the owner on 2026-10-08; she leaves at 19:45",
     ),
@@ -241,11 +291,33 @@ def buff_timers(snapshot: GameSnapshot) -> list[BuffTimer]:
     ]
 
 
+def fell_by_itself(snapshot: GameSnapshot, structure_kill: GameEvent) -> bool:
+    """Return whether a turret or inhibitor fell by itself, as Swiftplay's do late in a game.
+
+    Such a fall is not something a team did or can answer: it starts no respawn timer and opens
+    no inhibitor to call out. Read in Swiftplay only, the one mode whose recordings show it; a
+    minion's kill, which every mode has, is an ordinary one.
+
+    Args:
+        snapshot: The game's state.
+        structure_kill: A `TurretKilled` or `InhibKilled` event of its feed.
+
+    Returns:
+        Whether the feed names a turret or "Unknown" as the killer, in a Swiftplay.
+    """
+    killer_name = structure_kill.killer_name or ""
+    return snapshot.game_data.is_swiftplay and (
+        killer_name == SELF_FALLEN_INHIBITOR_KILLER
+        or killer_name.startswith(SELF_FALLEN_TURRET_KILLER_PREFIX)
+    )
+
+
 def inhibitor_timers(snapshot: GameSnapshot) -> list[InhibitorTimer]:
     """Return the inhibitors that are down, with when each comes back.
 
     An inhibitor is back when its respawn time passes or the feed says it respawned, whichever
-    comes first. A name this module does not recognize is left out.
+    comes first. A name this module does not recognize is left out, and so is an inhibitor that
+    fell by itself (`fell_by_itself`), which no rule known here brings back.
 
     The respawn time is the Rift's 5:00 there and ARAM's 4:10 on the Howling Abyss, both
     confirmed; on any other map the Rift's stands in, unconfirmed.
@@ -278,7 +350,12 @@ def inhibitor_timers(snapshot: GameSnapshot) -> list[InhibitorTimer]:
             and event.event_time_seconds >= kill_event.event_time_seconds
             for event in snapshot.event_list.events
         )
-        if inhibitor is None or has_respawned or game_time_seconds >= respawns_at_seconds:
+        if (
+            inhibitor is None
+            or has_respawned
+            or game_time_seconds >= respawns_at_seconds
+            or fell_by_itself(snapshot, kill_event)
+        ):
             continue
         timers.append(
             InhibitorTimer(
@@ -294,6 +371,9 @@ def inhibitor_timers(snapshot: GameSnapshot) -> list[InhibitorTimer]:
 def _objective_timer(snapshot: GameSnapshot, rule: ObjectiveRule) -> ObjectiveTimer:
     """Return one epic monster's timer.
 
+    A monster that takes several kills (the Voidgrubs' camp of three) stays up until the last of
+    them is killed, and is gone from then on.
+
     Args:
         snapshot: The game's state.
         rule: The monster's spawn rule.
@@ -302,11 +382,12 @@ def _objective_timer(snapshot: GameSnapshot, rule: ObjectiveRule) -> ObjectiveTi
         The timer.
     """
     game_time_seconds = snapshot.game_data.game_time_seconds
-    kills = [
+    kill_events = [
         event
         for event in snapshot.event_list.events
         if rule.kill_event_name is not None and event.event_name == rule.kill_event_name
     ]
+    kills = kill_events if len(kill_events) >= rule.kills_to_take else []
     has_left = rule.leaves_at_seconds is not None and game_time_seconds >= rule.leaves_at_seconds
     if has_left or (kills and rule.respawn_seconds is None):
         return ObjectiveTimer(

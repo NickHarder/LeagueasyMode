@@ -4,7 +4,8 @@ A callout states a fact at the moment it becomes true ("Zed is level 6", "Baron 
 enemies down for 0:24"), or an estimate sure enough to act on ("Zed hits 6 in ~0:15"), and is shown
 for a few seconds; a suggestion (`suggestions.py`) names an
 action when facts line up, as the owner's policy allows. Each callout is made once per game; a state
-whose clock runs backwards starts a new game.
+whose clock runs backwards starts a new game, and a game that stops answering for a while and
+comes back is the same game.
 """
 
 import math
@@ -127,7 +128,8 @@ class CalloutTracker:
         """
         game_time_seconds = state.game_time_seconds
         if not state.is_game_running or game_time_seconds is None:
-            self._forget_the_game()
+            # Nothing is forgotten: a game that stops answering for a while and comes back is
+            # the same game, whose callouts are not made again. A new game's clock starts over.
             return []
         previous_state = self._previous_state
         previous_game_time_seconds = (
@@ -137,7 +139,7 @@ class CalloutTracker:
             previous_game_time_seconds is not None
             and game_time_seconds < previous_game_time_seconds - NEW_GAME_CLOCK_DROP_SECONDS
         ):
-            self._forget_the_game()
+            self.forget_the_game()
         is_fighting = self._note_deaths(previous_state, state, game_time_seconds)
         candidate_callouts = [
             *self._level_spikes(state, game_time_seconds),
@@ -180,8 +182,8 @@ class CalloutTracker:
         self._previous_state = state
         return list(self._shown_callouts)
 
-    def _forget_the_game(self) -> None:
-        """Start over, for a new game or none."""
+    def forget_the_game(self) -> None:
+        """Start over, for a new game: by its clock, or when the engine says it is one."""
         self._previous_state = None
         self._made_callout_ids = set()
         self._shown_callouts = []
@@ -513,6 +515,10 @@ class CalloutTracker:
     def _objectives_soon(self, state: OverlayState, game_time_seconds: float) -> list[Callout]:
         """Return a callout for each objective that is now a minute or less from spawning.
 
+        The text states the time really left: a minute when the objective is seen coming, and
+        less when it is first seen inside its last minute (the overlay started mid-game, the
+        game was silent for a while, or a respawn timer appeared late).
+
         Args:
             state: The new state.
             game_time_seconds: Its game time.
@@ -531,7 +537,8 @@ class CalloutTracker:
                 f"soon:{objective_name}:{spawns_at_seconds:.0f}",
                 "objective_soon",
                 f"{OBJECTIVE_NAMES[objective_name]} in "
-                f"{'' if is_verified else PROVISIONAL_MARK}{_clock_text(soon_seconds)}",
+                f"{'' if is_verified else PROVISIONAL_MARK}"
+                f"{_clock_text(spawns_at_seconds - game_time_seconds)}",
                 game_time_seconds,
             )
             for objective_name, spawns_at_seconds, is_verified in upcoming

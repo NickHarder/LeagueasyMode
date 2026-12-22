@@ -12,10 +12,11 @@ from game_payloads import (
     champion_kill_event,
     game_start_event,
     inhibitor_killed_event,
+    raw_summoner_spell_name,
     turret_killed_event,
 )
 from leagueasymode.engine import compute_overlay_state
-from leagueasymode.game_state import GameSnapshot
+from leagueasymode.game_state import GameSnapshot, SummonerSpell
 from leagueasymode.inference.gold import (
     GOLD_RULES,
     GoldRules,
@@ -23,6 +24,7 @@ from leagueasymode.inference.gold import (
     PlayerKey,
     base_bounty_gold,
     chance_of_affording,
+    creep_kind_of,
     feed_gold,
     passive_gold,
     team_gold,
@@ -73,6 +75,7 @@ CHAOS_TEAM: Final = (DARIUS, VI_JUNGLER, ZED, ("CHAOS", "caitlyn"), LUX)
 class SeedChanges(TypedDict, total=False):
     items: tuple[tuple[int, str, int], ...]
     creep_score: int
+    summoner_spells: tuple[str, str]
 
 
 def players_with(**changes_by_champion: SeedChanges) -> tuple[PlayerSeed, ...]:
@@ -219,6 +222,63 @@ def test_a_jungler_is_paid_by_the_jungles_rate() -> None:
     assert vi_gold.total_gold == round(500 + passive_gold(600.0) + 50 * 22.0)
 
 
+# Every summoner spell id the 47 recorded games send (their `rawDisplayName`, augments' spells
+# left out), with the base spell each is a variant of. Smite is renamed when the jungle pet
+# evolves (first seen 4:29 to 6:01, then again 9:06 to 18:21) and Teleport when it is upgraded
+# (8:02 in Swiftplay, 10:02 in Draft Pick).
+BASE_SPELL_ID_BY_RECORDED_SPELL_ID: Final = {
+    "SummonerBarrier": "SummonerBarrier",
+    "SummonerBoost": "SummonerBoost",
+    "SummonerDot": "SummonerDot",
+    "SummonerExhaust": "SummonerExhaust",
+    "SummonerFlash": "SummonerFlash",
+    "SummonerHaste": "SummonerHaste",
+    "SummonerHeal": "SummonerHeal",
+    "SummonerMana": "SummonerMana",
+    "SummonerSnowball": "SummonerSnowball",
+    "SummonerSmite": "SummonerSmite",
+    "S5_SummonerSmitePlayerGanker": "SummonerSmite",
+    "SummonerSmiteAvatarOffensive": "SummonerSmite",
+    "SummonerSmiteAvatarDefensive": "SummonerSmite",
+    "SummonerSmiteAvatarUtility": "SummonerSmite",
+    "SummonerTeleport": "SummonerTeleport",
+    "S12_SummonerTeleportUpgrade": "SummonerTeleport",
+}
+
+
+def spell_with_id(spell_id: str) -> SummonerSpell:
+    return SummonerSpell.model_validate(
+        {"displayName": spell_id, "rawDisplayName": raw_summoner_spell_name(spell_id)}
+    )
+
+
+def test_every_recorded_smite_and_teleport_variant_is_its_base_spell() -> None:
+    assert {
+        spell_id: spell_with_id(spell_id).base_spell_id()
+        for spell_id in BASE_SPELL_ID_BY_RECORDED_SPELL_ID
+    } == BASE_SPELL_ID_BY_RECORDED_SPELL_ID
+    # The id itself is still the game's own, which the patch's files may know.
+    assert spell_with_id("S12_SummonerTeleportUpgrade").spell_id() == "S12_SummonerTeleportUpgrade"
+
+
+@pytest.mark.parametrize(
+    "smite_spell_id",
+    [
+        spell_id
+        for spell_id, base_spell_id in BASE_SPELL_ID_BY_RECORDED_SPELL_ID.items()
+        if base_spell_id == "SummonerSmite"
+    ],
+)
+def test_a_jungler_stays_a_jungler_when_smite_is_renamed(smite_spell_id: str) -> None:
+    tracker = GoldTracker()
+    tracker.update(snapshot_at(240.0, players=players_with(Vi={"creep_score": 20})), CATALOG)
+    evolved = players_with(Vi={"creep_score": 50, "summoner_spells": ("Flash", smite_spell_id)})
+    snapshot = snapshot_at(600.0, players=evolved)
+    assert creep_kind_of(snapshot.players[6]) == "jungle"
+    vi_gold = tracker.update(snapshot, CATALOG)[VI_JUNGLER]
+    assert vi_gold.total_gold == round(500 + passive_gold(600.0) + 50 * 22.0)
+
+
 def test_nobody_owns_more_than_they_earned() -> None:
     darius = GoldTracker().update(
         snapshot_at(180.0, players=players_with(Darius={"items": (INFINITY_EDGE,)})), CATALOG
@@ -243,6 +303,27 @@ def test_a_finished_shopping_trip_is_weighed_against_the_model() -> None:
     # Once it ends, little is left in hand: the estimate moves toward that, and is surer.
     assert after.unspent_gold < while_shopping[DARIUS].unspent_gold - 200
     assert after.band_gold < before.band_gold
+
+
+def test_the_item_catalogs_arrival_is_not_a_shopping_trip() -> None:
+    # The overlay starts mid-game. Darius holds an Infinity Edge, 725 by the scoreboard (its
+    # combine cost) and 3,400 by the catalog, which arrives one answer in.
+    infinity_edge_at_its_combine_cost = (3031, "Infinity Edge", 725)
+    holding = players_with(Darius={"items": (infinity_edge_at_its_combine_cost,)})
+    with_the_catalog_late = GoldTracker()
+    with_the_catalog_late.update(snapshot_at(990.0, players=holding), None)
+    with_the_catalog_late.update(snapshot_at(990.5, players=holding), CATALOG)
+    with_the_catalog_all_along = GoldTracker()
+    with_the_catalog_all_along.update(snapshot_at(990.0, players=holding), CATALOG)
+    with_the_catalog_all_along.update(snapshot_at(990.5, players=holding), CATALOG)
+    # Well after a shopping trip would have ended and been weighed.
+    later = snapshot_at(1100.0, players=holding)
+    late = with_the_catalog_late.update(later, CATALOG)[DARIUS]
+    all_along = with_the_catalog_all_along.update(later, CATALOG)[DARIUS]
+    # The same but for the half second of passive gold between the two answers the worth is
+    # first known at; a shopping trip weighed at the catalog's arrival narrowed the band.
+    assert late.total_gold == pytest.approx(all_along.total_gold, abs=2)
+    assert late.band_gold == all_along.band_gold
 
 
 def test_a_small_purchase_is_not_a_shopping_trip() -> None:

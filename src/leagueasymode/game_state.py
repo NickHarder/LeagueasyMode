@@ -8,6 +8,7 @@ lost by it, since the recorder keeps every answer whole.
 
 import functools
 import re
+from collections import Counter
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
@@ -16,8 +17,35 @@ RIOT_ID_SEPARATOR: Final = "#"
 RAW_SUMMONER_SPELL_PATTERN: Final = re.compile(
     r"^GeneratedTip_SummonerSpell_(?P<spell_id>\w+?)_DisplayName$"
 )
-# The game's raw name of a champion is this prefix and the champion's alias.
+# The game renames two summoner spells in play, and a renamed one is still its base spell: Smite
+# when the jungle pet evolves ("S5_SummonerSmitePlayerGanker", then "SummonerSmiteAvatarOffensive",
+# "...Defensive" or "...Utility") and Teleport when it is upgraded ("S12_SummonerTeleportUpgrade").
+# Those five are every variant the recorded games hold; an id that contains the base spell's id is
+# a variant of it, so that a new one is read too.
+SMITE_SPELL_ID: Final = "SummonerSmite"
+TELEPORT_SPELL_ID: Final = "SummonerTeleport"
+RENAMED_BASE_SPELL_IDS: Final = (SMITE_SPELL_ID, TELEPORT_SPELL_ID)
+# The game's raw name of a champion is this prefix and the champion's alias, or, for some
+# champions (Seraphine and Aatrox, in 10 of the 47 recorded games), "Character_<alias>_Name".
 RAW_CHAMPION_NAME_PREFIX: Final = "game_character_displayname_"
+OTHER_RAW_CHAMPION_NAME_PATTERN: Final = re.compile(r"^Character_(?P<alias>\w+)_Name$")
+
+
+def champion_alias_of(raw_champion_name: str) -> str:
+    """Return the champion's alias from the game's raw name for it, in either form.
+
+    Args:
+        raw_champion_name: The scoreboard's `rawChampionName`: "game_character_displayname_Zed"
+            or "Character_Seraphine_Name".
+
+    Returns:
+        The alias ("Zed", "Seraphine"); empty for an empty raw name, and a raw name of neither
+        form as it came.
+    """
+    other_form_match = OTHER_RAW_CHAMPION_NAME_PATTERN.match(raw_champion_name)
+    if other_form_match is not None:
+        return other_form_match.group("alias")
+    return raw_champion_name.removeprefix(RAW_CHAMPION_NAME_PREFIX)
 
 
 class RiotPayloadModel(BaseModel):
@@ -76,6 +104,23 @@ class SummonerSpell(RiotPayloadModel):
         id_match = RAW_SUMMONER_SPELL_PATTERN.match(self.raw_display_name)
         return id_match.group("spell_id") if id_match else ""
 
+    def base_spell_id(self) -> str:
+        """Return the id of the spell this one is, whatever the game renamed it to in play.
+
+        Returns:
+            "SummonerSmite" for every Smite and "SummonerTeleport" for every Teleport; any other
+            spell's own id.
+        """
+        own_spell_id = self.spell_id()
+        return next(
+            (
+                base_spell_id
+                for base_spell_id in RENAMED_BASE_SPELL_IDS
+                if base_spell_id in own_spell_id
+            ),
+            own_spell_id,
+        )
+
 
 class SummonerSpells(RiotPayloadModel):
     """A player's two summoner spells."""
@@ -106,7 +151,8 @@ class ScoreboardPlayer(RiotPayloadModel):
     """One of the ten players, as the scoreboard shows them."""
 
     champion_name: str = Field(alias="championName")
-    # "game_character_displayname_MonkeyKing": the same in every language, unlike the name.
+    # "game_character_displayname_MonkeyKing" or "Character_Seraphine_Name": the same in every
+    # language, unlike the name.
     raw_champion_name: str = Field(default="", alias="rawChampionName")
     team: str
     position: str = ""
@@ -119,6 +165,10 @@ class ScoreboardPlayer(RiotPayloadModel):
     items: list[ScoreboardItem] = Field(default_factory=list)
     summoner_spells: SummonerSpells = Field(default_factory=SummonerSpells, alias="summonerSpells")
     scores: Scores = Field(default_factory=Scores)
+    # Which of their team's players on this champion they are, in scoreboard order: 1 for
+    # everyone, but for the second (2) and later of a champion a team has twice (One for All,
+    # Practice Tool bots). Not the game's: the snapshot numbers its players as it is read.
+    same_champion_place: int = Field(default=1, exclude=True)
 
     def champion_alias(self) -> str:
         """Return the champion's alias, the game's own name for it in every language.
@@ -127,8 +177,7 @@ class ScoreboardPlayer(RiotPayloadModel):
             The alias from `rawChampionName` ("MonkeyKing" for Wukong), or the shown name when the
             raw one is missing.
         """
-        alias = self.raw_champion_name.removeprefix(RAW_CHAMPION_NAME_PREFIX)
-        return alias or self.champion_name
+        return champion_alias_of(self.raw_champion_name) or self.champion_name
 
     def is_named(self, name: str) -> bool:
         """Return whether the feed's name for someone is this player.
@@ -189,13 +238,19 @@ class ActivePlayer(RiotPayloadModel):
 RIFT_MAP_NUMBERS: Final = frozenset({0, 11})
 
 
+# Swiftplay: the Rift's map with objective rules of its own, which no source here gives.
+SWIFTPLAY_GAME_MODE: Final = "SWIFTPLAY"
+
+
 class GameData(RiotPayloadModel):
     """The game itself: its mode, its clock and the map's state."""
 
     game_mode: str = Field(default="", alias="gameMode")
     game_time_seconds: float = Field(alias="gameTime")
     map_number: int = Field(default=0, alias="mapNumber")
-    # "Default" until the second dragon; then the soul's element ("Infernal", "Ocean", ...).
+    # Meant to be "Default" until the second dragon, then the soul's element ("Infernal",
+    # "Ocean", ...); in every recorded game it stayed "Default", so the dragons' own types are
+    # read too (`objectives.dragon_timer`).
     map_terrain: str = Field(default="Default", alias="mapTerrain")
 
     @property
@@ -210,6 +265,28 @@ class GameData(RiotPayloadModel):
         """
         return self.map_number in RIFT_MAP_NUMBERS
 
+    @property
+    def is_swiftplay(self) -> bool:
+        """Whether the game is a Swiftplay: on the Rift's map, by rules of its own.
+
+        Returns:
+            True when the game's mode is Swiftplay's.
+        """
+        return self.game_mode == SWIFTPLAY_GAME_MODE
+
+    @property
+    def has_standard_rift_objectives(self) -> bool:
+        """Whether the dragons and epic monsters follow the standard Rift's spawn rules.
+
+        Not in Swiftplay: both recorded Swiftplay games contradict them (the Elder Dragon after
+        two dragons, Baron dead before 20:00 and back in under 6:00, no Herald or Voidgrub event
+        at all), and two games are too few to write Swiftplay's own rules from.
+
+        Returns:
+            True on the Rift in any mode but Swiftplay.
+        """
+        return self.is_summoners_rift and not self.is_swiftplay
+
 
 class GameSnapshot(RiotPayloadModel):
     """One whole answer of the game's API."""
@@ -218,6 +295,30 @@ class GameSnapshot(RiotPayloadModel):
     players: list[ScoreboardPlayer] = Field(alias="allPlayers")
     event_list: EventList = Field(alias="events")
     game_data: GameData = Field(alias="gameData")
+
+    @field_validator("players", mode="after")
+    @classmethod
+    def _number_players_on_one_champion(
+        cls, players: list[ScoreboardPlayer]
+    ) -> list[ScoreboardPlayer]:
+        """Number the players of a team who play the same champion, so that each has a key.
+
+        Args:
+            players: The scoreboard's players, in its order.
+
+        Returns:
+            The same players; the second and later of a champion on one team know their place.
+        """
+        seen_counts: Counter[tuple[str, str]] = Counter()
+        numbered_players: list[ScoreboardPlayer] = []
+        for player in players:
+            team_and_champion = (player.team, player.champion_alias().lower())
+            seen_counts[team_and_champion] += 1
+            place = seen_counts[team_and_champion]
+            numbered_players.append(
+                player if place == 1 else player.model_copy(update={"same_champion_place": place})
+            )
+        return numbered_players
 
     @field_validator("active_player", mode="before")
     @classmethod

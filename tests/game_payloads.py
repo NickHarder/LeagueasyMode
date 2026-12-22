@@ -469,6 +469,18 @@ def herald_kill_event(event_id: int, event_time: float, killer_name: str) -> dic
     }
 
 
+def voidgrub_kill_event(event_id: int, event_time: float, killer_name: str) -> dict[str, JsonValue]:
+    # One "HordeKill" for each of the three Voidgrubs, as the recorded Draft Pick games send it.
+    return {
+        "EventID": event_id,
+        "EventName": "HordeKill",
+        "EventTime": event_time,
+        "Stolen": "False",
+        "KillerName": killer_name,
+        "Assisters": [],
+    }
+
+
 def inhibitor_killed_event(
     event_id: int, event_time: float, inhibitor_name: str, killer_name: str
 ) -> dict[str, JsonValue]:

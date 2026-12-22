@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Final
 
 import aiohttp
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, ValidationError
 
 DEFAULT_GAME_API_BASE_URL: Final = "https://127.0.0.1:2999"
 ALL_GAME_DATA_PATH: Final = "/liveclientdata/allgamedata"
@@ -16,6 +16,20 @@ JSON_VALUE_ADAPTER: Final = TypeAdapter[JsonValue](JsonValue)
 LOADING_STATUS: Final = 404
 
 logger = logging.getLogger(__name__)
+
+
+class PollingRules(BaseModel):
+    """How the engine reads a game that stops answering: `tuning.json`'s "polling"."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # A running game is over once this many polls in a row had no answer: 3 seconds of refused
+    # connections at two polls a second, up to 9 when each poll waits out its timeout. One slow
+    # or lost answer (20 of 98,879 poll gaps in the recorded games) is not the game's end.
+    unanswered_polls_before_no_game: int = Field(default=6, ge=1)
+
+
+POLLING_RULES: Final = PollingRules()
 
 
 @dataclass(frozen=True)

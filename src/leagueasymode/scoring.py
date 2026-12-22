@@ -101,6 +101,7 @@ from leagueasymode.overlay_state import (
 )
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH, ITEMS_PATH, ItemCatalog
 from leagueasymode.player_intel import (
+    SHORTEST_COUNTED_GAME_SECONDS,
     PlayerRecords,
     champion_aliases,
     history_position,
@@ -112,6 +113,8 @@ from leagueasymode.recording.reader import iter_game_frames, iter_recording_line
 from leagueasymode.tuning import DEFAULT_TUNING, Tuning
 
 GAME_DETAILS_PATH_PREFIX: Final = "/lol-match-history/v1/games/"
+# The game's mode in a Practice Tool game's answers, as the two recorded ones give it.
+PRACTICE_TOOL_GAME_MODE: Final = "PRACTICETOOL"
 TIMELINE_PATH_PREFIX: Final = "/lol-match-history/v1/game-timelines/"
 MILLISECONDS_PER_SECOND: Final = 1000.0
 # An estimate stands for a minute's timeline frame when it is this close after the frame's time.
@@ -309,6 +312,13 @@ class DetailsTimeline(RiotPayloadModel):
     role: str = ""
 
 
+class DetailsStats(RiotPayloadModel):
+    """A participant's stats in the game's details: here, only whether the game was remade."""
+
+    # True for every participant of a remake (both recorded ones, ended at 1:15, say so).
+    ended_in_early_surrender: bool = Field(default=False, alias="gameEndedInEarlySurrender")
+
+
 class DetailsParticipant(RiotPayloadModel):
     """One participant of the game's details."""
 
@@ -317,6 +327,7 @@ class DetailsParticipant(RiotPayloadModel):
     team_id: int = Field(default=0, alias="teamId")
     team_position: str = Field(default="", alias="teamPosition")
     timeline: DetailsTimeline = Field(default_factory=DetailsTimeline)
+    stats: DetailsStats = Field(default_factory=DetailsStats)
 
 
 class DetailsTeam(RiotPayloadModel):
@@ -1176,6 +1187,38 @@ def score_recording(recording_path: Path, patch_stats: PatchStats | None) -> lis
         The scores, in the plan's order of the estimators; one that cannot be scored is left out.
     """
     return score_game(read_recorded_game(recording_path), patch_stats)
+
+
+def counts_toward_thresholds(game: RecordedGame) -> bool:
+    """Return whether a recorded game is one the estimators' thresholds are set from.
+
+    Not a remake, which ends before anything can be estimated, nor a Practice Tool game, whose
+    gold, levels and dummies are the player's to set: either would count as one of the 20 games
+    a threshold needs, and pull it toward what no real game scores.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        False for a Practice Tool game, for a game its details call an early surrender, and for
+        one whose clock never reached the length below which a game counts as remade.
+    """
+    is_practice_tool = any(
+        snapshot.game_data.game_mode == PRACTICE_TOOL_GAME_MODE
+        for snapshot in game.minute_snapshots
+    )
+    details = _game_details(game)
+    was_remade = details is not None and any(
+        participant.stats.ended_in_early_surrender for participant in details.participants
+    )
+    last_game_time_seconds = max(
+        (snapshot.game_data.game_time_seconds for snapshot in game.minute_snapshots), default=0.0
+    )
+    return (
+        not is_practice_tool
+        and not was_remade
+        and last_game_time_seconds >= SHORTEST_COUNTED_GAME_SECONDS
+    )
 
 
 def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[EstimatorScore]:

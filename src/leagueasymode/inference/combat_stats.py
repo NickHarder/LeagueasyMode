@@ -223,6 +223,10 @@ def combat_stats_of(
 ) -> CombatStats | None:
     """Return a player's combat stats: the game's own for the player on this machine.
 
+    While the game loads it answers a move speed and an armor of 0 for that player (in 27 of
+    the 47 recorded games, for up to 3:40 of real time): stats it has not worked out yet, which
+    are not shown as exact. The estimate stands in, as for any other player.
+
     Args:
         snapshot: The game's state.
         player: The player.
@@ -235,6 +239,7 @@ def combat_stats_of(
     if (
         active_player is not None
         and active_player.champion_stats is not None
+        and active_player.champion_stats.move_speed > 0
         and snapshot.is_active_player(player)
     ):
         return exact_combat_stats(active_player.champion_stats)

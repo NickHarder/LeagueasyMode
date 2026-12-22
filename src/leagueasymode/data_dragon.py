@@ -20,7 +20,7 @@ import truststore
 from pydantic import Field, TypeAdapter, ValidationError
 
 from leagueasymode.atomic_write import write_whole
-from leagueasymode.game_state import RiotPayloadModel
+from leagueasymode.game_state import RiotPayloadModel, champion_alias_of
 
 DEFAULT_DATA_DRAGON_BASE_URL: Final = "https://ddragon.leagueoflegends.com"
 VERSIONS_PATH: Final = "/api/versions.json"
@@ -50,8 +50,6 @@ DATA_DRAGON_VERSION_PATTERN: Final = re.compile(
 # The game's version as the League client gives it, such as "16.19.712.1234": its patch is the
 # first two numbers.
 GAME_VERSION_PATTERN: Final = re.compile(r"^(?P<major>\d{1,4})\.(?P<minor>\d{1,4})(\.|$)")
-# The game's raw name of a champion is this prefix and the champion's id: Data Dragon's own id.
-RAW_CHAMPION_NAME_PREFIX: Final = "game_character_displayname_"
 VERSIONS_ADAPTER: Final = TypeAdapter[list[str]](list[str])
 
 logger = logging.getLogger(__name__)
@@ -411,6 +409,8 @@ class PatchStats:
     def _champion(self, raw_champion_name: str, champion_name: str) -> DataDragonChampion | None:
         """Return a champion, found by the game's raw name or else by its name, without case.
 
+        The raw name holds the champion's alias, which is Data Dragon's own id of it.
+
         Args:
             raw_champion_name: The scoreboard's `rawChampionName`.
             champion_name: The scoreboard's `championName`.
@@ -418,7 +418,7 @@ class PatchStats:
         Returns:
             The champion, or None when the patch's files do not have it.
         """
-        champion_id = raw_champion_name.removeprefix(RAW_CHAMPION_NAME_PREFIX)
+        champion_id = champion_alias_of(raw_champion_name)
         for key in (champion_id, champion_name):
             champion = self.champions_by_key.get(key.casefold()) if key else None
             if champion is not None:

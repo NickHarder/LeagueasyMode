@@ -30,13 +30,20 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from leagueasymode.game_state import GameEvent, GameSnapshot, ScoreboardItem, ScoreboardPlayer
+from leagueasymode.game_state import (
+    SMITE_SPELL_ID,
+    GameEvent,
+    GameSnapshot,
+    ScoreboardItem,
+    ScoreboardPlayer,
+)
 from leagueasymode.inference.objectives import BARON_KILL_EVENT, INHIBITOR_KILLED_EVENT
 from leagueasymode.inference.structure_names import read_inhibitor_name, read_turret_name
 from leagueasymode.overlay_state import GoldEstimate, PlayerCard, TeamGold
 from leagueasymode.patch_data import CONSUMABLE_CATEGORY, ItemCatalog
 
-# A player by team and champion alias, lower-cased, as the players' records are keyed.
+# A player by team and champion alias, lower-cased, as the players' records are keyed; the
+# second and later players of a champion a team has twice by "<alias>#<place>" (`player_key`).
 type PlayerKey = tuple[str, str]
 type CreepKind = Literal["lane", "jungle"]
 # Gold per second, each rate from its game time in seconds until the next one's.
@@ -44,8 +51,9 @@ type GoldRates = tuple[tuple[float, float], ...]
 
 CHAMPION_KILL_EVENT: Final = "ChampionKill"
 TURRET_KILLED_EVENT: Final = "TurretKilled"
-SMITE_SPELL_ID: Final = "SummonerSmite"
 OTHER_TEAM: Final = {"ORDER": "CHAOS", "CHAOS": "ORDER"}
+# Between a champion's alias and a player's place among their team's players on that champion.
+SAME_CHAMPION_SEPARATOR: Final = "#"
 # The support item's quest: World Atlas, Runic Compass, then Bounty of Worlds and the item it
 # becomes, by their ids of the 2024 season. An item built from Bounty of Worlds is the last stage
 # too, so that a new support item is known by its recipe.
@@ -251,17 +259,27 @@ def base_bounty_gold(level: int, rules: GoldRules = GOLD_RULES) -> float:
 def player_key(player: ScoreboardPlayer) -> PlayerKey:
     """Return the key a player is known by: their team and champion alias, lower-cased.
 
+    Two players of one team on the same champion (One for All, Practice Tool bots) stay two: the
+    first on the scoreboard keeps the plain key, which the client's records use too, and the
+    second is "zed#2", the third "zed#3".
+
     Args:
-        player: The player.
+        player: The player, as a snapshot holds them.
 
     Returns:
         The key.
     """
-    return (player.team, player.champion_alias().lower())
+    alias = player.champion_alias().lower()
+    if player.same_champion_place == 1:
+        return (player.team, alias)
+    return (player.team, f"{alias}{SAME_CHAMPION_SEPARATOR}{player.same_champion_place}")
 
 
 def creep_kind_of(player: ScoreboardPlayer) -> CreepKind:
     """Return which creeps pay a player: the jungle's for one with Smite, the lane's otherwise.
+
+    Smite is Smite under every name the game gives it as the jungle pet evolves, so a jungler
+    stays one for the whole game.
 
     Args:
         player: The player.
@@ -270,7 +288,7 @@ def creep_kind_of(player: ScoreboardPlayer) -> CreepKind:
         "jungle" or "lane".
     """
     spells = player.summoner_spells
-    has_smite = SMITE_SPELL_ID in {spells.first.spell_id(), spells.second.spell_id()}
+    has_smite = SMITE_SPELL_ID in {spells.first.base_spell_id(), spells.second.base_spell_id()}
     return "jungle" if has_smite else "lane"
 
 
@@ -424,6 +442,8 @@ class GoldTracker:
         self._players: Final[dict[PlayerKey, _PlayerGold]] = {}
         self._creep_tuning: Final[dict[CreepKind, float]] = {"lane": 1.0, "jungle": 1.0}
         self._last_game_time_seconds = 0.0
+        # The catalog the inventories' worth was last worked out with.
+        self._last_item_catalog: ItemCatalog | None = None
 
     def creep_tuning(self, creep_kind: CreepKind) -> float:
         """Return the factor your own gold has set on one kind of creep gold.
@@ -453,12 +473,21 @@ class GoldTracker:
             self._players.clear()
             self._creep_tuning.update({"lane": 1.0, "jungle": 1.0})
         self._last_game_time_seconds = game_time_seconds
+        # A rise in an inventory's worth is a purchase only between two answers priced by the
+        # same catalog: without one the scoreboard's prices are the combine costs, and the
+        # catalog's arrival raises every inventory's worth at once, which is no shopping trip.
+        are_prices_comparable = item_catalog is not None and item_catalog is self._last_item_catalog
+        self._last_item_catalog = item_catalog
         gold_from_feed = feed_gold(snapshot, self.rules)
         incomes: dict[PlayerKey, Income] = {}
         for player in snapshot.players:
             key = player_key(player)
             incomes[key] = self._observe(
-                player, game_time_seconds, gold_from_feed.get(key, NO_FEED_GOLD), item_catalog
+                player,
+                game_time_seconds,
+                gold_from_feed.get(key, NO_FEED_GOLD),
+                item_catalog,
+                are_prices_comparable=are_prices_comparable,
             )
         own_key = next(
             (
@@ -485,6 +514,8 @@ class GoldTracker:
         game_time_seconds: float,
         gold_from_feed: FeedGold,
         item_catalog: ItemCatalog | None,
+        *,
+        are_prices_comparable: bool,
     ) -> Income:
         """Take in what the scoreboard shows of one player, and return their income.
 
@@ -493,6 +524,8 @@ class GoldTracker:
             game_time_seconds: The game's clock.
             gold_from_feed: What they earned from the feed.
             item_catalog: The patch's items; None while unknown.
+            are_prices_comparable: Whether this answer and the last were priced by the same
+                catalog, so that a rise in the inventory's worth is a purchase.
 
         Returns:
             Their income so far.
@@ -519,6 +552,7 @@ class GoldTracker:
             worth=worth,
             game_time_seconds=game_time_seconds,
             item_catalog=item_catalog,
+            are_prices_comparable=are_prices_comparable,
         )
         if state.quest_stage >= 1 and stage > state.quest_stage:
             state.quest_pin = (game_time_seconds, self._quest_gold_to_reach(stage))
@@ -558,8 +592,12 @@ class GoldTracker:
         worth: float,
         game_time_seconds: float,
         item_catalog: ItemCatalog | None,
+        are_prices_comparable: bool,
     ) -> None:
         """Count what left the inventory since the last answer, and follow a shopping trip.
+
+        Without the patch's catalog, and on the answer it arrives with, no shopping trip is
+        followed, and one under way is dropped: its start was priced otherwise.
 
         Args:
             state: The player's state.
@@ -568,6 +606,8 @@ class GoldTracker:
             worth: What their inventory cost.
             game_time_seconds: The game's clock.
             item_catalog: The patch's items; None while unknown.
+            are_prices_comparable: Whether this answer and the last were priced by the same
+                catalog.
         """
         vanished = state.inventory - inventory
         is_anything_new = bool(inventory - state.inventory)
@@ -576,7 +616,9 @@ class GoldTracker:
             for item_id, count in vanished.items()
             if item_id in state.items_by_id
         )
-        if worth > state.inventory_worth:
+        if not are_prices_comparable:
+            state.shopping_trip_start_worth = None
+        elif worth > state.inventory_worth:
             if state.shopping_trip_start_worth is None:
                 state.shopping_trip_start_worth = state.inventory_worth
             state.last_purchase_seconds = game_time_seconds

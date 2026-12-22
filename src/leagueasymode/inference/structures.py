@@ -10,8 +10,12 @@ from typing import Final, Literal
 
 from leagueasymode.game_state import GameSnapshot
 from leagueasymode.inference.gold import TURRET_KILLED_EVENT
-from leagueasymode.inference.objectives import inhibitor_timers
-from leagueasymode.inference.structure_names import read_turret_name
+from leagueasymode.inference.objectives import (
+    INHIBITOR_KILLED_EVENT,
+    fell_by_itself,
+    inhibitor_timers,
+)
+from leagueasymode.inference.structure_names import read_inhibitor_name, read_turret_name
 from leagueasymode.overlay_state import LaneStructures
 
 type Side = Literal["ally", "enemy"]
@@ -29,7 +33,8 @@ def lane_structures(snapshot: GameSnapshot) -> list[LaneStructures]:
 
     A turret the feed announces twice counts once; a name this module does not recognize, and
     a nexus turret, are left out. An inhibitor is open while its turret is down and it stands; while
-    it is down itself, its timer shows instead.
+    it is down itself, its timer shows instead. A turret that fell by itself (`fell_by_itself`, in
+    Swiftplay) counts as down and opens nothing, and an inhibitor that fell so is not open either.
 
     Args:
         snapshot: The game's state.
@@ -39,17 +44,33 @@ def lane_structures(snapshot: GameSnapshot) -> list[LaneStructures]:
     """
     ally_team = snapshot.ally_team()
     turrets_down: set[tuple[Side, Lane, str]] = set()
+    # The lanes whose inhibitor turret a team took, and those whose inhibitor fell by itself.
+    lanes_opened: set[tuple[Side, Lane]] = set()
+    self_fallen_inhibitors: set[tuple[Side, Lane]] = set()
     for event in snapshot.event_list.events:
         turret = (
             read_turret_name(event.turret_killed_name)
             if event.event_name == TURRET_KILLED_EVENT
             else None
         )
+        inhibitor = (
+            read_inhibitor_name(event.inhibitor_killed_name)
+            if event.event_name == INHIBITOR_KILLED_EVENT
+            else None
+        )
+        if inhibitor is not None and fell_by_itself(snapshot, event):
+            self_fallen_inhibitors.add(
+                ("ally" if inhibitor.team == ally_team else "enemy", inhibitor.lane)
+            )
         if turret is None or turret.tier not in LANE_TURRET_TIERS:
             continue
         owner_side: Side = "ally" if turret.team == ally_team else "enemy"
         turrets_down.add((owner_side, turret.lane, turret.tier))
-    inhibitors_down = {(timer.side, timer.lane) for timer in inhibitor_timers(snapshot)}
+        if turret.tier == INHIBITOR_TURRET_TIER and not fell_by_itself(snapshot, event):
+            lanes_opened.add((owner_side, turret.lane))
+    inhibitors_down = {
+        (timer.side, timer.lane) for timer in inhibitor_timers(snapshot)
+    } | self_fallen_inhibitors
     lanes: list[LaneStructures] = []
     for side in SIDES:
         for lane in LANES:
@@ -65,7 +86,7 @@ def lane_structures(snapshot: GameSnapshot) -> list[LaneStructures]:
                     side=side,
                     lane=lane,
                     turrets_down=len(tiers_down),
-                    is_inhibitor_exposed=INHIBITOR_TURRET_TIER in tiers_down
+                    is_inhibitor_exposed=(side, lane) in lanes_opened
                     and (side, lane) not in inhibitors_down,
                 )
             )
