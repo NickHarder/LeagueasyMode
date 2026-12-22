@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check and open at login, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T06:21:44Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T07:13:31Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -22,6 +22,8 @@ sources:
     resource: ../../overlay/macos/Sources/LeagueasyOverlay/WindowLevelChoice.swift
   - id: engine-command
     resource: ../../overlay/macos/Sources/OverlayCore/EngineCommand.swift
+  - id: process-ending
+    resource: ../../overlay/macos/Sources/OverlayCore/ProcessEnding.swift
   - id: cooldown-marking
     resource: ../../overlay/macos/Sources/OverlayCore/CooldownMarking.swift
   - id: bundled-engine
@@ -169,8 +171,10 @@ five times in ten minutes, and after those every five minutes, when the menu say
 (exit 1) after repeated restarts; trying again in 5 minutes". While no engine runs the menu also has
 "Start engine", which does not wait. An engine that has not announced its address after ten minutes
 is asked to stop, ended if it still runs 15 seconds later, and started again the same way; its
-first start downloads its dependencies, so it is given that long (`EngineRestartPolicy`). Quitting
-the app, from its menu or with SIGTERM as a shutdown does, asks the engine to stop.
+first start downloads its dependencies, so it is given that long (`EngineRestartPolicy`). What the
+app starts is uv, and the engine is uv's child, so the two are ended together
+(`ProcessEnding`).[^process-ending] Quitting the app, from its menu or with SIGTERM as a shutdown
+does, asks the engine to stop.
 
 **Copying the roast.** After a game, ⌃⌥C puts the closing line the post-game window shows on the
 clipboard, for the player to paste in chat themselves; the app never sends anything to chat.
@@ -355,6 +359,7 @@ whether `KillerName` holds a game name or a Riot ID, and whether the client serv
 
 [^panel]: `overlay/macos/Sources/LeagueasyOverlay/OverlayPanel.swift`
 [^hotkey]: `overlay/macos/Sources/LeagueasyOverlay/GlobalHotKey.swift`
+[^process-ending]: `overlay/macos/Sources/OverlayCore/ProcessEnding.swift`
 [^cooldown-marking]: `overlay/macos/Sources/OverlayCore/CooldownMarking.swift`
 [^levels]: `overlay/macos/Sources/LeagueasyOverlay/WindowLevelChoice.swift`
 [^engine-command]: `overlay/macos/Sources/OverlayCore/EngineCommand.swift`

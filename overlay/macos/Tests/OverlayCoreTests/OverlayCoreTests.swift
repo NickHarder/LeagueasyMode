@@ -1153,6 +1153,42 @@ final class EngineSupervisionTests: XCTestCase {
     }
 }
 
+final class ProcessEndingTests: XCTestCase {
+    func testAProgramIsEndedTogetherWithTheOneItStarted() throws {
+        // As uv and the engine: a program that waits for the one it started, and says which it is.
+        let parent = Process()
+        parent.executableURL = URL(fileURLWithPath: "/bin/sh")
+        parent.arguments = ["-c", "sleep 60 & echo $!; wait"]
+        let output = Pipe()
+        parent.standardOutput = output
+        try parent.run()
+        let firstOutput = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+        let childID = try XCTUnwrap(pid_t(firstOutput.trimmingCharacters(in: .whitespacesAndNewlines)))
+        XCTAssertEqual(ProcessEnding.children(of: parent.processIdentifier), [childID])
+
+        ProcessEnding.endForGood(parent.processIdentifier)
+        parent.waitUntilExit()
+
+        XCTAssertEqual(parent.terminationReason, .uncaughtSignal)
+        let deadline = Date().addingTimeInterval(5)
+        while kill(childID, 0) == 0 && Date() < deadline {
+            usleep(10_000)
+        }
+        XCTAssertEqual(kill(childID, 0), -1, "the program it started still runs")
+    }
+
+    func testAProgramThatStartedNoneHasNoChildren() throws {
+        let program = Process()
+        program.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        program.arguments = ["60"]
+        try program.run()
+        XCTAssertEqual(ProcessEnding.children(of: program.processIdentifier), [])
+        ProcessEnding.endForGood(program.processIdentifier)
+        program.waitUntilExit()
+        XCTAssertEqual(program.terminationStatus, SIGKILL)
+    }
+}
+
 final class KeyboardHandBackThrottleTests: XCTestCase {
     private let firstTime = Date(timeIntervalSince1970: 5_000)
 
