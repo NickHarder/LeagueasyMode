@@ -173,6 +173,49 @@ def test_a_form_the_overlay_first_saw_a_player_in_gives_way_to_their_own_champio
     assert aliases == ["Garen", "Viego", "Viego"]
 
 
+def aliases_shown(
+    shown_champions: list[tuple[float, str]], *, place: int = VI_PLACE
+) -> list[tuple[float, str]]:
+    """The champion a player whose own name shows is given, at each time they are shown on one."""
+    forms = PlayerFormTracker()
+    return [
+        (
+            game_time_seconds,
+            forms.in_own_forms(
+                answer(with_player(place, champion_name=champion_name), game_time_seconds)
+            )
+            .players[place]
+            .champion_alias(),
+        )
+        for game_time_seconds, champion_name in shown_champions
+    ]
+
+
+def test_a_named_player_first_seen_in_another_form_mid_game_gets_their_own_champion_back() -> None:
+    # The overlay started while the owner's Viego was someone else. Their own name shows, so only
+    # time tells: no form of the recorded games lasted longer than 24 seconds.
+    before = [(600.0, "Garen"), (605.0, "Garen"), (610.0, "Viego"), (630.0, "Viego")]
+    after = [(650.0, "Viego"), (655.0, "Ahri"), (679.0, "Ahri"), (679.5, "Viego")]
+    assert aliases_shown([*before, *after]) == [
+        *((game_time_seconds, "Garen") for game_time_seconds, _ in before),
+        *((game_time_seconds, "Viego") for game_time_seconds, _ in after),
+    ]
+
+
+def test_a_named_player_first_seen_mid_game_as_themselves_stays_so_through_their_forms() -> None:
+    shown = [(600.0, "Viego")]
+    for start_seconds, form in ((610.0, "Garen"), (640.0, "Ahri"), (670.0, "Garen")):
+        shown.extend((start_seconds + step, form) for step in (0.0, 12.0, 24.0))
+        shown.append((start_seconds + 25.0, "Viego"))
+    assert {alias for _, alias in aliases_shown(shown)} == {"Viego"}
+
+
+def test_a_player_seen_from_the_games_start_keeps_their_champion_in_any_form_however_long() -> None:
+    # A Neeko walks about as a teammate for as long as nothing breaks the disguise.
+    shown = [(0.5, "Neeko"), *((300.0 + step, "Garen") for step in range(0, 200, 10))]
+    assert {alias for _, alias in aliases_shown(shown)} == {"Neeko"}
+
+
 class ScriptedGame(GameApiClient):
     """The game's API, answering from a list."""
 
