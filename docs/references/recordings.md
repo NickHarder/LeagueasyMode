@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T20:29:29Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T20:32:06Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -328,9 +328,11 @@ prints `?` for the mode, the map and the patch, which it looks for in the live a
 **On the status page** "Missed games" says what it waits for, how many games were fetched and since
 when, or what the client did not give. If the client's list ends after the first recording, it says
 so: "the League client lists no game before 4 November". Of the games before that only those whose
-ids are known can be fetched. "Fetched no game played without the app" means that there were some,
-and none could be had; "No game was played without the app", that none is known. A listed game whose id, creation or length is not worded as in the recordings cannot be fetched: the
-part is a problem then, "1 game in the League client's list could not be read", until it can be.
+ids are known can be fetched. "No game was played without the app" means that none is known;
+"Fetched no game played without the app", that there was one the client did not give by its id, or
+may have been one that could not be read. A listed game whose id, creation or length is not worded
+as in the recordings cannot be fetched: the part is a problem then, "1 game in the League client's
+list could not be read", until it can be.
 
 # Anonymized copies
 
