@@ -113,14 +113,16 @@ class OffsetLimits:
 
 # From each widget's usual place in `overlay.css`: the point it is held by (the strips by the top's
 # middle, the enemy strip by its top right, the You panel and the overview by their top left) stays
-# in the window, at least 2% of the window's height above its bottom edge. The limits are loose
-# enough for every place a drag can reach on a window from 600 points high.
+# in the window or close to it. The limits only refuse what nobody could want, for the page shows a
+# widget inside the window whatever its place: they are loose enough for every place a drag can
+# reach, at any size of the widget, on a window from 600 to 2160 points high. The first two and the
+# You panel start a fixed few points from the window's top, a smaller share the taller it is.
 WIDGET_OFFSET_LIMITS: Final[dict[MovableWidget, OffsetLimits]] = {
-    "objective_strip": OffsetLimits(-0.5, 0.5, -0.02, 0.96),
-    "callouts": OffsetLimits(-0.5, 0.5, -0.12, 0.86),
-    "enemy_strip": OffsetLimits(-0.98, 0.02, -0.32, 0.67),
-    "you_panel": OffsetLimits(-0.02, 0.98, -0.12, 0.86),
-    "overview": OffsetLimits(-0.06, 0.93, -0.22, 0.76),
+    "objective_strip": OffsetLimits(-0.5, 0.5, -0.02, 0.99),
+    "callouts": OffsetLimits(-0.5, 0.5, -0.12, 0.99),
+    "enemy_strip": OffsetLimits(-0.98, 0.02, -0.32, 0.68),
+    "you_panel": OffsetLimits(-0.02, 0.98, -0.12, 0.99),
+    "overview": OffsetLimits(-0.06, 0.93, -0.22, 0.77),
 }
 WEB_ASSET_PACKAGE: Final = "leagueasymode.overlay_web"
 WEB_ASSETS: Final = {
@@ -513,7 +515,7 @@ def _add_the_players_choices(
 
 
 def _kept_on_screen(layout: OverlayLayout) -> OverlayLayout:
-    """Return a layout with every widget's place pulled back to where some of it shows.
+    """Return a layout with every widget's place pulled back into the window or close to it.
 
     A drag cannot leave the window, for the page drops a widget inside it, but the Settings
     sliders run a whole screen each way. The page shows a widget wholly inside the window

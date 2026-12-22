@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-11-04T13:57:59Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T06:10:43Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -78,6 +78,8 @@ sources:
     resource: ../../src/leagueasymode/cli.py
   - id: widgets
     resource: ../../overlay/web/src/overlay.ts
+  - id: layout
+    resource: ../../overlay/web/src/layout.ts
   - id: engine-status
     resource: ../../src/leagueasymode/engine_status.py
   - id: tuning
@@ -121,7 +123,7 @@ game API ─▶ GameApiClient ─▶ GameSnapshot ─▶ estimators ─▶ Overl
 | Numbers window | exact | open while more enemies than allies are dead; it closes at the first respawn after which no more enemies than allies are dead; a death to come cannot be known, so it is never counted |
 | Callouts | exact: each states a fact at the moment it becomes true | "Zed is level 6" when an enemy crosses 6, 11 or 16 between two answers (not for levels already reached when the overlay starts); "2 enemies down for 0:24" when a numbers window opens or widens; "Baron in 1:00" (with "~" when the spawn time is provisional) when an objective comes within a minute; each once per game, shown for six game seconds; a clock that runs back more than five seconds starts a new game. The page never shows a level ("Zed is level 6") or an item likely bought as a callout, nor a moment or a team call (the owner, 2026-10-29: "I don't want the extra clutter"): the enemy's row shows the rank of their ultimate and their gold, and the item is a guess, not a build seen |
 | Callouts in a fight | a rule over the callouts | a fight is on until 8 seconds after the last death on either side (`callouts.fight_quiet_seconds`). Meanwhile, news about an enemy's level, items, trip to base or absence waits, and is shown when the fight ends if it waited no more than 15 seconds (`held_callout_seconds`); an objective, an inhibitor open, a marked spell back and a suggestion are shown at once. A numbers window is called out once, when the fight ends, and only with at least 2 enemies down (`numbers_window_min_enemies`). The owner, after a game: each death made a callout, "its like i know" |
-| Focused enemy rows | a rule over the strip | by default each enemy's row is one line of facts; a second line shows only what may change a decision now: rank and record before 3:00 and never a bare "Unranked", the next item when it is likely and they can likely afford it, the likely place of the jungler or a roaming laner, a power level soon, a jungle path, a recent clue, a trip to base. "Detailed enemy rows" in Settings shows every line. The fight chance shows only with at least 2 alive on each side; the You panel's creep score pace only on the Rift |
+| Focused enemy rows | a rule over the strip | by default each enemy's row is one line of facts; a second line shows only what may change a decision now: rank and record before 3:00 and never a bare "Unranked", the next item when it is likely and they can likely afford it, the likely place of the jungler or a roaming laner, a power level soon, a jungle path, a recent clue, a trip to base. "Detailed enemy rows" in Settings shows every line there is room for ("The widgets", below), their health, armor, magic resist and unspent gold on one line. The fight chance shows only with at least 2 alive on each side; the You panel's creep score pace only on the Rift |
 | Item gold, finished items, each team's item gold | exact, at the patch's prices | each player's inventory priced at the catalog's total price (the scoreboard's price for an item the catalog lacks); a finished item is built from parts and into nothing, is not boots or a consumable, and costs at least 2000 gold, a floor to check on real data; a team's item gold is gold earned and spent, not gold in hand |
 | Item callouts | exact | "Caitlyn finished Infinity Edge" when a finished item appears in an enemy's inventory between two answers whose items were both known |
 | Roles (estimator 1) | given where the game assigns them; otherwise likely or a guess | each player gets a cost for each role from Smite, a support item, the other summoner spells and, after 3:00, the least CS on the team; each team's open roles go to its open players in the assignment of least total cost, found by trying all of them (120 for five); a player's role is "likely" when every assignment that changes it costs at least 2 more, otherwise a "guess". The costs are a hand-set prior, to be fitted on the roles the post-game timeline records |
@@ -168,13 +170,13 @@ down, and each enemy
 in role order with their role (in
 italics when worked out, with "?" when only a guess), champion, level, item gold and death timer,
 and under each the spells marked ("F 4:12", "R 1:05"), their record ("P4 · 3–2 W3 · 3 on champ ·
-off-role (MID)"), their health, armor and magic resist ("1.3k HP · 59 AR · 39 MR"), when they
+off-role (MID)"), their health, armor and magic resist beside the gold they hold ("1.3k HP ·
+59 AR · 39 MR", "1.4k ±0.3k unspent"; a band under 50 gold is left out), when they
 reach their next power level once it is within 1:30 ("6 in ~0:35"), their last trip to base for
 1:30 after it ("went back 7:42 · returns ~0:24"), the latest clue to where they are for 2:00
 after it ("at Dragon 0:40 ago"), where they likely are once unseen for 0:10 ("likely bot lane 60%
-· unseen 0:25"), their likely next item ("next Infinity Edge ·
-2.1k left · 40% now", with "?" when less likely than not, in the enemy color from 75%), and the
-gold they hold ("1.4k ±0.3k unspent"; a band under 50 gold is left out).
+· unseen 0:25"), and their likely next item ("next Infinity Edge ·
+2.1k left · 40% now", with "?" when less likely than not, in the enemy color from 75%).
 
 # Patch data
 
@@ -225,8 +227,12 @@ first recorded game confirms them.[^player-intel]
 It listens on 127.0.0.1 only, on a free port, and refuses any request whose `Host` is not
 `127.0.0.1` or `localhost`, so that a web page elsewhere cannot reach it by pointing a domain at
 127.0.0.1. It serves the page (`/`), its script and style, the state as JSON (`/state`) and as
-server-sent events (`/events`): the current state at once, then each new one, and a keep-alive
-comment every 15 seconds. It takes marks at `POST /marks`, `{"enemy_slot": 1-5, "spell":
+server-sent events (`/events`): the current state at once, then each new one, and after every two
+seconds without one a sign of life, an event of its own named `alive`
+(`KEEPALIVE_INTERVAL_SECONDS`). It is an event and not a comment because a page hears events only,
+and it comes that often because the page takes five seconds without a word for a stopped engine:
+with a comment, or a longer wait, every game whose clock stands still would dim ("The widgets",
+below). It takes marks at `POST /marks`, `{"enemy_slot": 1-5, "spell":
 "flash" | "summoner" | "ultimate"}`, only with the header `X-LeagueasyMode-Request: mark`, which a
 web page elsewhere cannot send without a preflight the server never answers. When the server shuts
 down, open streams end at once, so quitting does not wait on a page that is still
@@ -263,7 +269,8 @@ Where the player moved the widgets (the macOS app's "Edit layout") travels the s
 movable widget's offset from its usual place, as shares of the overlay's width and height, sent
 with `PUT /layout` only with the header `X-LeagueasyMode-Request: layout`, sent back with every
 state, and kept in `layout.json` (`LEAGUEASYMODE_LAYOUT` moves it). A file that cannot be read
-puts every widget in its usual place.
+puts every widget in its usual place. The server pulls back an offset past
+every place a drag can reach, which only the sliders can send (`WIDGET_OFFSET_LIMITS`).
 
 The owner's friends list (phase 11.5) is kept apart from both: their Riot IDs, written on the
 settings page one a line and saved with `PUT /friends` (header `X-LeagueasyMode-Request:
@@ -444,8 +451,37 @@ the post-game window's options were "overwhelming"; "can it be done through the 
 TypeScript in `overlay/web/src/`, under `strict` and every stricter check TypeScript has,
 compiled by `npm run build` (in `overlay/web/`) into `src/leagueasymode/overlay_web/`, so running
 the overlay never needs Node; the compiled files are committed and CI checks they are current.
-Between two states the countdown moves on from the time the last one arrived, by at most two
-seconds, so it ticks smoothly without running down during a pause.[^widgets]
+Between two states the countdown moves on from the time the last one arrived, so it ticks smoothly:
+only while the game's clock runs, by no more than the last two states were apart and by at most two
+seconds, so it does not run ahead during a pause.[^widgets]
+
+**A stopped engine.** Five seconds without a state or a sign of life during a game, and the page
+dims every widget and takes its colors away (`data-engine="away"` on the body, `overlay.css`), for
+their timers stand still then and must not pass for running ones. The next word from the engine
+brings them back. A state the page cannot read, from an engine of another build, is left out, with
+the reason once in the console.[^widgets]
+
+**Pills left out of the objective strip.** A strip wider than the window would lose its first and
+last pills, so whole pills are left out until it fits, the least urgent first: turrets down, then
+inhibitors, buffs, a monster's contest, a monster up or close, and the numbers window last
+(`PILL_DROP_RANKS`). The dragon always stays.[^widgets]
+
+**Inside the window.** A widget's place is kept as shares of the window and its size is in points,
+so what it holds now, or a smaller window, can put part of it outside. It is then shown just
+inside, and its kept place stays as it is. The enemy strip also stays above the minimap layer while
+that is on, whether the layer has something to draw or not. Held, its details make it taller, so it
+moves up to make room for them, as far as the end of League's kill feed, and back down at a
+glance.[^layout]
+
+**Lines left out of the enemy strip.** Only when it is still taller than that room are lines left
+out, one line of one row at a time until it fits: where an enemy was last seen first, then the
+jungle path, the next item, rank and record, the trip to base, the likely place, the stats and
+unspent gold, and a power level soon (`ENEMY_LINE_DROP_ORDER`). Of each kind a dead enemy's line
+goes first and the jungler's last. The strip's header lines go after those, the fight and win
+chances last. Each enemy's own line, their marked spells and the buttons to mark them always stay.
+With "Detailed enemy rows" on, a window 692 points high has room for every enemy's stats and unspent
+gold and a few lines more.[^widgets] While the strip is dragged it has the lines that fit in its
+usual place, so it is dropped at a height with a place clear of League's HUD.[^layout]
 
 # Working without a game
 
@@ -466,6 +502,7 @@ Chromium against a replay (Chromium from `uv run playwright install chromium`, o
 [^objectives]: `src/leagueasymode/inference/objectives.py`
 [^overlay-server]: `src/leagueasymode/overlay_server.py`
 [^widgets]: `overlay/web/src/overlay.ts`
+[^layout]: `overlay/web/src/layout.ts`
 [^replay]: `src/leagueasymode/replay.py`
 [^patch-data]: `src/leagueasymode/patch_data.py`
 [^data-dragon]: `src/leagueasymode/data_dragon.py`

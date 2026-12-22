@@ -213,9 +213,10 @@ interface HudRegion {
 // League's HUD at its default size, as shares of the window (layout slice L.3): a first guess,
 // seen against a 1920 × 925 window, to be checked on the Mac. The minimap is worked out from the
 // minimap layer, which sits on it.
+const KILL_FEED_REGION: HudRegion = { name: "Kill feed", left: 0.84, top: 0.05, right: 1, bottom: 0.3 };
 const FIXED_HUD_REGIONS: readonly HudRegion[] = [
   { name: "Score", left: 0.8, top: 0, right: 1, bottom: 0.045 },
-  { name: "Kill feed", left: 0.84, top: 0.05, right: 1, bottom: 0.3 },
+  KILL_FEED_REGION,
   { name: "Champion bar", left: 0.3, top: 0.83, right: 0.7, bottom: 1 },
   { name: "Chat", left: 0, top: 0.64, right: 0.25, bottom: 0.83 },
   { name: "Ally portraits", left: 0, top: 0.2, right: 0.045, bottom: 0.55 },
@@ -226,9 +227,11 @@ const MINIMAP_HEIGHT_SHARE = 0.22;
 const MOST_HUD_MOVES = 4;
 // The gap left between a moved widget and the region it was moved off, in pixels.
 const HUD_GAP_PIXELS = 4;
+// How far below the kill feed the enemy strip's usual place is (overlay.css), in pixels.
+const KILL_FEED_GAP_PIXELS = 8;
 
-/** Return League's HUD regions in this window: the fixed ones and the minimap. */
-function hudRegions(): HudRegion[] {
+/** Return League's minimap as a region: where the minimap layer is, whether it shows or not. */
+function minimapRegion(): HudRegion {
   const minimap = document.getElementById("minimap");
   const style = minimap === null ? null : getComputedStyle(minimap);
   const leagueScale = Number(style?.getPropertyValue("--minimap-scale") ?? "") || 1;
@@ -236,16 +239,19 @@ function hudRegions(): HudRegion[] {
   const heightShare = MINIMAP_HEIGHT_SHARE * leagueScale * fitScale;
   const widthShare = (heightShare * window.innerHeight) / window.innerWidth;
   const isLeft = minimap?.dataset["side"] === "left";
-  return [
-    ...FIXED_HUD_REGIONS,
-    {
-      name: "Minimap",
-      left: isLeft ? 0 : 1 - widthShare,
-      top: 1 - heightShare,
-      right: isLeft ? widthShare : 1,
-      bottom: 1,
-    },
-  ];
+  const { x_share: nudgeRight, y_share: nudgeDown } = currentMinimapFit;
+  return {
+    name: "Minimap",
+    left: (isLeft ? 0 : 1 - widthShare) + nudgeRight,
+    top: 1 - heightShare + nudgeDown,
+    right: (isLeft ? widthShare : 1) + nudgeRight,
+    bottom: 1 + nudgeDown,
+  };
+}
+
+/** Return League's HUD regions in this window: the fixed ones and the minimap. */
+function hudRegions(): HudRegion[] {
+  return [...FIXED_HUD_REGIONS, minimapRegion()];
 }
 
 /** Shade and name League's HUD regions, for edit mode: what a widget dropped there would cover. */
@@ -357,27 +363,111 @@ function settleOffHud(widget: MovableWidget, element: HTMLElement, offset: Widge
   return settled;
 }
 
+/** How high and how low a widget may be shown, in pixels from the window's top. */
+interface VerticalRoom {
+  readonly highestTopPixels: number;
+  readonly lowestBottomPixels: number;
+}
+
+/** Return what a widget would cover without the shift it is shown with now, or null when hidden. */
+function unshiftedBox(widget: MovableWidget): DOMRect | null {
+  const element = document.getElementById(WIDGET_ELEMENT_IDS[widget]);
+  const box = element === null ? null : coveredBox(element);
+  if (box === null || box.width === 0 || box.height === 0) {
+    return null;
+  }
+  const [shownRight, shownDown] = windowShifts[widget] ?? NO_SHIFT;
+  return new DOMRect(box.left - shownRight, box.top - shownDown, box.width, box.height);
+}
+
+/** Return how far right, in pixels, to show a box so that it is between the window's sides. */
+function neededRightPixels(keptBox: DOMRect): number {
+  return Math.max(0, -keptBox.left) - Math.max(0, keptBox.right - window.innerWidth);
+}
+
+/** Return whether a box, shown between the window's sides, stands over or under a region. */
+function sharesAColumn(keptBox: DOMRect, region: HudRegion): boolean {
+  const right = neededRightPixels(keptBox);
+  return (
+    keptBox.left + right < region.right * window.innerWidth &&
+    keptBox.right + right > region.left * window.innerWidth
+  );
+}
+
+/** Return where the enemy strip ends when it stands just above League's minimap. */
+function bottomAboveMinimapPixels(): number {
+  return minimapRegion().top * window.innerHeight - HUD_GAP_PIXELS;
+}
+
+/** Return where the enemy strip starts when it stands just below League's kill feed. */
+function topBelowKillFeedPixels(): number {
+  return KILL_FEED_REGION.bottom * window.innerHeight + KILL_FEED_GAP_PIXELS;
+}
+
+/**
+ * Return how high and how low the enemy strip may be shown from its kept place. It never reaches
+ * the minimap layer while that is on for the game, whether it has something to draw now or not,
+ * for a limit that came and went with the first camp's timer would move the strip each time. It
+ * is moved up as far as the kill feed's end, or the window's top edge where it stands beside the
+ * kill feed; a strip the player keeps higher than that stays there.
+ */
+function enemyStripRoom(keptBox: DOMRect): VerticalRoom {
+  const isMinimapLayerOn = document.getElementById("minimap")?.dataset["layer"] === "on";
+  const isOverMinimap = isMinimapLayerOn && sharesAColumn(keptBox, minimapRegion());
+  const isUnderKillFeed = sharesAColumn(keptBox, KILL_FEED_REGION);
+  return {
+    highestTopPixels: Math.max(0, Math.min(keptBox.top, isUnderKillFeed ? topBelowKillFeedPixels() : 0)),
+    lowestBottomPixels: isOverMinimap ? bottomAboveMinimapPixels() : window.innerHeight,
+  };
+}
+
+/**
+ * Return how tall the enemy strip can be, in pixels, once it is moved up as far as it goes. While
+ * it is dragged that is the room in its usual place, wherever it is: the strip keeps its lines on
+ * the way, and is dropped at a height that has a place clear of League's HUD.
+ */
+export function enemyStripRoomPixels(): number {
+  if (draggedWidget === "enemy_strip") {
+    return bottomAboveMinimapPixels() - topBelowKillFeedPixels();
+  }
+  const keptBox = unshiftedBox("enemy_strip");
+  if (keptBox === null) {
+    return window.innerHeight;
+  }
+  const { highestTopPixels, lowestBottomPixels } = enemyStripRoom(keptBox);
+  return lowestBottomPixels - highestTopPixels;
+}
+
+/**
+ * Return how far right and down, in pixels, to show a widget from its kept place: as little as
+ * brings it inside the window, and the enemy strip above the minimap layer.
+ */
+function neededShift(widget: MovableWidget, keptBox: DOMRect): WindowShift {
+  const { highestTopPixels, lowestBottomPixels } =
+    widget === "enemy_strip"
+      ? enemyStripRoom(keptBox)
+      : { highestTopPixels: 0, lowestBottomPixels: window.innerHeight };
+  const up = Math.min(
+    Math.max(0, keptBox.bottom - lowestBottomPixels),
+    Math.max(0, keptBox.top - highestTopPixels),
+  );
+  // What is still outside the window comes in, whatever it then covers.
+  const down = Math.max(0, up - keptBox.top) - Math.max(0, keptBox.bottom - up - window.innerHeight);
+  return [Math.round(neededRightPixels(keptBox)), Math.round(down - up)];
+}
+
 /**
  * Show a widget inside the window when its place, or what it now holds, would put part of it
- * outside: it is shifted by as little as brings it in, and its kept place does not change.
+ * outside, and the enemy strip above the minimap layer: it is shifted by as little as brings it
+ * there, and its kept place does not change.
  */
 function keepInWindow(widget: MovableWidget): void {
-  const element = document.getElementById(WIDGET_ELEMENT_IDS[widget]);
-  if (element === null || widget === draggedWidget) {
+  if (widget === draggedWidget) {
     return;
   }
   const [shownRight, shownDown] = windowShifts[widget] ?? NO_SHIFT;
-  const box = coveredBox(element);
-  const isShowing = box !== null && box.width > 0 && box.height > 0;
-  // Where the widget would be without the shift it has now.
-  const left = isShowing ? box.left - shownRight : 0;
-  const top = isShowing ? box.top - shownDown : 0;
-  const neededRight = isShowing
-    ? Math.round(Math.max(0, -left) - Math.max(0, left + box.width - window.innerWidth))
-    : 0;
-  const neededDown = isShowing
-    ? Math.round(Math.max(0, -top) - Math.max(0, top + box.height - window.innerHeight))
-    : 0;
+  const keptBox = unshiftedBox(widget);
+  const [neededRight, neededDown] = keptBox === null ? NO_SHIFT : neededShift(widget, keptBox);
   if (neededRight === shownRight && neededDown === shownDown) {
     return;
   }

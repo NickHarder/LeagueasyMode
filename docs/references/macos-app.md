@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check and open at login, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-10-29T22:59:03Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T05:56:29Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -131,6 +131,9 @@ take a button inside them away, so it sits in the notice instead. In edit mode L
 named (score, kill feed, champion bar, chat, ally portraits, and the minimap where the minimap
 layer sits); a widget dropped on one, or grown over it, is moved the shortest way off it, and no
 widget is left outside the window (the owner: "move them off automatically"; layout slice L.3).
+A widget that later grows, or a smaller window, does not put part of one outside either: it is
+shown just inside, and the enemy strip above the minimap layer, while the kept place stays as it is
+([the engine and the overlay page](engine-and-overlay.md), "The widgets").
 The regions are shares of the window, a first guess at League's HUD at its default size, to be
 checked on the Mac. The enemy strip's usual place moved below the kill feed, which it covered. Escape, ⌃⌥⌘L, the menu item again, hiding the overlay, or two minutes end it, and
 every click goes to the game again; "Reset layout", in the menu or on the notice at the bottom of

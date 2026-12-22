@@ -43,7 +43,13 @@ import {
   isOverlayState,
   overlayStateProblem,
 } from "./state.js";
-import { applyLayout, isEditingLayout, keepWidgetsInWindow, startLayoutEditing } from "./layout.js";
+import {
+  applyLayout,
+  enemyStripRoomPixels,
+  isEditingLayout,
+  keepWidgetsInWindow,
+  startLayoutEditing,
+} from "./layout.js";
 import { listenForMarks, markButtonsElement, reportClickRegions } from "./marking.js";
 import { updateRoastCard } from "./roast_card.js";
 import { speak } from "./speech.js";
@@ -779,6 +785,36 @@ export function formatUltimateRank(rank: number | null): string | null {
   return rank === 0 ? "no R" : `R${String(rank)}`;
 }
 
+/**
+ * Return the line of an enemy's numbers in the detailed rows: their health, armor and magic resist
+ * and the gold they hold, as far as each is known; null when neither is. They share a line, for
+ * two would take the room of every other line in a small window.
+ */
+function enemyNumbersElement(card: PlayerCard): HTMLElement | null {
+  const numberElements: HTMLElement[] = [];
+  if (card.combat_stats !== null) {
+    const statsElement = document.createElement("span");
+    statsElement.className = "enemy-stats";
+    statsElement.dataset["source"] = card.combat_stats.source;
+    statsElement.textContent = formatDefensiveStats(card.combat_stats);
+    numberElements.push(statsElement);
+  }
+  if (card.gold !== null) {
+    const unspentElement = document.createElement("span");
+    unspentElement.className = "enemy-unspent";
+    unspentElement.dataset["source"] = card.gold.source;
+    unspentElement.textContent = formatUnspentGold(card.gold);
+    numberElements.push(unspentElement);
+  }
+  if (numberElements.length === 0) {
+    return null;
+  }
+  const line = document.createElement("span");
+  line.className = "enemy-numbers";
+  line.append(...numberElements);
+  return line;
+}
+
 /** Return the row that draws one enemy: champion, level, item gold, the death timer and stats. */
 function enemyRowElement(
   card: PlayerCard,
@@ -792,6 +828,7 @@ function enemyRowElement(
   const row = document.createElement("div");
   row.className = "enemy-row";
   row.dataset["dead"] = card.is_dead ? "true" : "false";
+  row.dataset["role"] = card.role;
   const roleElement = document.createElement("span");
   roleElement.className = "enemy-role";
   roleElement.dataset["confidence"] = card.role_confidence;
@@ -865,12 +902,9 @@ function enemyRowElement(
     intelElement.textContent = formatIntel(card.intel);
     row.append(intelElement);
   }
-  if (card.combat_stats !== null && isDetailed) {
-    const statsElement = document.createElement("span");
-    statsElement.className = "enemy-stats";
-    statsElement.dataset["source"] = card.combat_stats.source;
-    statsElement.textContent = formatDefensiveStats(card.combat_stats);
-    row.append(statsElement);
+  const numbersElement = isDetailed ? enemyNumbersElement(card) : null;
+  if (numbersElement !== null) {
+    row.append(numbersElement);
   }
   const powerLevelText =
     card.level_estimate === null ? null : formatPowerLevelSoon(card.level_estimate, gameTimeSeconds);
@@ -929,13 +963,6 @@ function enemyRowElement(
     nextItemElement.dataset["likely"] = chance !== null && chance >= LIKELY_TO_AFFORD ? "true" : "false";
     nextItemElement.textContent = formatNextItem(card.next_item);
     row.append(nextItemElement);
-  }
-  if (card.gold !== null && isDetailed) {
-    const unspentElement = document.createElement("span");
-    unspentElement.className = "enemy-unspent";
-    unspentElement.dataset["source"] = card.gold.source;
-    unspentElement.textContent = formatUnspentGold(card.gold);
-    row.append(unspentElement);
   }
   return row;
 }
@@ -1070,19 +1097,21 @@ function withoutEstimates(card: PlayerCard): PlayerCard {
   return { ...card, gold: null, level_estimate: null, last_back: null, next_item: null, last_clue: null, location: null };
 }
 
-// When the enemy strip would reach the minimap layer or the window's bottom edge, these lines are
-// left out of every row, the first here first, until it fits. Last to go are what the strip
-// opens with; each enemy's own line, their marked spells and the buttons to mark them always stay.
-const ENEMY_STRIP_DROP_ORDER: readonly string[] = [
-  ".enemy-unspent",
-  ".enemy-stats",
-  ".enemy-intel",
+// When the enemy strip is taller than the room it has, lines are left out until it fits: first of
+// the rows, a kind at a time in this order, then of what the strip opens with. Each enemy's own
+// line, their marked spells and the buttons to mark them always stay.
+const ENEMY_LINE_DROP_ORDER: readonly string[] = [
   ".enemy-seen",
   ".enemy-jungle-path",
   ".enemy-next-item",
+  ".enemy-intel",
   ".enemy-back",
   ".enemy-location",
+  // Late, for a player who has it on asked for it: only "Detailed enemy rows" shows this line.
+  ".enemy-numbers",
   ".enemy-power-level",
+];
+const ENEMY_STRIP_HEADER_DROP_ORDER: readonly string[] = [
   ".ward-list",
   ".camp-timers",
   ".gold-lead",
@@ -1090,35 +1119,44 @@ const ENEMY_STRIP_DROP_ORDER: readonly string[] = [
   ".fight-chance",
   ".win-chance",
 ];
-// The strip keeps this far above the minimap layer, or the window's bottom edge, in pixels.
-const ENEMY_STRIP_BOTTOM_GAP_PIXELS = 8;
 
-/**
- * Return the lowest the enemy strip may reach, in pixels from the window's top: just above the
- * minimap layer when the strip stands over it, the window's bottom edge otherwise.
- */
-function enemyStripLowestBottomPixels(strip: HTMLElement): number {
-  const stripBox = strip.getBoundingClientRect();
-  const minimapBox = requireElement("minimap").getBoundingClientRect();
-  const isOverMinimap =
-    minimapBox.width > 0 && stripBox.left < minimapBox.right && stripBox.right > minimapBox.left;
-  return (isOverMinimap ? minimapBox.top : window.innerHeight) - ENEMY_STRIP_BOTTOM_GAP_PIXELS;
+/** Return when a row loses a line of a kind: a dead enemy's first, the jungler's last. */
+function rowDropRank(row: HTMLElement): number {
+  if (row.dataset["dead"] === "true") {
+    return 0;
+  }
+  return row.dataset["role"] === "JUNGLE" ? 2 : 1;
+}
+
+/** Return the strip's lines that may be left out, the first to go first. */
+function linesInDropOrder(strip: HTMLElement): HTMLElement[] {
+  // Between two laners, the lower in the strip first.
+  const rows = [...strip.querySelectorAll<HTMLElement>(".enemy-row")]
+    .reverse()
+    .sort((first, second) => rowDropRank(first) - rowDropRank(second));
+  const rowLines = ENEMY_LINE_DROP_ORDER.flatMap((lineSelector) =>
+    rows.flatMap((row) => [...row.querySelectorAll<HTMLElement>(lineSelector)]),
+  );
+  const headerLines = ENEMY_STRIP_HEADER_DROP_ORDER.flatMap((lineSelector) => [
+    ...strip.querySelectorAll<HTMLElement>(lineSelector),
+  ]);
+  return [...rowLines, ...headerLines];
 }
 
 /**
- * Leave lines out of the enemy strip until it ends above the minimap layer and inside the window.
- * With every setting that shows more turned on, five enemies' rows are taller than a 1440-point
- * window has room for under League's kill feed, and the last enemies were drawn under the minimap
- * layer or past the window's bottom edge.
+ * Leave lines out of the enemy strip, one at a time, until it is no taller than the room it has
+ * once moved up (`enemyStripRoomPixels`). With every setting that shows more turned on, five
+ * enemies' rows are taller than a 1440-point window has room for between League's kill feed and
+ * its minimap, and the last enemies were drawn under the minimap layer or past the window's
+ * bottom edge.
  */
 function dropLinesUntilTheEnemyStripFits(strip: HTMLElement): void {
-  for (const lineSelector of ENEMY_STRIP_DROP_ORDER) {
-    if (strip.getBoundingClientRect().bottom <= enemyStripLowestBottomPixels(strip)) {
+  const roomPixels = enemyStripRoomPixels();
+  for (const line of linesInDropOrder(strip)) {
+    if (strip.getBoundingClientRect().height <= roomPixels) {
       return;
     }
-    for (const line of strip.querySelectorAll(lineSelector)) {
-      line.remove();
-    }
+    line.remove();
   }
 }
 
@@ -1305,6 +1343,7 @@ function renderMinimap(nowMilliseconds: number): void {
   const received = latestReceivedState;
   const gameTimeSeconds = received === null ? null : currentGameTimeSeconds(received, nowMilliseconds);
   if (received === null || !received.state.is_game_running || gameTimeSeconds === null) {
+    minimap.dataset["layer"] = "off";
     minimap.hidden = true;
     minimap.replaceChildren();
     return;
@@ -1312,10 +1351,13 @@ function renderMinimap(nowMilliseconds: number): void {
   const state = received.state;
   // League's minimap off the Rift is another map, which the layer's places do not fit.
   if (!state.preferences.show_minimap || !state.is_summoners_rift) {
+    minimap.dataset["layer"] = "off";
     minimap.hidden = true;
     minimap.replaceChildren();
     return;
   }
+  // On for this game, also while it has nothing to draw: the enemy strip stays above it.
+  minimap.dataset["layer"] = "on";
   const layout = state.minimap ?? { scale: 1, is_flipped: false };
   minimap.style.setProperty("--minimap-scale", String(layout.scale));
   minimap.dataset["side"] = layout.is_flipped ? "left" : "right";
@@ -1510,7 +1552,7 @@ function render(): void {
   markEngineAway(nowMilliseconds);
   renderDragonWidget(nowMilliseconds);
   renderObjectivePills(nowMilliseconds);
-  // Before the enemy strip, which ends above the minimap layer when that shows.
+  // Before the enemy strip, which ends above the minimap layer when that is on.
   renderMinimap(nowMilliseconds);
   renderEnemyStrip(nowMilliseconds);
   renderCallouts(nowMilliseconds);
