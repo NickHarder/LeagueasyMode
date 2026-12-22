@@ -213,6 +213,7 @@ def compute_overlay_state(
         intel_rules=tuning.intel,
         position_rules=tuning.positions,
         build_rules=tuning.build_path,
+        gold_rules=tuning.swiftplay_gold if snapshot.game_data.is_swiftplay else tuning.gold,
         friend_riot_ids=friend_riot_ids,
     )
     # The win chance reads the dragons taken, none off the Rift; only the Rift shows the timer.

@@ -16,10 +16,11 @@ from leagueasymode.game_state import ScoreboardPlayer
 from leagueasymode.inference import build_path
 from leagueasymode.inference.build_path import BUILD_RULES, BuildRules, next_item
 from leagueasymode.inference.callouts import CalloutTracker
-from leagueasymode.inference.gold import GoldTracker
+from leagueasymode.inference.gold import GoldRules, GoldTracker, SwiftplayGoldRules
 from leagueasymode.overlay_state import GoldEstimate, NextItemEstimate, OverlayState, PlayerCard
 from leagueasymode.patch_data import CatalogItem, ItemCatalog
 from leagueasymode.player_intel import PlayerRecord, RecentGame
+from leagueasymode.tuning import Tuning
 
 PATCH_STATS: Final = fixture_patch_stats()
 LONG_SWORD: Final = (1036, "Long Sword", 350)
@@ -214,6 +215,30 @@ def test_swiftplays_1400_starting_gold_is_no_income() -> None:
     missing_gold = you.next_item.remaining_gold - 1100
     assert you.next_item.affordable_at_game_time_seconds == pytest.approx(
         1265.0 + missing_gold / (1000 / 1200)
+    )
+
+
+@pytest.mark.parametrize(
+    ("game_mode", "tuning"),
+    [
+        ("CLASSIC", Tuning(gold=GoldRules(starting_gold=900.0))),
+        ("SWIFTPLAY", Tuning(swiftplay_gold=SwiftplayGoldRules(starting_gold=900.0))),
+    ],
+)
+def test_a_tuned_starting_gold_is_no_income_either(game_mode: str, tuning: Tuning) -> None:
+    state = compute_overlay_state(
+        all_game_data(1265.0, current_gold=2400.0, game_mode=game_mode),
+        CATALOG,
+        patch_stats=fixture_patch_stats(),
+        gold_tracker=GoldTracker(tuning.gold, tuning.swiftplay_gold),
+        tuning=tuning,
+    )
+    you = next(card for card in state.players if card.is_you)
+    assert you.gold is not None
+    assert you.next_item is not None
+    income_per_second = (you.gold.total_gold - 900) / 1200
+    assert you.next_item.affordable_at_game_time_seconds == pytest.approx(
+        1265.0 + (you.next_item.remaining_gold - 2400) / income_per_second
     )
 
 

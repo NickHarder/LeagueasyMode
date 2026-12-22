@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict
 
 from leagueasymode.data_dragon import PatchStats
 from leagueasymode.game_state import ScoreboardPlayer
-from leagueasymode.inference.gold import GOLD_RULES, chance_of_affording
+from leagueasymode.inference.gold import GOLD_RULES, GoldRules, chance_of_affording
 from leagueasymode.overlay_state import GoldEstimate, NextItemEstimate
 from leagueasymode.patch_data import BOOTS_CATEGORY, CatalogItem, ItemCatalog
 from leagueasymode.player_intel import PlayerRecord, RecentGame
@@ -63,7 +63,6 @@ STAT_CATEGORIES: Final = frozenset().union(*CLASS_CATEGORIES.values())
 # Summoner's Rift's items have ids below this; other modes' are numbered from it up.
 HIGHEST_RIFT_ITEM_ID: Final = 9999
 # Income is counted from when passive gold starts, and over at least a minute.
-INCOME_STARTS_AT_SECONDS: Final = GOLD_RULES.passive_gold_rates[0][0]
 SHORTEST_INCOME_SECONDS: Final = 60.0
 # A catalog's remembered answers are dropped when there are this many. A recorded game needs some
 # 200, but a catalog can outlive its game, when the League client does not answer at the next.
@@ -128,7 +127,7 @@ def next_item(
     record: PlayerRecord | None = None,
     champion_id: int = 0,
     gold: GoldEstimate | None = None,
-    starting_gold: float = GOLD_RULES.starting_gold,
+    gold_rules: GoldRules = GOLD_RULES,
     game_time_seconds: float,
     rules: BuildRules = BUILD_RULES,
 ) -> NextItemEstimate | None:
@@ -141,7 +140,8 @@ def next_item(
         record: Their recent games, for what they built; None when unknown.
         champion_id: The client's id of their champion, to find their games on it.
         gold: Their gold, for the chance to afford it; None while unknown.
-        starting_gold: What the game's mode gives at the start, which is no income.
+        gold_rules: The gold numbers it follows: what the start gives, which is no income, and
+            when income starts.
         game_time_seconds: The game's clock.
         rules: The weights.
 
@@ -179,7 +179,7 @@ def next_item(
             _affordable_at(
                 gold,
                 remaining_gold,
-                earned_gold=gold.total_gold - starting_gold,
+                gold_rules=gold_rules,
                 game_time_seconds=game_time_seconds,
             )
             if gold is not None
@@ -382,14 +382,14 @@ def _class_fit(
 
 
 def _affordable_at(
-    gold: GoldEstimate, remaining_gold: float, *, earned_gold: float, game_time_seconds: float
+    gold: GoldEstimate, remaining_gold: float, *, gold_rules: GoldRules, game_time_seconds: float
 ) -> float:
     """Return when a player will hold some gold, at their income so far.
 
     Args:
         gold: Their gold.
         remaining_gold: The gold.
-        earned_gold: What they have earned past the start.
+        gold_rules: What the start gives, and when income starts.
         game_time_seconds: The game's clock.
 
     Returns:
@@ -398,6 +398,7 @@ def _affordable_at(
     missing_gold = remaining_gold - gold.unspent_gold
     if missing_gold <= 0:
         return game_time_seconds
-    earning_seconds = max(game_time_seconds - INCOME_STARTS_AT_SECONDS, SHORTEST_INCOME_SECONDS)
-    income_per_second = max(earned_gold, 1.0) / earning_seconds
+    income_starts_at_seconds = gold_rules.passive_gold_rates[0][0]
+    earning_seconds = max(game_time_seconds - income_starts_at_seconds, SHORTEST_INCOME_SECONDS)
+    income_per_second = max(gold.total_gold - gold_rules.starting_gold, 1.0) / earning_seconds
     return game_time_seconds + missing_gold / income_per_second

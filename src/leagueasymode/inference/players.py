@@ -16,12 +16,7 @@ from leagueasymode.inference.cooldowns import (
     marked_spell_names,
     player_ultimate_rank,
 )
-from leagueasymode.inference.gold import (
-    GOLD_RULES,
-    SWIFTPLAY_GOLD_RULES,
-    PlayerKey,
-    player_key,
-)
+from leagueasymode.inference.gold import GOLD_RULES, GoldRules, PlayerKey, player_key
 from leagueasymode.inference.intel import (
     INTEL_RULES,
     IntelRules,
@@ -83,6 +78,7 @@ def player_cards(
     intel_rules: IntelRules = INTEL_RULES,
     position_rules: PositionRules = POSITION_RULES,
     build_rules: BuildRules = BUILD_RULES,
+    gold_rules: GoldRules = GOLD_RULES,
     friend_riot_ids: frozenset[str] = frozenset(),
 ) -> list[PlayerCard]:
     """Return a card for every player, in the order of `players_in_card_order`.
@@ -103,6 +99,7 @@ def player_cards(
         intel_rules: The intel's hand-set thresholds.
         position_rules: The positions'.
         build_rules: The build path's weights.
+        gold_rules: The gold numbers of this game's mode, which the gold estimates follow.
         friend_riot_ids: The owner's friends' Riot IDs, in lower case, whose cards are marked.
 
     Returns:
@@ -158,6 +155,7 @@ def player_cards(
                 patch_stats,
                 player_records=player_records,
                 gold=gold_estimates.get(player_key(player)) if gold_estimates is not None else None,
+                gold_rules=gold_rules,
                 rules=build_rules,
             ),
             last_clue=_last_clue(player, position_clues),
@@ -215,6 +213,7 @@ def _next_item(
     *,
     player_records: PlayerRecords | None,
     gold: GoldEstimate | None,
+    gold_rules: GoldRules,
     rules: BuildRules,
 ) -> NextItemEstimate | None:
     """Return a player's likely next finished item, with what their record says they build.
@@ -226,13 +225,13 @@ def _next_item(
         patch_stats: The patch's stats, for the champion's classes; None while unknown.
         player_records: Each player's record; None while unknown.
         gold: Their gold; None while it is not followed.
+        gold_rules: The gold numbers it follows.
         rules: The build path's weights.
 
     Returns:
         The item, or None without the catalog or any candidate.
     """
     game_record = player_records.get(player_key(player)) if player_records is not None else None
-    gold_rules = SWIFTPLAY_GOLD_RULES if snapshot.game_data.is_swiftplay else GOLD_RULES
     return next_item(
         player,
         item_catalog,
@@ -240,7 +239,7 @@ def _next_item(
         record=game_record.record if game_record is not None else None,
         champion_id=game_record.champion_id if game_record is not None else 0,
         gold=gold,
-        starting_gold=gold_rules.starting_gold,
+        gold_rules=gold_rules,
         game_time_seconds=snapshot.game_data.game_time_seconds,
         rules=rules,
     )
