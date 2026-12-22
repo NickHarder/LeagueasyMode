@@ -64,7 +64,12 @@ def make_stand_in_app(app_path: Path) -> None:
     write_program(contents / "Helpers" / "uv", UV_STAND_IN)
     write_program(contents / "MacOS" / "LeagueasyOverlay", APP_STAND_IN)
     write_program(contents / "MacOS" / "LeagueasyOverlay.py", APP_STAND_IN_PROGRAM)
-    for resource in ("AppIcon.icns", "engine/leagueasymode.whl", "engine/python-version"):
+    for resource in (
+        "AppIcon.icns",
+        "open_with_league.sh",
+        "engine/leagueasymode.whl",
+        "engine/python-version",
+    ):
         resource_path = contents / "Resources" / resource
         resource_path.parent.mkdir(parents=True, exist_ok=True)
         resource_path.write_text("a stand-in\n")
