@@ -24,7 +24,7 @@ everything else counted, corrects it for every player of your kind.
 import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from statistics import NormalDist
 from typing import Final, Literal
 
@@ -37,7 +37,12 @@ from leagueasymode.game_state import (
     ScoreboardItem,
     ScoreboardPlayer,
 )
-from leagueasymode.inference.objectives import BARON_KILL_EVENT, INHIBITOR_KILLED_EVENT
+from leagueasymode.inference.objectives import (
+    BARON_KILL_EVENT,
+    DRAGON_KILL_EVENT,
+    ELDER_DRAGON_TYPE,
+    INHIBITOR_KILLED_EVENT,
+)
 from leagueasymode.inference.structure_names import read_inhibitor_name, read_turret_name
 from leagueasymode.overlay_state import GoldEstimate, PlayerCard, TeamGold
 from leagueasymode.patch_data import CONSUMABLE_CATEGORY, ItemCatalog
@@ -51,6 +56,7 @@ type GoldRates = tuple[tuple[float, float], ...]
 
 CHAMPION_KILL_EVENT: Final = "ChampionKill"
 TURRET_KILLED_EVENT: Final = "TurretKilled"
+OUTER_TURRET_TIER: Final = "outer"
 OTHER_TEAM: Final = {"ORDER": "CHAOS", "CHAOS": "ORDER"}
 # Between a champion's alias and a player's place among their team's players on that champion.
 SAME_CHAMPION_SEPARATOR: Final = "#"
@@ -83,8 +89,9 @@ NEW_GAME_SLACK_SECONDS: Final = 5.0
 class GoldRules(BaseModel):
     """The season's gold numbers, and how unsure the model is of each kind of income.
 
-    From the patch notes: patch 26.16's passive gold and minion gold, patch 25.9's bounties by
-    level. Those no source confirmed are marked "unconfirmed"; recordings check every one.
+    Read off the owner's recordings of patches 16.20 to 16.22: the player's own gold, which is
+    exact twice a second in each of the five full Rift games, and the match timelines of 529 past
+    games of standard Rift, none of them one of those five.
 
     `tuning.json`'s "gold".
     """
@@ -92,36 +99,48 @@ class GoldRules(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     starting_gold: float = 500.0
-    # 10.5 gold per 5 seconds from 1:30, 11.5 from 15:00, 13 from 25:00.
-    passive_gold_rates: GoldRates = ((90.0, 2.1), (900.0, 2.3), (1500.0, 2.6))
-    # A lane creep's average gold: 3 melee (19) and 3 ranged (14) a wave, and a cannon (50, and 1
-    # more every 90 seconds) every third wave, every second from 15:00, every wave from 25:00.
-    lane_gold_per_creep: GoldRates = ((0.0, 18.5), (900.0, 20.1), (1500.0, 23.9))
-    # Unconfirmed: what the jungle's camps pay for each point of creep score they give.
-    jungle_gold_per_creep: GoldRates = ((0.0, 22.0),)
-    # A kill pays 300 up to level 6, then 10 more a level, to 420 at 18.
+    # The same all game: the raises at 15:00 and 25:00 of the patch notes are in no recording.
+    passive_gold_rates: GoldRates = ((65.0, 2.04),)
+    # A creep's average gold: melee 20 and ranged 14 all game, a cannon 50 growing to 98, and more
+    # cannons from 15:00 and again from 25:00.
+    lane_gold_per_creep: GoldRates = ((0.0, 20.0), (900.0, 21.5), (1500.0, 25.0))
+    # What the jungle's camps pay for each point of creep score they give.
+    jungle_gold_per_creep: GoldRates = ((0.0, 22.7), (480.0, 23.6), (900.0, 24.6), (1500.0, 26.0))
+    # A kill pays 300 up to level 6, then 10 more a level, to 420 at 18; the game's first pays 100
+    # more.
     base_bounty_gold: float = 300.0
     base_bounty_last_flat_level: int = 6
     base_bounty_gold_per_level: float = 10.0
+    first_blood_gold: float = 100.0
+    # What a victim is worth less after one death without a kill or an assist since, after two,
+    # and so on; the last for any more.
+    repeated_death_gold_losses: tuple[float, ...] = (0.0, 30.0, 85.0, 125.0, 150.0, 180.0)
     # A bounty of 1 gold for every 3 earned from kills and assists since the last death, less the
-    # first 100. Unconfirmed: its cap.
+    # first 100. Unconfirmed: its cap. Nobody whose team is behind carries one: over 10,626 kills
+    # it is paid in proportion to the team's lead, in full from about this much. Paid whatever the
+    # lead, it made a player's gold worse than no bounty at all.
     bounty_gold_per_gold_earned: float = 1 / 3
     unapplied_bounty_gold: float = 100.0
     max_bounty_gold: float = 700.0
+    full_bounty_team_lead_gold: float = 2000.0
     # The assisters share half the base bounty; none of the bounty above it.
     assist_share: float = 0.5
-    # Unconfirmed, from the wiki: (tier, gold to each of the destroying team, gold shared by the
-    # champions that took it).
+    # (tier, gold to each of the destroying team, gold shared by the champions that took it).
     turret_gold: tuple[tuple[str, float, float], ...] = (
-        ("outer", 50.0, 250.0),
-        ("inner", 25.0, 425.0),
-        ("inhibitor", 25.0, 375.0),
-        ("nexus", 0.0, 50.0),
+        ("outer", 50.0, 700.0),
+        ("inner", 25.0, 500.0),
+        ("inhibitor", 25.0, 400.0),
+        ("nexus", 50.0, 0.0),
     )
-    # Unconfirmed: gold shared by the champions that take an inhibitor, and Baron's gold to each
-    # of the team that kills it.
-    inhibitor_gold: float = 50.0
-    baron_gold: float = 300.0
+    # An outer turret's plates, 120 gold each, fall at 14:00. The feed never shows one taken, and
+    # who takes the turret has mostly taken them, so until then they are in its shared gold.
+    plates_fall_at_seconds: float = 840.0
+    outer_turret_shared_gold_without_plates: float = 250.0
+    # Gold shared by the champions that take an inhibitor, and Baron's and the Elder Dragon's to
+    # each of the team that kills it. No other epic monster pays gold.
+    inhibitor_gold: float = 150.0
+    baron_gold: float = 150.0
+    elder_dragon_gold: float = 150.0
     # Unconfirmed: the gold each of the quest's first two stages takes (sources give 400 or 500,
     # and 800 or 1000), how fast a support earns it, what the finished item pays, and what each
     # stage is worth when the catalog does not say what World Atlas cost.
@@ -174,6 +193,67 @@ class FeedGold:
 
 
 NO_FEED_GOLD: Final = FeedGold()
+
+
+@dataclass
+class _FeedLedger:
+    """What the feed has paid so far, and what the next kill's worth depends on."""
+
+    champion_gold: defaultdict[PlayerKey, float] = field(default_factory=lambda: defaultdict(float))
+    objective_gold: defaultdict[PlayerKey, float] = field(
+        default_factory=lambda: defaultdict(float)
+    )
+    # Since each player's last death, from kills and assists.
+    earned_since_death: defaultdict[PlayerKey, float] = field(
+        default_factory=lambda: defaultdict(float)
+    )
+    # Each player's deaths in a row without a kill or an assist between them.
+    deaths_in_a_row: Counter[PlayerKey] = field(default_factory=Counter)
+    team_gold: defaultdict[str, float] = field(default_factory=lambda: defaultdict(float))
+    is_first_blood_paid: bool = False
+
+    def pay_for_champions(self, key: PlayerKey, gold: float) -> None:
+        """Take in what a kill paid its killer or an assister.
+
+        Args:
+            key: The player paid.
+            gold: The gold.
+        """
+        self.champion_gold[key] += gold
+        self.earned_since_death[key] += gold
+        self.team_gold[key[0]] += gold
+        self.deaths_in_a_row[key] = 0
+        self.is_first_blood_paid = True
+
+    def pay_for_objectives(self, key: PlayerKey, gold: float) -> None:
+        """Take in what an objective paid a player.
+
+        Args:
+            key: The player paid.
+            gold: The gold.
+        """
+        self.objective_gold[key] += gold
+        self.team_gold[key[0]] += gold
+
+    def count_death(self, key: PlayerKey) -> None:
+        """Take in a player's death.
+
+        Args:
+            key: The player.
+        """
+        self.earned_since_death[key] = 0.0
+        self.deaths_in_a_row[key] += 1
+
+    def team_lead(self, team: str) -> float:
+        """Return how far a team leads by what the feed paid.
+
+        Args:
+            team: The team.
+
+        Returns:
+            The gold; below 0 when it is behind.
+        """
+        return self.team_gold[team] - self.team_gold[OTHER_TEAM[team]]
 
 
 @dataclass(frozen=True)
@@ -302,37 +382,46 @@ def creep_kind_of(player: ScoreboardPlayer) -> CreepKind:
     return "jungle" if has_smite else "lane"
 
 
-def feed_gold(snapshot: GameSnapshot, rules: GoldRules = GOLD_RULES) -> dict[PlayerKey, FeedGold]:
+def feed_gold(
+    snapshot: GameSnapshot,
+    rules: GoldRules = GOLD_RULES,
+    victim_levels: Mapping[int, int] | None = None,
+) -> dict[PlayerKey, FeedGold]:
     """Return what each player earned from the feed: kills and assists, and objectives.
 
-    A kill pays the base bounty of the victim's level now, which the victim had or passed when they
-    died, and the bounty they had built from kills and assists since their last death.
+    A kill pays the base bounty of the victim's level, less when they keep dying, and the bounty
+    they had built from kills and assists since their last death, as far as their team leads.
 
     Args:
         snapshot: The game's state.
         rules: The gold numbers.
+        victim_levels: The victim's level at each kill seen as it happened, by the kill's id in
+            the feed; the level now stands in for a kill that is not there.
 
     Returns:
         The gold by player; a player who earned none from the feed is left out.
     """
-    champion_gold: defaultdict[PlayerKey, float] = defaultdict(float)
-    objective_gold: defaultdict[PlayerKey, float] = defaultdict(float)
-    earned_since_death: defaultdict[PlayerKey, float] = defaultdict(float)
+    ledger = _FeedLedger()
     for event in snapshot.event_list.events:
         if event.event_name == CHAMPION_KILL_EVENT:
             victim = snapshot.player_named(event.victim_name)
             if victim is None:
                 continue
-            for key, gold in _kill_payments(event, snapshot, victim, earned_since_death, rules):
-                champion_gold[key] += gold
-                earned_since_death[key] += gold
-            earned_since_death[player_key(victim)] = 0.0
+            victim_level = (victim_levels or {}).get(event.event_id, victim.level)
+            payments = _kill_payments(
+                event, snapshot, victim, victim_level=victim_level, ledger=ledger, rules=rules
+            )
+            for key, gold in payments:
+                ledger.pay_for_champions(key, gold)
+            ledger.count_death(player_key(victim))
         else:
             for key, gold in _objective_payments(event, snapshot, rules):
-                objective_gold[key] += gold
+                ledger.pay_for_objectives(key, gold)
     return {
-        key: FeedGold(champion_gold=champion_gold[key], objective_gold=objective_gold[key])
-        for key in champion_gold.keys() | objective_gold.keys()
+        key: FeedGold(
+            champion_gold=ledger.champion_gold[key], objective_gold=ledger.objective_gold[key]
+        )
+        for key in ledger.champion_gold.keys() | ledger.objective_gold.keys()
     }
 
 
@@ -452,6 +541,8 @@ class GoldTracker:
         self._players: Final[dict[PlayerKey, _PlayerGold]] = {}
         self._creep_tuning: Final[dict[CreepKind, float]] = {"lane": 1.0, "jungle": 1.0}
         self._last_game_time_seconds = 0.0
+        # Each kill's victim's level when the kill was first seen, by its id in the feed.
+        self._victim_levels: Final[dict[int, int]] = {}
         # The catalog the inventories' worth was last worked out with.
         self._last_item_catalog: ItemCatalog | None = None
 
@@ -470,6 +561,7 @@ class GoldTracker:
         game_time_seconds = snapshot.game_data.game_time_seconds
         if game_time_seconds < self._last_game_time_seconds - NEW_GAME_SLACK_SECONDS:
             self._players.clear()
+            self._victim_levels.clear()
             self._creep_tuning.update({"lane": 1.0, "jungle": 1.0})
         self._last_game_time_seconds = game_time_seconds
         # A rise in an inventory's worth is a purchase only between two answers priced by the
@@ -477,7 +569,8 @@ class GoldTracker:
         # catalog's arrival raises every inventory's worth at once, which is no shopping trip.
         are_prices_comparable = item_catalog is not None and item_catalog is self._last_item_catalog
         self._last_item_catalog = item_catalog
-        gold_from_feed = feed_gold(snapshot, self.rules)
+        self._note_victim_levels(snapshot)
+        gold_from_feed = feed_gold(snapshot, self.rules, self._victim_levels)
         incomes: dict[PlayerKey, Income] = {}
         for player in snapshot.players:
             key = player_key(player)
@@ -510,6 +603,19 @@ class GoldTracker:
             )
             for key, income in incomes.items()
         }
+
+    def _note_victim_levels(self, snapshot: GameSnapshot) -> None:
+        """Remember the level of each new kill's victim, which the scoreboard shows only now.
+
+        Args:
+            snapshot: The game's state.
+        """
+        for event in snapshot.event_list.events:
+            if event.event_name != CHAMPION_KILL_EVENT or event.event_id in self._victim_levels:
+                continue
+            victim = snapshot.player_named(event.victim_name)
+            if victim is not None:
+                self._victim_levels[event.event_id] = victim.level
 
     def _observe(
         self,
@@ -901,7 +1007,9 @@ def _kill_payments(
     event: GameEvent,
     snapshot: GameSnapshot,
     victim: ScoreboardPlayer,
-    earned_since_death: Mapping[PlayerKey, float],
+    *,
+    victim_level: int,
+    ledger: _FeedLedger,
     rules: GoldRules,
 ) -> list[tuple[PlayerKey, float]]:
     """Return who a kill paid, and how much.
@@ -910,19 +1018,28 @@ def _kill_payments(
         event: The kill.
         snapshot: The game's state.
         victim: The champion killed.
-        earned_since_death: What each player has earned from kills and assists since their last
-            death, before this kill.
+        victim_level: Their level then.
+        ledger: What the feed paid before this kill.
         rules: The gold numbers.
 
     Returns:
         The killer's gold, unless a minion, a turret or a monster killed, and each assister's.
     """
-    base_gold = base_bounty_gold(victim.level, rules)
+    victim_key = player_key(victim)
+    base_gold = base_bounty_gold(victim_level, rules)
+    losses = rules.repeated_death_gold_losses
+    repeated_death_loss = losses[min(ledger.deaths_in_a_row[victim_key], len(losses) - 1)]
     built_bounty_gold = (
-        earned_since_death.get(player_key(victim), 0.0) * rules.bounty_gold_per_gold_earned
+        ledger.earned_since_death[victim_key] * rules.bounty_gold_per_gold_earned
         - rules.unapplied_bounty_gold
     )
-    kill_gold = base_gold + min(max(built_bounty_gold, 0.0), rules.max_bounty_gold)
+    lead_share = ledger.team_lead(victim.team) / rules.full_bounty_team_lead_gold
+    kill_gold = (
+        base_gold
+        - repeated_death_loss
+        + min(max(built_bounty_gold, 0.0), rules.max_bounty_gold) * min(max(lead_share, 0.0), 1.0)
+        + (0.0 if ledger.is_first_blood_paid else rules.first_blood_gold)
+    )
     killer = snapshot.player_named(event.killer_name)
     assisters = [
         assister
@@ -959,10 +1076,15 @@ def _objective_payments(
             return []
         destroying_team = OTHER_TEAM[inhibitor.team]
         return _shared_payments(event, snapshot, destroying_team, rules.inhibitor_gold)
-    if event.event_name == BARON_KILL_EVENT:
-        killer = snapshot.player_named(event.killer_name)
-        return _team_payments(snapshot, killer.team, rules.baron_gold) if killer else []
-    return []
+    epic_monster_gold = (
+        rules.baron_gold
+        if event.event_name == BARON_KILL_EVENT
+        else rules.elder_dragon_gold
+        if event.event_name == DRAGON_KILL_EVENT and event.dragon_type == ELDER_DRAGON_TYPE
+        else 0.0
+    )
+    killer = snapshot.player_named(event.killer_name) if epic_monster_gold > 0 else None
+    return _team_payments(snapshot, killer.team, epic_monster_gold) if killer else []
 
 
 def _turret_payments(
@@ -983,8 +1105,8 @@ def _turret_payments(
         return []
     tier_gold = next(
         (
-            (team_gold_each, shared_gold)
-            for name, team_gold_each, shared_gold in rules.turret_gold
+            (gold_each, gold_to_share)
+            for name, gold_each, gold_to_share in rules.turret_gold
             if name == turret.tier
         ),
         None,
@@ -992,9 +1114,18 @@ def _turret_payments(
     if tier_gold is None:
         return []
     destroying_team = OTHER_TEAM[turret.team]
+    team_gold_each, shared_gold = tier_gold
+    are_plates_gone = event.event_time_seconds >= rules.plates_fall_at_seconds
     return [
-        *_team_payments(snapshot, destroying_team, tier_gold[0]),
-        *_shared_payments(event, snapshot, destroying_team, tier_gold[1]),
+        *_team_payments(snapshot, destroying_team, team_gold_each),
+        *_shared_payments(
+            event,
+            snapshot,
+            destroying_team,
+            rules.outer_turret_shared_gold_without_plates
+            if turret.tier == OUTER_TURRET_TIER and are_plates_gone
+            else shared_gold,
+        ),
     ]
 
 

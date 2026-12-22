@@ -177,10 +177,11 @@ def test_the_chance_to_afford_it_comes_from_their_gold() -> None:
 
 
 def test_when_their_gold_reaches_it_follows_their_income_so_far() -> None:
-    # 5600 earned past the start in 20 minutes since 1:30 is 4.67 a second; 1000 more to go.
+    # 5600 earned past the start in the 1225 seconds since 1:05, when passive gold starts, is 4.57
+    # a second; 1000 more to go.
     short = GoldEstimate(source="estimate", total_gold=6100, unspent_gold=1100, band_gold=256)
     caitlyn = predicted("Caitlyn", BF_SWORD, gold=short, game_time_seconds=1290.0)
-    assert caitlyn.affordable_at_game_time_seconds == pytest.approx(1290.0 + 1000 / (5600 / 1200))
+    assert caitlyn.affordable_at_game_time_seconds == pytest.approx(1290.0 + 1000 / (5600 / 1225))
 
 
 def test_without_gold_there_is_no_chance_or_time() -> None:

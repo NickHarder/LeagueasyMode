@@ -1,4 +1,5 @@
 import dataclasses
+from itertools import pairwise
 from typing import Final, TypedDict
 
 import pytest
@@ -10,6 +11,7 @@ from game_payloads import (
     all_game_data,
     baron_kill_event,
     champion_kill_event,
+    dragon_kill_event,
     game_start_event,
     inhibitor_killed_event,
     raw_summoner_spell_name,
@@ -19,6 +21,7 @@ from leagueasymode.engine import compute_overlay_state
 from leagueasymode.game_state import GameSnapshot, SummonerSpell
 from leagueasymode.inference.gold import (
     GOLD_RULES,
+    FeedGold,
     GoldRules,
     GoldTracker,
     PlayerKey,
@@ -137,12 +140,12 @@ def gold_of(estimates: dict[PlayerKey, GoldEstimate], key: PlayerKey) -> GoldEst
     return estimates[key]
 
 
-def test_passive_gold_starts_at_1_30_and_rises_at_15_and_25_minutes() -> None:
-    assert passive_gold(90.0) == 0.0
-    assert passive_gold(190.0) == pytest.approx(210.0)
-    assert passive_gold(900.0) == pytest.approx(1701.0)
-    assert passive_gold(1000.0) == pytest.approx(1701.0 + 230.0)
-    assert passive_gold(1600.0) == pytest.approx(1701.0 + 1380.0 + 260.0)
+def test_passive_gold_is_the_same_all_game_from_1_05() -> None:
+    # As the player's own exact gold grew in three recorded games of standard Rift, minute 2 as
+    # minute 30: the raises at 15:00 and 25:00 that were here are not in any of them.
+    assert passive_gold(65.0) == 0.0
+    assert passive_gold(165.0) == pytest.approx(204.0)
+    assert passive_gold(1865.0) - passive_gold(1765.0) == pytest.approx(204.0)
 
 
 def test_the_base_bounty_grows_by_level_from_7_to_420_at_18() -> None:
@@ -150,39 +153,124 @@ def test_the_base_bounty_grows_by_level_from_7_to_420_at_18() -> None:
 
 
 def test_a_kill_pays_the_killer_and_half_of_it_to_the_assisters() -> None:
-    kill = champion_kill_event(1, 300.0, "Garen Main", "Top Dog", ["Jungle Diff", "Ahri"])
-    gold = feed_gold(snapshot_at(310.0, events=[game_start_event(), kill]))
+    first_kill = champion_kill_event(1, 200.0, "Bot Gap", "Headshot", [])
+    kill = champion_kill_event(2, 300.0, "Garen Main", "Top Dog", ["Jungle Diff", "Ahri"])
+    gold = feed_gold(snapshot_at(310.0, events=[game_start_event(), first_kill, kill]))
     assert gold[GAREN].champion_gold == 300.0
     assert gold[LEE_SIN].champion_gold == 75.0
     assert gold[AHRI].champion_gold == 75.0
     assert DARIUS not in gold
 
 
-def test_kills_since_the_last_death_raise_a_bounty_that_is_paid_once() -> None:
-    victims = ["Garen Main", "Ahri", "Bot Gap"]
-    streak = [
-        champion_kill_event(index + 1, 100.0 * (index + 1), "Top Dog", victim, [])
-        for index, victim in enumerate(victims)
+def test_the_first_kill_of_the_game_pays_100_more() -> None:
+    kills = [
+        champion_kill_event(1, 200.0, "Garen Main", "Top Dog", ["Ahri"]),
+        champion_kill_event(2, 260.0, "Bot Gap", "Headshot", []),
     ]
-    shutdown = champion_kill_event(4, 400.0, "Garen Main", "Top Dog", ["Jungle Diff"])
-    second_kill = champion_kill_event(5, 500.0, "Garen Main", "Top Dog", [])
-    gold = feed_gold(snapshot_at(510.0, events=[game_start_event(), *streak, shutdown]))
-    # 900 gold from kills is a bounty of 900 / 3 - 100 = 200; assists share at most half the base.
-    assert gold[GAREN].champion_gold == 500.0
-    assert gold[LEE_SIN].champion_gold == 150.0
-    after_the_shutdown = feed_gold(
-        snapshot_at(510.0, events=[game_start_event(), *streak, shutdown, second_kill])
+    gold = feed_gold(snapshot_at(310.0, events=[game_start_event(), *kills]))
+    assert gold[GAREN].champion_gold == 400.0
+    assert gold[AHRI].champion_gold == 150.0
+    assert gold[("ORDER", "jinx")].champion_gold == 300.0
+
+
+def test_a_kill_is_worth_what_it_was_when_it_happened() -> None:
+    # A kill at level 6 pays 300; that the victim is 18 by the end does not make it 420.
+    kill = champion_kill_event(1, 300.0, "Garen Main", "Top Dog", [])
+    at_level = {
+        level: tuple(
+            dataclasses.replace(seed, level=level) if seed.champion_name == "Darius" else seed
+            for seed in DEFAULT_PLAYERS
+        )
+        for level in (6, 18)
+    }
+    tracker = GoldTracker()
+    events = [game_start_event(), kill]
+    tracker.update(snapshot_at(301.0, players=at_level[6], events=events), CATALOG)
+    seen_then = tracker.update(snapshot_at(1800.0, players=at_level[18], events=events), CATALOG)
+    seen_late = GoldTracker().update(
+        snapshot_at(1800.0, players=at_level[18], events=events), CATALOG
     )
-    assert after_the_shutdown[GAREN].champion_gold == 800.0
+    assert seen_late[GAREN].total_gold - seen_then[GAREN].total_gold == 120
 
 
-def test_a_turret_pays_its_destroyers_globally_and_its_takers_locally() -> None:
-    outer_top = turret_killed_event(1, 600.0, "Turret_TOrder_L2_P3_1_0", "Top Dog", ["Gank Plz"])
-    gold = feed_gold(snapshot_at(610.0, events=[game_start_event(), outer_top]))
-    assert gold[DARIUS].objective_gold == 50.0 + 125.0
-    assert gold[VI_JUNGLER].objective_gold == 50.0 + 125.0
-    assert gold[ZED].objective_gold == 50.0
-    assert GAREN not in gold
+def darius_kills(count: int) -> list[dict[str, JsonValue]]:
+    victims = ["Garen Main", "Jungle Diff", "Ahri", "Bot Gap", "Warded"]
+    return [
+        champion_kill_event(index + 1, 100.0 + 10 * index, "Top Dog", victims[index % 5], [])
+        for index in range(count)
+    ]
+
+
+def test_a_bounty_pays_as_far_as_the_victims_team_leads() -> None:
+    # Darius's 1,000 gold from kills, the first one's 100 among it, is a bounty of a third of it
+    # less 100, paid in full once his team leads by 2,000 gold and in the same share below it.
+    kills = darius_kills(3)
+    shutdown = champion_kill_event(4, 400.0, "Garen Main", "Top Dog", ["Jungle Diff"])
+    gold = feed_gold(snapshot_at(510.0, events=[game_start_event(), *kills, shutdown]))
+    # His team leads by those 1,000: half of the bounty is paid.
+    assert gold[GAREN].champion_gold == pytest.approx(300 + (1000 / 3 - 100) / 2)
+    # Assists share half the base, and nothing of the bounty.
+    assert gold[LEE_SIN].champion_gold == 150.0
+
+
+def test_no_bounty_is_paid_for_a_player_whose_team_is_behind() -> None:
+    order_kills = [
+        champion_kill_event(index + 10, 50.0 + index, "Garen Main", victim, [])
+        for index, victim in enumerate(["Headshot", "Light Binder", "Shadow Step", "Gank Plz"])
+    ]
+    shutdown = champion_kill_event(20, 400.0, "Ahri", "Top Dog", [])
+    gold = feed_gold(
+        snapshot_at(510.0, events=[game_start_event(), *order_kills, *darius_kills(3), shutdown])
+    )
+    assert gold[AHRI].champion_gold == 300.0
+
+
+def test_a_player_who_keeps_dying_is_worth_less() -> None:
+    deaths = [
+        champion_kill_event(index + 1, 100.0 * (index + 1), "Garen Main", "Top Dog", [])
+        for index in range(7)
+    ]
+    events = [game_start_event(), champion_kill_event(0, 50.0, "Bot Gap", "Headshot", []), *deaths]
+    paid = [
+        feed_gold(snapshot_at(1000.0, events=events[: count + 2]))[GAREN].champion_gold
+        for count in range(1, 8)
+    ]
+    assert [later - earlier for earlier, later in pairwise([0.0, *paid])] == [
+        300.0,
+        270.0,
+        215.0,
+        175.0,
+        150.0,
+        120.0,
+        120.0,
+    ]
+
+
+def test_a_takedown_makes_a_player_worth_the_whole_again() -> None:
+    events = [
+        game_start_event(),
+        champion_kill_event(1, 50.0, "Bot Gap", "Headshot", []),
+        champion_kill_event(2, 100.0, "Garen Main", "Top Dog", []),
+        champion_kill_event(3, 200.0, "Garen Main", "Top Dog", []),
+        champion_kill_event(4, 250.0, "Gank Plz", "Bot Gap", ["Top Dog"]),
+        champion_kill_event(5, 300.0, "Ahri", "Top Dog", []),
+    ]
+    assert feed_gold(snapshot_at(310.0, events=events))[AHRI].champion_gold == 300.0
+
+
+def test_an_outer_turret_pays_its_takers_its_plates_too_until_they_fall() -> None:
+    def top_outer_at(game_time_seconds: float) -> dict[PlayerKey, FeedGold]:
+        turret = turret_killed_event(
+            1, game_time_seconds, "Turret_TOrder_L2_P3_1_0", "Top Dog", ["Gank Plz"]
+        )
+        return feed_gold(snapshot_at(1500.0, events=[game_start_event(), turret]))
+
+    early, late = top_outer_at(600.0), top_outer_at(1200.0)
+    assert early[DARIUS].objective_gold == 50.0 + 350.0
+    assert early[VI_JUNGLER].objective_gold == 50.0 + 350.0
+    assert early[ZED].objective_gold == 50.0
+    assert GAREN not in early
+    assert late[DARIUS].objective_gold == 50.0 + 125.0
 
 
 def test_a_turret_named_as_the_game_names_it_pays_too() -> None:
@@ -191,7 +279,7 @@ def test_a_turret_named_as_the_game_names_it_pays_too() -> None:
         1, 600.0, "Turret_TOrder_L2_P3_1509986696_0", "Top Dog", ["Gank Plz"]
     )
     gold = feed_gold(snapshot_at(610.0, events=[game_start_event(), outer_top]))
-    assert gold[DARIUS].objective_gold == 50.0 + 125.0
+    assert gold[DARIUS].objective_gold == 50.0 + 350.0
     assert gold[ZED].objective_gold == 50.0
 
 
@@ -201,11 +289,17 @@ def test_inner_turrets_inhibitors_and_baron_pay_their_own_amounts() -> None:
         turret_killed_event(1, 1300.0, "Turret_TChaos_L1_P2_1_0", "Ahri"),
         inhibitor_killed_event(2, 1400.0, "Inhib_TChaos_L1_P1_1_0", "Ahri"),
         baron_kill_event(3, 1500.0, "Jungle Diff"),
+        dragon_kill_event(4, 2300.0, "Jungle Diff", "Elder"),
     ]
-    gold = feed_gold(snapshot_at(1510.0, events=events))
-    assert gold[AHRI].objective_gold == 25.0 + 425.0 + 50.0 + 300.0
-    assert gold[GAREN].objective_gold == 25.0 + 300.0
+    gold = feed_gold(snapshot_at(2310.0, events=events))
+    assert gold[AHRI].objective_gold == 25.0 + 500.0 + 150.0 + 150.0 + 150.0
+    assert gold[GAREN].objective_gold == 25.0 + 150.0 + 150.0
     assert DARIUS not in gold
+
+
+def test_a_dragon_but_the_elder_pays_nobody() -> None:
+    dragon = dragon_kill_event(1, 600.0, "Jungle Diff", "Fire")
+    assert feed_gold(snapshot_at(610.0, events=[game_start_event(), dragon])) == {}
 
 
 def test_a_turret_a_minion_takes_alone_pays_only_the_global_gold() -> None:
@@ -225,7 +319,7 @@ def test_everyone_starts_with_500_gold_exactly() -> None:
 
 def test_with_nothing_else_gold_grows_by_passive_gold() -> None:
     darius = GoldTracker().update(snapshot_at(600.0), CATALOG)[DARIUS]
-    assert darius.total_gold == 500 + 1071
+    assert darius.total_gold == round(500 + 535 * 2.04)
     assert darius.unspent_gold == darius.total_gold
     assert 0 < darius.band_gold < 200
 
@@ -247,7 +341,7 @@ def test_creeps_pay_by_when_they_died() -> None:
         snapshot_at(1000.0, players=players_with(Zed={"creep_score": 90})), CATALOG
     )[ZED]
     # 40 creeps by 5:00, counted at 2:30's rate; 50 more by 16:40, at 10:50's.
-    creep_gold = 40 * 18.5 + 50 * 18.5
+    creep_gold = 40 * 20.0 + 50 * 20.0
     assert zed.total_gold == round(500 + passive_gold(1000.0) + creep_gold)
 
 
@@ -255,7 +349,7 @@ def test_a_jungler_is_paid_by_the_jungles_rate() -> None:
     vi_gold = GoldTracker().update(
         snapshot_at(600.0, players=players_with(Vi={"creep_score": 50})), CATALOG
     )[VI_JUNGLER]
-    assert vi_gold.total_gold == round(500 + passive_gold(600.0) + 50 * 22.0)
+    assert vi_gold.total_gold == round(500 + passive_gold(600.0) + 50 * 22.7)
 
 
 # Every summoner spell id the 47 recorded games send (their `rawDisplayName`, augments' spells
@@ -312,7 +406,7 @@ def test_a_jungler_stays_a_jungler_when_smite_is_renamed(smite_spell_id: str) ->
     snapshot = snapshot_at(600.0, players=evolved)
     assert creep_kind_of(snapshot.players[6]) == "jungle"
     vi_gold = tracker.update(snapshot, CATALOG)[VI_JUNGLER]
-    assert vi_gold.total_gold == round(500 + passive_gold(600.0) + 50 * 22.0)
+    assert vi_gold.total_gold == round(500 + passive_gold(600.0) + 50 * 22.7)
 
 
 def test_nobody_owns_more_than_they_earned() -> None:
@@ -479,7 +573,7 @@ def test_your_own_gold_tunes_creep_gold_for_players_of_your_kind() -> None:
     farmed = players_with(
         Ahri={"creep_score": 100}, Zed={"creep_score": 100}, Vi={"creep_score": 100}
     )
-    modelled_ahri_gold = 500 + passive_gold(600.0) + 100 * 18.5
+    modelled_ahri_gold = 500 + passive_gold(600.0) + 100 * 20.0
     honest = GoldTracker().update(
         snapshot_at(600.0, players=farmed, current_gold=modelled_ahri_gold), CATALOG
     )
@@ -487,8 +581,8 @@ def test_your_own_gold_tunes_creep_gold_for_players_of_your_kind() -> None:
         snapshot_at(600.0, players=farmed, current_gold=modelled_ahri_gold + 1000), CATALOG
     )
     assert honest[ZED].total_gold == round(modelled_ahri_gold)
-    # Ahri's creeps paid 2850 rather than 1850: weighed against the model, that is +33% at most.
-    assert richer[ZED].total_gold == pytest.approx(500 + passive_gold(600.0) + 1850 * 1.33, abs=1)
+    # Ahri's creeps paid 3000 rather than 2000: weighed against the model, that is +33% at most.
+    assert richer[ZED].total_gold == pytest.approx(500 + passive_gold(600.0) + 2000 * 1.33, abs=1)
     assert richer[VI_JUNGLER].total_gold == honest[VI_JUNGLER].total_gold
 
 
