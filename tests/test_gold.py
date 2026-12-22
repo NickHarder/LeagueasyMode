@@ -818,9 +818,10 @@ def test_a_bottom_laners_boots_that_leave_the_inventory_are_still_theirs() -> No
     assert gold_after_losing(BERSERKERS_GREAVES, "Darius") == pytest.approx(0.7 * 1100, abs=1)
 
 
-def test_the_quest_can_move_boots_just_bought_but_not_before_it_can_be_done() -> None:
-    # In the recordings it moved boots at 11:32 at the earliest, and twice within 75 seconds of
-    # their purchase; nobody undid a pair that late.
+def test_the_quest_moves_boots_from_11_30_on_but_not_a_pair_just_bought() -> None:
+    # In the recordings it moved boots at 11:32 at the earliest, each pair 52 seconds or more after
+    # it came; the player's own undone purchases, three pairs of boots among them, all left within
+    # 15 seconds.
     def held_after_losing_boots(gone_at_seconds: float, held_seconds: float) -> float:
         tracker = GoldTracker(UP_TO_DATE_ITEMS)
         with_boots = players_with(Caitlyn={"items": (BERSERKERS_GREAVES,), "creep_score": 90})
@@ -834,8 +835,9 @@ def test_the_quest_can_move_boots_just_bought_but_not_before_it_can_be_done() ->
         after = tracker.update(snapshot_at(gone_at_seconds, players=without_boots), CATALOG)
         return after[key].unspent_gold - before[key].unspent_gold
 
-    assert held_after_losing_boots(720.0, 20.0) == pytest.approx(0, abs=5)
-    assert held_after_losing_boots(600.0, 20.0) == pytest.approx(1100, abs=5)
+    assert held_after_losing_boots(720.0, 52.0) == pytest.approx(0, abs=5)
+    assert held_after_losing_boots(720.0, 12.0) == pytest.approx(1100, abs=5)
+    assert held_after_losing_boots(600.0, 12.0) == pytest.approx(1100, abs=5)
     assert held_after_losing_boots(600.0, 200.0) == pytest.approx(0.7 * 1100, abs=5)
 
 

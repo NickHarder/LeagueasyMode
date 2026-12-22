@@ -218,13 +218,13 @@ class GoldRules(BaseModel):
     sale_loss_share: float = 0.3
     starter_sale_loss_share: float = 0.6
     starter_item_max_price: float = 450.0
-    # An item gone alone this soon after it came was a purchase undone, which gives it all back.
+    # An item gone alone this soon after it came was a purchase undone, which gives it all back:
+    # the player's own, told by their gold, left within 15 seconds in 47 recorded games.
     undo_seconds: float = 30.0
     # The bottom laner's quest, done at 11:32 to 14:43 in the recordings, moves their boots out of
     # the inventory into a place of their own; a basic pair is finished there, out of sight, so
-    # the boots count as a finished pair. 0 where the quest does no such thing. Two of the four
-    # pairs seen to move were bought 52 and 74 seconds before, so from the first moment the quest
-    # can be done, a pair just bought counts as moved, not as undone.
+    # the boots count as a finished pair. 0 where the quest does no such thing. The four pairs seen
+    # to move had come 52 to 488 seconds before, so a pair gone within `undo_seconds` was undone.
     quest_boots_gold: float = 1100.0
     quest_boots_from_seconds: float = 690.0
     # The band, as wide as the spreads above make it, is widened by about the 80th percentile of
@@ -1002,15 +1002,14 @@ def _cost_of_losing(
         return price
     if is_anything_new:
         return 0.0
+    is_given = _is_given(item, item_catalog)
+    if held_seconds <= rules.undo_seconds and not is_given:
+        return 0.0
     categories = _categories(item, item_catalog)
     if is_quest_place_possible and BOOTS_CATEGORY in categories and rules.quest_boots_gold > 0:
         return max(price, rules.quest_boots_gold)
-    is_undone = held_seconds <= rules.undo_seconds
-    is_pet_grown_up = JUNGLE_PET_CATEGORY in categories and not is_undone
-    if is_pet_grown_up or _is_given(item, item_catalog):
+    if is_given or JUNGLE_PET_CATEGORY in categories:
         return price
-    if is_undone:
-        return 0.0
     is_starter_item = LANE_ITEM_CATEGORY in categories and price <= rules.starter_item_max_price
     return (rules.starter_sale_loss_share if is_starter_item else rules.sale_loss_share) * price
 
