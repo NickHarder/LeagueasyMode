@@ -109,15 +109,14 @@ class MomentTracker:
         """Take the next answer and return the moments it made.
 
         Args:
-            snapshot: The game's answer; None when no game is running.
+            snapshot: The game's answer; None when the game is over, which forgets it.
             cards: The players' cards for it, which say who is a friend and each one's role.
 
         Returns:
             The new moments, oldest first.
         """
         if snapshot is None:
-            self._moments = []
-            self._last_game_time_seconds = None
+            self.forget_the_game()
             return []
         game_time_seconds = snapshot.game_data.game_time_seconds
         last_game_time_seconds = self._last_game_time_seconds
@@ -135,6 +134,11 @@ class MomentTracker:
         ]
         self._moments.extend(new_moments)
         return new_moments
+
+    def forget_the_game(self) -> None:
+        """Start over, for a new game: by its clock, or when the engine says it is one."""
+        self._moments = []
+        self._last_game_time_seconds = None
 
     def callouts(self, game_time_seconds: float | None) -> list[Callout]:
         """Return the moments still shown, as callouts of kind "moment".

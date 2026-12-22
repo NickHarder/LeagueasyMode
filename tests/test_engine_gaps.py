@@ -18,9 +18,16 @@ import pytest
 from pydantic import JsonValue
 
 from data_dragon_fixtures import fixture_patch_stats
-from game_payloads import DEFAULT_PLAYERS, PlayerSeed, all_game_data
+from game_payloads import (
+    DEFAULT_PLAYERS,
+    PlayerSeed,
+    all_game_data,
+    champion_kill_event,
+    game_start_event,
+)
 from leagueasymode.data_dragon import PatchStats
 from leagueasymode.engine import OverlayEngine
+from leagueasymode.friends import FriendsList
 from leagueasymode.game_api import POLLING_RULES, GameApiClient, PollingRules
 from leagueasymode.league_client import LeagueClient
 from leagueasymode.recording.reader import iter_game_frames
@@ -380,3 +387,54 @@ async def test_a_recorded_game_is_one_game_from_its_first_answer_to_its_last(
         await engine._take_one_answer()
     assert is_game_running(engine)
     assert len(forgotten_games) == 1
+
+
+async def test_a_game_that_comes_back_after_a_long_silence_keeps_its_lines_to_copy() -> None:
+    # The dragon spawns at 5:00: at 3:59 the team's call for it is made, once a game.
+    silence: list[JsonValue | None] = [None] * MISSES_BEFORE_NO_GAME
+    first_blood = champion_kill_event(1, 161.0, "Gank Plz", "Ahri", [])
+
+    def with_first_blood(game_time_seconds: float) -> JsonValue:
+        return all_game_data(game_time_seconds, [game_start_event(), first_blood])
+
+    engine = OverlayEngine(
+        ScriptedGame(
+            [with_first_blood(170.0), with_first_blood(239.0), *silence, with_first_blood(243.0)]
+        ),
+        poll_interval_seconds=0.5,
+        friends=FriendsList(riot_ids=(DEFAULT_PLAYERS[2].riot_id,)),
+    )
+    await engine._take_one_answer()
+    await engine._take_one_answer()
+    lines_before = engine.lines_to_copy
+    assert [line.split(" ")[0] for line in lines_before] == ["Ahri", "Dragon"]
+    call_ids = {
+        callout.callout_id
+        for callout in engine.current_state.callouts
+        if callout.kind == "team_call"
+    }
+    assert len(call_ids) == 1
+    for _ in silence:
+        await engine._take_one_answer()
+    # Nothing is copied from a game that does not answer.
+    assert not is_game_running(engine)
+    assert engine.lines_to_copy == ()
+    await engine._take_one_answer()
+    assert is_game_running(engine)
+    assert engine.lines_to_copy == lines_before
+    assert call_ids <= {callout.callout_id for callout in engine.current_state.callouts}
+
+
+async def test_a_new_game_starts_without_the_last_ones_lines_to_copy() -> None:
+    # First seen later than the last game was, so no clock says that it is another.
+    silence: list[JsonValue | None] = [None] * MISSES_BEFORE_NO_GAME
+    engine = OverlayEngine(
+        ScriptedGame([game_at(239.0), *silence, game_at(700.0, OTHER_GAMES_PLAYERS)]),
+        poll_interval_seconds=0.5,
+    )
+    await engine._take_one_answer()
+    assert engine.lines_to_copy != ()
+    for _ in range(len(silence) + 1):
+        await engine._take_one_answer()
+    assert is_game_running(engine)
+    assert not any(line.startswith("Dragon") for line in engine.lines_to_copy)

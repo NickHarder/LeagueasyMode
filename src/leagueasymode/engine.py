@@ -415,7 +415,8 @@ class OverlayEngine:
     One unanswered poll is not the game's end: the state stands until several in a row had no
     answer (`PollingRules`). A game that answers again after a longer silence is the same game,
     by its clock and its players (`GameSeen`), and keeps its marked cooldowns, its players'
-    records and the callouts already made; only a new game starts without them.
+    records and the callouts, moments and team calls already made; only a new game starts
+    without them.
 
     The state of one answer is worked out on its own (`compute_overlay_state`); the callouts, which
     depend on what changed since the last answer, are added by the engine, which remembers. The
@@ -547,8 +548,10 @@ class OverlayEngine:
         """Return this game's moments and team calls as approved, in the order they were made.
 
         Each kind only while its switch is on; neither is ever on screen, so the switch says
-        whether ⌃⌥C copies it.
+        whether ⌃⌥C copies it. None while no game runs.
         """
+        if self._last_snapshot is None:
+            return []
         preferences = self.preferences
         made = [
             *(
@@ -723,8 +726,10 @@ class OverlayEngine:
             is_new_game or not self._current_state.is_game_running
         ):
             self._start_loading_the_games_data()
-        self._moments.update(snapshot, answer_state.players)
-        self._team_calls.update(answer_state, snapshot)
+        if snapshot is not None:
+            # Not told of a silence, since they would forget a game that may answer again.
+            self._moments.update(snapshot, answer_state.players)
+            self._team_calls.update(answer_state, snapshot)
         # Each new moment and call starts its take at once, so it is ready when ⌃⌥C is pressed.
         self._champion_names = frozenset(card.champion_name for card in answer_state.players)
         for approved_line in self._approved_lines_to_copy():
@@ -755,14 +760,17 @@ class OverlayEngine:
         """Drop what belongs to one game, when an answer is a new game's.
 
         The last game's players are forgotten at once, so that none of them is shown as one of
-        this game's, and so are its marked cooldowns and the callouts made in it. Every tracker
-        starts over: each does so by itself when the clock starts over, but not when a new game
-        is first seen later than the last was (after a remake, or a game left early), where a
-        player on the same champion would inherit the last game's gold, creeps and trips.
+        this game's, and so are its marked cooldowns and the callouts, moments and team calls
+        made in it. Every tracker starts over: each does so by itself when the clock starts over,
+        but not when a new game is first seen later than the last was (after a remake, or a game
+        left early), where a player on the same champion would inherit the last game's gold,
+        creeps and trips.
         """
         self._player_records = None
         self._cooldown_timers = []
         self._callouts.forget_the_game()
+        self._moments.forget_the_game()
+        self._team_calls.forget_the_game()
         self._trackers = GameTrackers.starting_over(self.tuning)
 
     def _start_loading_the_games_data(self) -> None:
