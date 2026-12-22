@@ -12,7 +12,7 @@
  * must not pass for running ones.
  */
 import { isOverlayState, overlayStateProblem, } from "./state.js";
-import { applyLayout, isEditingLayout, keepWidgetsInWindow, startLayoutEditing } from "./layout.js";
+import { applyLayout, isEditingLayout, keepCalloutsBesideOverview, keepWidgetsInWindow, startLayoutEditing, } from "./layout.js";
 import { listenForMarks, markButtonsElement, reportClickRegions } from "./marking.js";
 import { updateRoastCard } from "./roast_card.js";
 import { speak } from "./speech.js";
@@ -1308,6 +1308,7 @@ function render() {
     renderCallouts(nowMilliseconds);
     renderYouPanel();
     renderOverview();
+    keepCalloutsBesideOverview();
     keepWidgetsInWindow();
     updateRoastCard(latestReceivedState?.state.is_game_running ?? false);
     reportClickRegions();

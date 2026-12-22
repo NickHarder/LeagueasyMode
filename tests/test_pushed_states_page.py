@@ -12,8 +12,15 @@ from typing import Final
 import pytest
 from playwright.async_api import Page, Route, expect
 
-from leagueasymode.overlay_state import OverlayPreferences, TeamGold, TeamItemGold
+from leagueasymode.overlay_state import (
+    OverlayLayout,
+    OverlayPreferences,
+    TeamGold,
+    TeamItemGold,
+)
 from pushed_states import (
+    LONGEST_CALLOUT_TEXT,
+    draw_in_a_wide_font,
     hold_details,
     open_pushed_page,
     push_sign_of_life,
@@ -408,13 +415,18 @@ async def test_a_grandmasters_four_digit_rank_fits_its_column_in_the_overview(
 
 @pytest.mark.parametrize(("width", "height"), [(1280, 720), (1920, 1080)])
 @pytest.mark.parametrize("is_held", [False, True])
+@pytest.mark.parametrize("font", ["the page's own", "wide"])
 async def test_in_the_busiest_state_no_widget_leaves_the_window_and_no_two_overlap(
-    tmp_path: Path, width: int, height: int, is_held: bool
+    tmp_path: Path, width: int, height: int, is_held: bool, font: str
 ) -> None:
     # The review of 2026-12-22: the layout was only ever tested with quiet states. On main this
     # state ran the objective strip from -500 to 1780 in a 1280-point window, and the enemy strip
-    # under the minimap layer and to 1318 in a 720-point one.
+    # under the minimap layer and to 1318 in a 720-point one. How much room the widgets take
+    # depends on the font: the callouts ran 13 points over the overview on CI and not on a
+    # computer with Inter, so both are tried wherever the wide font is.
     async with open_pushed_page(tmp_path, width, height) as (page, _engine):
+        if font == "wide":
+            await draw_in_a_wide_font(page)
         await hold_details(page, is_held=is_held)
         await push_state(page, worst_case_state())
         await expect(page.locator("#enemy-strip .enemy-row")).to_have_count(5)
@@ -440,3 +452,61 @@ async def test_in_the_busiest_state_no_widget_leaves_the_window_and_no_two_overl
             and boxes[second][1] < boxes[first][3]
         ]
         assert overlapping == []
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "callouts_scale"),
+    [(1024, 768, 1.0), (1280, 720, 1.0), (1280, 720, 1.6), (1512, 982, 1.0)],
+)
+async def test_the_longest_callouts_stay_clear_of_the_overview_and_are_shown_whole(
+    tmp_path: Path, width: int, height: int, callouts_scale: float
+) -> None:
+    # In any font: in Inter the longest callout ran over the overview in a 1024-point window, and
+    # in a 1280-point one for a player who made the callouts bigger.
+    busiest = worst_case_state()
+    state = busiest.model_copy(
+        update={
+            "callouts": [
+                callout.model_copy(update={"text": LONGEST_CALLOUT_TEXT})
+                for callout in busiest.callouts
+            ],
+            "layout": OverlayLayout(scales={"callouts": callouts_scale}),
+        }
+    )
+    async with open_pushed_page(tmp_path, width, height) as (page, _engine):
+        await hold_details(page, is_held=True)
+        await push_state(page, state)
+        callouts = page.locator("#callouts .callout")
+        await expect(callouts).to_have_text([LONGEST_CALLOUT_TEXT] * 4)
+        boxes = await widget_boxes(page)
+        callouts_left, _top, callouts_right, callouts_bottom = boxes["callouts"]
+        assert callouts_left > boxes["overview"][2]
+        # Centered as ever, and clear of the enemy strip on the other side.
+        assert callouts_left + callouts_right == pytest.approx(width, abs=1)
+        enemy_strip_left, enemy_strip_top, _right, _bottom = boxes["enemy-strip"]
+        assert callouts_right < enemy_strip_left or callouts_bottom < enemy_strip_top
+        # No letter of a callout is cut off or runs out of it.
+        overflows = await callouts.evaluate_all(
+            "callouts => callouts.map((callout) => callout.scrollWidth - callout.clientWidth)"
+        )
+        assert overflows == [0, 0, 0, 0]
+
+
+async def test_the_callouts_take_the_windows_width_again_once_the_overview_is_gone(
+    tmp_path: Path,
+) -> None:
+    busiest = worst_case_state()
+    first_callout, *_other_callouts = busiest.callouts
+    long_callout = first_callout.model_copy(update={"text": LONGEST_CALLOUT_TEXT})
+    async with open_pushed_page(tmp_path, 1024, 768) as (page, _engine):
+        # Without the callout's entrance, which moves it down by 4 points as it comes.
+        await page.emulate_media(reduced_motion="reduce")
+        await push_state(page, busiest.model_copy(update={"callouts": [long_callout]}))
+        callout = page.locator("#callouts .callout")
+        one_line = await callout.bounding_box()
+        await hold_details(page, is_held=True)
+        beside_the_overview = await callout.bounding_box()
+        await hold_details(page, is_held=False)
+        assert one_line is not None and beside_the_overview is not None
+        assert beside_the_overview["height"] > one_line["height"]
+        assert await callout.bounding_box() == one_line
