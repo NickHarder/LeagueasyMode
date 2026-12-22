@@ -1,10 +1,10 @@
 ---
 type: Reference
 title: The macOS overlay app
-description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check and open at login, and the steps for the tracer bullet's test on a Mac over League in each display mode.
+description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check, how it opens at login or with League's client, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T16:46:51Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T20:24:20Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -36,6 +36,15 @@ sources:
     resource: ../../overlay/macos/Sources/OverlayCore/UpdateCheck.swift
   - id: login-item
     resource: ../../overlay/macos/Sources/OverlayCore/LoginItemState.swift
+  - id: open-with-league
+    resource: ../../overlay/macos/Sources/OverlayCore/OpenWithLeague.swift
+  - id: open-with-league-look
+    resource: ../../overlay/macos/Resources/open_with_league.sh
+  - id: open-with-league-try
+    resource: ../../overlay/macos/scripts/try_open_with_league.sh
+  - id: apple-background-items
+    title: Apple, Updating helper executables from earlier versions of macOS
+    resource: https://developer.apple.com/documentation/servicemanagement/updating-helper-executables-from-earlier-versions-of-macos
   - id: game-window
     resource: ../../overlay/macos/Sources/OverlayCore/GameWindow.swift
   - id: layout-editing
@@ -241,7 +250,8 @@ then starts the app itself, which must start its engine, load the overlay page i
 when asked and leave no engine running. The engine's log says whether the window loaded the page: who
 asked for the page's script is in it. The script can be run on a Mac beside the player's own running
 app, whose engine and log it leaves alone. CI then keeps the zip with the run for 14 days: the run's
-summary page links to it.
+summary page links to it. Last, the job tries "Open with League" with its Mac's own launchd ("Releases,
+updates and opening at login", below).
 
 Inside are the app, a copy of uv in `Contents/Helpers`, and in `Contents/Resources/engine` the
 engine as a wheel (its overlay pages with it), the versions `uv.lock` pins and the project's Python
@@ -333,6 +343,83 @@ Settings → General → Login Items, which the app then opens; until then the i
 System Settings…". Only the bundled app offers it. Whether macOS accepts an app signed ad hoc as
 a login item is yet to be seen on a Mac.
 
+**Open with League.** Open at login does not help once the app was quit, and a game played without
+the app is lost for good once the client no longer lists it: it gave 21 games on the owner's Mac on
+2026-12-22 ([recordings](recordings.md), "Games played without the app"). So the menu's "Open with
+League", off until the player turns it on, opens the app when League's client starts (the owner,
+2026-12-22: "can we have it open when league opens? or at least the game recording part?"). The
+whole app opens, not a recorder of its own: the overlay shows only in a game, and the app records
+with the overlay hidden too. Only the bundled app offers it.
+
+On, the app writes three files and has launchd, macOS's own keeper of background jobs, load the
+first:[^open-with-league]
+
+| File in the player's `~/Library` | What it is |
+|---|---|
+| `LaunchAgents/io.github.nickharder.leagueasymode.open-with-league.plist` | The agent: has launchd run the script once a minute, and at no other time |
+| `Application Support/LeagueasyMode/Open LeagueasyMode with League` | A copy of the script the app carries, `open_with_league.sh` |
+| `Application Support/LeagueasyMode/open-with-league.note` | One line: when the app was last opened or quit, or first found gone |
+
+Off, the agent is unloaded and all three are removed. The script is a few of macOS's own tools: it
+looks at the list of processes, writes no log, asks nothing of the network and leaves nothing
+running. It opens the app with `open -g`, in the background, so League keeps the keyboard, when all
+of this holds:[^open-with-league-look]
+
+- **League's client runs:** one of the player's own processes is named exactly `LeagueClient` or
+  `LeagueClientUx`, the two names the engine knows it by (`league_client.py`). The Riot launcher
+  alone (`RiotClientServices`) is not the client.
+- **No LeagueasyMode runs**, from wherever it was opened.
+- **The player did not quit it since the client was started.** An app that ends in the ordinary way
+  notes the time, and is opened again only with a client started after that. An app that crashed
+  noted nothing, so it is opened again; so is one that was forced to quit.
+- **It was not opened in the last five minutes.** An app that an update is about to start again
+  notes that it is being opened, so that the two never open it both; and an app that crashes while
+  it starts does so at most every five minutes, not every minute over a game.
+
+The menu shows what is there, looked at each time the menu opens, not what was once chosen: a check
+mark while the agent's file is there and launchd has it, "allow in System Settings…" while the
+player is to allow it, and "macOS did not take it", with launchd's reason, when it was refused, whose
+files are then removed again. An app that runs from macOS's read-only copy (above) says "move the app
+to Applications first", for that copy's place is gone once it quits. A problem report says how the
+switch stands.
+
+macOS shows a notice that a background item was added, and lists it in System Settings → General →
+Login Items, where it can be turned off too. It should be named there after the script, "Open
+LeagueasyMode with League", as Apple says an unsigned program is; it cannot be named after the app
+while that is signed ad hoc.[^apple-background-items]
+
+- **An update** leaves the switch as it is; each start of the app puts its own script and place in
+  the agent, if they differ.
+- **A moved app** is not found, and the script ends quietly each time. Opened once from its new
+  place, the app is in the agent again. Of two copies, the one opened last is the one it opens.
+- **A deleted app** is waited for a week, since it may only have been moved or be on a disk that is
+  not there; then the script removes the three files and ends the agent.
+- **By hand**, deleting the agent's file is enough: the script finds it gone at its next look, within a
+  minute, and removes the rest.
+
+Why it is built so: launchd could watch League's lockfile instead, and open the app at once. That
+file is wherever League is installed, and whether launchd hears of changes under `/Applications` is
+doubted; one look a minute costs next to nothing and depends on neither. `SMAppService` can register
+an agent the app carries, which macOS then names after the app; but whether it takes one from an app
+signed ad hoc is as unknown as for the login item, and nothing of it is left to end quietly once the
+app has gone. To go back, turn the switch off, and take out `OpenWithLeague.swift`, its script and its
+menu item.
+
+`LeagueasyOverlay --open-with-league on`, `off` or `state` in the app's `Contents/MacOS` works the
+switch without the menu. With it, CI's `macos-app` job tries it for real: launchd must open the app
+when a program named as the client is started, in the background, leave it closed once it was quit,
+open it again with a client started anew, and have nothing left once it is off.[^open-with-league-try]
+It takes about a minute and a half and stops by itself before three. As it hangs on launchd's
+timing, on a push it only reports a failure, so that it never keeps a build from being published;
+for a pull request or a manual run it fails the job.
+
+**Not yet seen on a Mac:** any of this, until that job has run once and the owner has turned the
+switch on. The owner's Mac alone can say what the client's processes are named there (the names are
+from the lockfile and the client's own arguments, and `LeagueClient` going on while the client closes
+its window during a game is assumed); what the notice and System Settings call the item, and what the
+menu says once it is turned off there; that League keeps the keyboard when the app opens in a game;
+and whether the script finds an app kept in Downloads, Documents or on the Desktop, which macOS guards.
+
 # The tracer bullet's test on a Mac
 
 The question it answers: does macOS let the overlay draw over League cleanly?
@@ -381,3 +468,7 @@ certificate verifies both the game and the client, the event names, that the cli
 [^update-check]: `overlay/macos/Sources/OverlayCore/UpdateCheck.swift`
 [^build-update]: `overlay/macos/Sources/OverlayCore/BuildUpdate.swift`
 [^login-item]: `overlay/macos/Sources/OverlayCore/LoginItemState.swift`
+[^open-with-league]: `overlay/macos/Sources/OverlayCore/OpenWithLeague.swift`
+[^open-with-league-look]: `overlay/macos/Resources/open_with_league.sh`
+[^open-with-league-try]: `overlay/macos/scripts/try_open_with_league.sh`
+[^apple-background-items]: Apple, "Updating helper executables from earlier versions of macOS", "Connect services to app names in System Settings"

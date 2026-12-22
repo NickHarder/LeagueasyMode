@@ -13,6 +13,7 @@ from local_servers import serve, unused_local_url
 
 APP_DELEGATE: Final = REPOSITORY_ROOT / "overlay/macos/Sources/LeagueasyOverlay/AppDelegate.swift"
 REPORT_KEY: Final = REPOSITORY_ROOT / "overlay/macos/Sources/OverlayCore/ProblemReport.swift"
+OPEN_WITH_LEAGUE: Final = REPOSITORY_ROOT / "overlay/macos/Sources/OverlayCore/OpenWithLeague.swift"
 
 
 async def page_text() -> str:
@@ -63,3 +64,13 @@ async def test_the_page_says_that_the_report_key_is_pressed_twice() -> None:
     assert f"Pressed twice within {within.group(1)} seconds, sends a problem report" in text
     assert "<kbd>\u2303\u2325\u2318R</kbd> twice in a game" in text
     assert "at once, without a note" not in text
+
+
+async def test_the_page_says_how_to_take_open_with_league_away_by_hand() -> None:
+    # Someone who deleted the app has only this page's words, and the file's name must be the one.
+    text = " ".join((await page_text()).split())
+    label = re.search(r'static let label = "(.+)"', OPEN_WITH_LEAGUE.read_text())
+    assert label is not None
+    assert "<strong>Open with League</strong>" in text
+    file_name = f"<code>{label.group(1)}.plist</code>"
+    assert f"delete {file_name} in <code>~/Library/LaunchAgents</code>" in text
