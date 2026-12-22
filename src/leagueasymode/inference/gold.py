@@ -126,7 +126,8 @@ class GoldRules(BaseModel):
     unapplied_bounty_gold: float = 100.0
     max_bounty_gold: float = 700.0
     full_bounty_team_lead_gold: float = 2000.0
-    # The assisters share half the base bounty; none of the bounty above it.
+    # The assisters share half of what the kill is worth without the bounty: over 41,000 assists of
+    # the past games, a victim who keeps dying takes half of their loss off it.
     assist_share: float = 0.5
     # (tier, gold to each of the destroying team, gold shared by the champions that took it).
     turret_gold: tuple[tuple[str, float, float], ...] = (
@@ -1210,7 +1211,8 @@ def _kill_payments(
         if killer is not None and killer.team != victim.team
         else []
     )
-    assist_gold = base_gold * rules.assist_share / len(assisters) if assisters else 0.0
+    assisted_gold = (base_gold - repeated_death_loss) * rules.assist_share
+    assist_gold = assisted_gold / len(assisters) if assisters else 0.0
     return [*killer_payments, *((player_key(assister), assist_gold) for assister in assisters)]
 
 

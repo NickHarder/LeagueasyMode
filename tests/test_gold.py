@@ -274,6 +274,21 @@ def test_a_player_who_keeps_dying_is_worth_less() -> None:
     ]
 
 
+def test_an_assist_on_a_player_who_keeps_dying_pays_less_too() -> None:
+    # Half of what the kill is worth without its bounty: 150, 135 and 107.5 for the first three.
+    deaths = [
+        champion_kill_event(index + 1, 100.0 * (index + 1), "Garen Main", "Top Dog", ["Ahri"])
+        for index in range(3)
+    ]
+    paid = [
+        feed_gold(snapshot_at(1000.0, events=[game_start_event(), *deaths[:count]]))[
+            AHRI
+        ].champion_gold
+        for count in (1, 2, 3)
+    ]
+    assert paid == [150.0, 150.0 + 135.0, 150.0 + 135.0 + 107.5]
+
+
 def test_a_takedown_makes_a_player_worth_the_whole_again() -> None:
     events = [
         game_start_event(),
