@@ -25,12 +25,21 @@ The copy fails closed: after replacing, every string is searched again for every
 found anywhere stops the copy before anything is written. A field this module does not know yet
 then has to be added here, rather than slipping through. Names are not searched for in what Riot
 writes about the game (`GAME_CONTENT_FIELDS`, and the client's game files), which is the same for
-everyone; and a player called like a champion is not searched for at all, as nothing tells the two
-apart in a text: their name is replaced where names are written, and only there.
+everyone; a PUUID, a token and a long number are, as Riot's words hold no player's, and a field not
+known yet may be called `id` as an item's is. A player called like a champion is not searched for at
+all, as nothing tells the two apart in a text: their name is replaced where names are written, and
+only there.
+
+The recording is read several times: to find the identities, then to write the copy. One still being
+written is read as it stood at the start (`_as_it_stands`), so that no line reaches the copy which
+the readings that find the identities did not see.
 """
 
+import contextlib
 import logging
 import re
+import shutil
+import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,6 +52,7 @@ from leagueasymode.recording.file_format import (
     PLAIN_SUFFIX,
     ClientResource,
     RecordingEnded,
+    RecordingFormatError,
     RecordingLine,
     RecordingStarted,
     SnapshotDelta,
@@ -96,8 +106,8 @@ JWT_LEAK: Final = "a JWT"
 # Shown in place of a pointer when a key on the way is itself an identity.
 HIDDEN_POINTER: Final = "(a place whose own name holds it)"
 MOST_LEAKS_SHOWN: Final = 5
-# Text that Riot writes about the game itself. It is neither changed nor searched: a champion
-# called like a player is still that champion.
+# Text that Riot writes about the game itself. It is not changed, nor searched for a name: a
+# champion called like a player is still that champion.
 GAME_CONTENT_FIELDS: Final = frozenset(
     {
         "championName",
@@ -436,6 +446,9 @@ def anonymize_recording(
 ) -> Path:
     """Write an anonymized copy of a recording, compressed, and return its path.
 
+    A recording still being written is copied as it stands when this is called: what its recorder
+    adds meanwhile, and its being closed, change nothing.
+
     A copy is made in a thread that nothing outside can end: `is_stop_requested` is asked before
     each line of the recording, each time it is read, so that an engine asked to stop does
     not live on until the copy is made.
@@ -461,6 +474,8 @@ def anonymize_recording(
         IdentityLeakError: When strict, an identity would still be in the copy; nothing is left
             behind.
         CopyStoppedError: A stop was requested; nothing is left behind.
+        OSError: The recording cannot be read, or the copy not written, as on a full disk; nothing
+            is left behind.
         ValueError: The destination does not end in `.jsonl`.
     """
     if not destination_plain_path.name.endswith(PLAIN_SUFFIX):
@@ -474,29 +489,61 @@ def anonymize_recording(
             f"the copy would be written over {source_path.name}, the recording it is made from;"
             " give it another name"
         )
-    if is_anonymized_copy(source_path, is_stop_requested):
-        raise AlreadyAnonymizedError(
-            f"{source_path.name} is already an anonymized copy;"
-            " anonymize the recording it was made from"
-        )
-    identity_map = collect_identities(source_path, is_stop_requested)
-    # The writer appends. What an interrupted run left at the destination is not part of this
-    # copy, so it is removed, not continued.
-    destination_plain_path.unlink(missing_ok=True)
-    writer = RecordingWriter(destination_plain_path)
-    try:
-        _write_anonymized_lines(
-            _lines_until_stopped(source_path, is_stop_requested),
-            source_path,
-            writer,
-            identity_map,
-            is_strict=is_strict,
-        )
-    except (IdentityLeakError, CopyStoppedError):
-        writer.abandon()
-        destination_plain_path.unlink()
-        raise
-    return writer.close()
+    with _as_it_stands(source_path) as standing_path:
+        if is_anonymized_copy(standing_path, is_stop_requested):
+            raise AlreadyAnonymizedError(
+                f"{source_path.name} is already an anonymized copy;"
+                " anonymize the recording it was made from"
+            )
+        identity_map = collect_identities(standing_path, is_stop_requested)
+        # The writer appends. What an interrupted run left at the destination is not part of this
+        # copy, so it is removed, not continued.
+        destination_plain_path.unlink(missing_ok=True)
+        writer = RecordingWriter(destination_plain_path)
+        try:
+            _write_anonymized_lines(
+                _lines_until_stopped(standing_path, is_stop_requested),
+                standing_path,
+                writer,
+                identity_map,
+                is_strict=is_strict,
+            )
+            return writer.close()
+        except (IdentityLeakError, CopyStoppedError, OSError):
+            writer.abandon()
+            destination_plain_path.unlink(missing_ok=True)
+            raise
+
+
+@contextlib.contextmanager
+def _as_it_stands(recording_path: Path) -> Iterator[Path]:
+    """Give a file that holds a recording as it is now, whatever happens to the recording meanwhile.
+
+    A compressed recording is complete, and is that file itself. A plain one may still be written:
+    it is copied, in one go, to a folder of its own that is removed at the end.
+
+    Args:
+        recording_path: The recording.
+
+    Yields:
+        The file to read, in the place of the recording.
+
+    Raises:
+        RecordingFormatError: What was read in the block is no recording; the message names the
+            recording, not the file read for it.
+        OSError: The recording cannot be read, or there is no room for a second one.
+    """
+    if recording_path.name.endswith(COMPRESSED_SUFFIX):
+        yield recording_path
+        return
+    with tempfile.TemporaryDirectory(prefix="leagueasymode-anonymize-") as temporary_directory:
+        standing_path = Path(temporary_directory) / recording_path.name
+        shutil.copyfile(recording_path, standing_path)
+        try:
+            yield standing_path
+        except RecordingFormatError as error:
+            message = str(error).replace(str(standing_path), str(recording_path))
+            raise RecordingFormatError(message) from error
 
 
 def _compressed_path_of(plain_path: Path) -> Path:
@@ -673,7 +720,7 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
             for leak in (
                 [f"{path}/{key} (as a key): {kind}" for kind in identity_map.leaks_in(key)]
                 + (
-                    _jwt_leaks(item, f"{path}/{key}", identity_map)
+                    _leaks_but_names(find_identity_leaks(item, f"{path}/{key}", identity_map))
                     if key in GAME_CONTENT_FIELDS
                     else find_identity_leaks(item, f"{path}/{key}", identity_map)
                 )
@@ -698,20 +745,16 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
     return []
 
 
-def _jwt_leaks(value: JsonValue, path: str, identity_map: IdentityMap) -> list[str]:
-    """Return a leak for a string that holds a JWT, the one search made in game content too.
+def _leaks_but_names(leaks: list[str]) -> list[str]:
+    """Return the leaks that are one in the game's own words too: every kind but a name.
 
     Args:
-        value: The value; anything but a string holds none.
-        path: The value's own pointer.
-        identity_map: The identities, which know what is left in a string.
+        leaks: What was found, one entry each, as `<pointer>: <kind of identity>`.
 
     Returns:
-        One entry, `<pointer>: a JWT`, or none.
+        Those that are not a player's name.
     """
-    if isinstance(value, str) and JWT_LEAK in identity_map.leaks_in(value):
-        return [f"{path}: {JWT_LEAK}"]
-    return []
+    return [leak for leak in leaks if not leak.endswith(f": {NAME_LEAK}")]
 
 
 def _holds_pseudonym(value: JsonValue, field_name: str | None) -> bool:
@@ -926,7 +969,7 @@ def _anonymized_and_checked(
     # A name found in the client's files about the game is the game's own word: an item, a rune
     # or an ability a player is called like.
     is_game_data = where.startswith(GAME_DATA_PATH_PREFIX)
-    leaks = [leak for leak in all_leaks if not (is_game_data and leak.endswith(f": {NAME_LEAK}"))]
+    leaks = _leaks_but_names(all_leaks) if is_game_data else all_leaks
     _handle_leaks(leaks, where, identity_map, is_strict=is_strict)
     return anonymized_payload
 

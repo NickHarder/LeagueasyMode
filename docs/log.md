@@ -23,6 +23,11 @@ skill has the format.
   S6, SEC-02). The last run's errors go without their messages, as crash reports always have:
   keeping that run's names in a file of their own was the alternative, and would have missed the
   names only the League client gives. This run's errors keep their messages, scrubbed.
+- `leagueasymode resend` and `leagueasymode doctor` are described in `docs/references/recordings.md`:
+  the owner is to replace 46 damaged copies with the first and had only `--help` to read. With them,
+  what a review of the two commands changed: resend keeps apart the repositories it sent to and
+  names the folder it looked in, a full disk no longer withholds a game, a game still being recorded
+  is copied as it stood at the start, and an id under a key like `id` stops a public copy.
 
 ## 2026-11-04
 

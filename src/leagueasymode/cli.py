@@ -96,7 +96,12 @@ from leagueasymode.recording.file_format import (
     PLAIN_SUFFIX,
     RecordingFormatError,
 )
-from leagueasymode.recording.resend import ResendPlan, plan_resend, resend_games
+from leagueasymode.recording.resend import (
+    ResendPlan,
+    missing_recordings_text,
+    plan_resend,
+    resend_games,
+)
 from leagueasymode.recording.sender import (
     GameSender,
     finish_interrupted_recordings,
@@ -1231,11 +1236,16 @@ def _resend(settings: Settings, *, is_confirmed: bool) -> int:
         is_confirmed: Whether to send; otherwise nothing is written, and nothing asked of GitHub.
 
     Returns:
-        The exit code: a failure when a copy is not up to date in the repository at the end.
+        The exit code: a failure when a copy is not up to date in the repository at the end, or
+        there is no recording where they are looked for.
     """
     if not settings.send_games_to:
         return _refuse("LEAGUEASYMODE_SEND_GAMES_TO is empty: games go nowhere")
-    plan = plan_resend(settings.recordings_directory or default_recordings_directory())
+    recordings_directory = settings.recordings_directory or default_recordings_directory()
+    missing_text = missing_recordings_text(recordings_directory)
+    if missing_text is not None:
+        return _refuse(missing_text)
+    plan = plan_resend(recordings_directory, settings.send_games_to)
     if not is_confirmed:
         for line in plan.preview_lines(settings.send_games_to):
             print(line)  # noqa: T201 - the command's output

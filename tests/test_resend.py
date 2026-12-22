@@ -38,8 +38,10 @@ class RepositoryOnGitHub:
         *,
         answers_before_refusing: int | None = None,
         is_token_refused: bool = False,
+        repository: str = REPOSITORY,
     ):
         self.files = dict(files)
+        self.repository = repository
         self.is_token_refused = is_token_refused
         self.answers_before_refusing = answers_before_refusing
         self.requests: list[tuple[str, str]] = []
@@ -84,8 +86,9 @@ class RepositoryOnGitHub:
             self.messages.append(body["message"])
             return web.json_response({"content": {"path": path}}, status=200 if is_there else 201)
 
-        application.router.add_get("/repos/owner/games/contents/{path:.*}", get_contents)
-        application.router.add_put("/repos/owner/games/contents/{path:.*}", put_contents)
+        contents_route = f"/repos/{self.repository}/contents/{{path:.*}}"
+        application.router.add_get(contents_route, get_contents)
+        application.router.add_put(contents_route, put_contents)
         return application
 
 
@@ -108,7 +111,7 @@ async def run_resend(
     """Run the command as the owner does, against the stand-in."""
     async with serve(github.application()) as github_url:
         monkeypatch.setenv("LEAGUEASYMODE_RECORDINGS_DIRECTORY", str(recordings))
-        monkeypatch.setenv("LEAGUEASYMODE_SEND_GAMES_TO", REPOSITORY)
+        monkeypatch.setenv("LEAGUEASYMODE_SEND_GAMES_TO", github.repository)
         monkeypatch.setenv("LEAGUEASYMODE_GITHUB_API_BASE_URL", github_url)
         monkeypatch.setenv("LEAGUEASYMODE_GITHUB_TOKEN", TOKEN)
         return await asyncio.to_thread(main, ["resend", *arguments])
@@ -124,6 +127,7 @@ async def test_without_confirm_the_games_are_listed_and_nothing_is_sent(
     github = RepositoryOnGitHub({copy_path("game-1"): OLD_COPY})
     assert await run_resend(monkeypatch, recordings, github) == 0
     assert capsys.readouterr().out.splitlines() == [
+        f"The recordings in {recordings}:",
         "game-1: would be anonymized again, and its copy replaced",
         "game-2: would be anonymized again, and its copy replaced",
         "game-new: not sent yet, would be anonymized and sent",
@@ -202,12 +206,43 @@ async def test_a_stopped_round_goes_on_where_it_was(
         "2 of 2 games up to date in owner/games.",
     ]
     assert OLD_COPY not in later.files.values()
-    for arguments in ([], ["--confirm"]):
+    for arguments, first_lines in (([], [f"The recordings in {recordings}:"]), (["--confirm"], [])):
         assert (await run_resend(monkeypatch, recordings, later, *arguments)) == 0
         assert capsys.readouterr().out.splitlines() == [
+            *first_lines,
             "3 games already sent again: left alone",
             "Nothing to send again.",
         ]
+
+
+async def test_a_trial_run_on_another_repository_leaves_the_real_one_to_be_repaired(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The log said which games were sent again, but not where to: after a trial on another
+    # repository, the real one was reported as done and kept its damaged copies.
+    recordings = tmp_path / "recordings"
+    names = ["game-1", "game-2"]
+    write_games(recordings, names)
+    write_sent_log(recordings, names)
+    trial = RepositoryOnGitHub({}, repository="owner/try-out")
+    assert await run_resend(monkeypatch, recordings, trial, "--confirm") == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "2 of 2 games up to date in owner/try-out."
+    real = RepositoryOnGitHub({copy_path(name): OLD_COPY for name in names})
+    assert await run_resend(monkeypatch, recordings, real) == 0
+    assert capsys.readouterr().out.splitlines()[-3:] == [
+        "game-1: would be anonymized again, and its copy replaced",
+        "game-2: would be anonymized again, and its copy replaced",
+        "2 games would go to owner/games. Nothing was sent: add --confirm to send them.",
+    ]
+    assert await run_resend(monkeypatch, recordings, real, "--confirm") == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "1/2 game-1: copy replaced",
+        "2/2 game-2: copy replaced",
+        "2 of 2 games up to date in owner/games.",
+    ]
+    assert real.files == trial.files
+    # What was sent again to the real one is known there, whatever was tried before.
+    assert plan_resend(recordings, real.repository).games_to_send == ()
 
 
 async def test_a_copy_that_is_the_repaired_one_already_makes_no_commit(
@@ -225,7 +260,7 @@ async def test_a_copy_that_is_the_repaired_one_already_makes_no_commit(
         "1 of 1 game up to date in owner/games.",
     ]
     assert github.messages == []
-    assert plan_resend(recordings).games_to_send == ()
+    assert plan_resend(recordings, REPOSITORY).games_to_send == ()
 
 
 async def test_a_game_no_copy_can_be_made_of_is_left_out_and_the_rest_go(
@@ -292,6 +327,37 @@ def test_without_a_repository_or_a_token_one_line_says_so(
     assert not (recordings / RESENT_LOG_NAME).exists()
 
 
+@pytest.mark.parametrize("arguments", [[], ["--confirm"]], ids=["preview", "confirm"])
+@pytest.mark.parametrize("is_folder_there", [False, True])
+async def test_a_folder_without_a_recording_is_refused_by_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+    *,
+    is_folder_there: bool,
+) -> None:
+    # "Nothing to send again." and a success, with the folder never named: an owner whose app keeps
+    # its recordings elsewhere would believe that there was nothing to repair.
+    recordings = tmp_path / "recordings"
+    if is_folder_there:
+        recordings.mkdir()
+        write_sent_log(recordings, ["game-1"])
+        # Still being written, and a copy: neither is a recording to send again.
+        (recordings / "game-2.jsonl").write_text("{}\n")
+        (recordings / "game-1-anonymized.jsonl.xz").write_bytes(b"")
+    github = RepositoryOnGitHub({copy_path("game-1"): OLD_COPY})
+    assert await run_resend(monkeypatch, recordings, github, *arguments) == 1
+    printed = capsys.readouterr()
+    problem = "no finished recording in" if is_folder_there else "there is no recordings folder"
+    assert printed.err == (
+        f"leagueasymode: {problem} {recordings}:"
+        " LEAGUEASYMODE_RECORDINGS_DIRECTORY says where the recordings are\n"
+    )
+    assert printed.out == ""
+    assert github.requests == []
+
+
 async def test_a_refused_token_is_said_and_never_shown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -327,7 +393,9 @@ async def test_the_engine_never_replaces_a_copy_by_itself(tmp_path: Path) -> Non
     assert github.files == {copy_path("game-1"): OLD_COPY}
     assert github.requests == [("PUT", copy_path("game-1"))]
     # The copy there may be a damaged one, so the game is still one to send again.
-    assert [path.name for path in plan_resend(recordings).games_to_send] == ["game-1.jsonl.xz"]
+    assert [path.name for path in plan_resend(recordings, REPOSITORY).games_to_send] == [
+        "game-1.jsonl.xz"
+    ]
 
 
 async def test_a_copy_that_changed_meanwhile_is_not_replaced(

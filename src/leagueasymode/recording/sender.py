@@ -10,15 +10,18 @@ Only an anonymized copy is sent (`anonymize.py`), never the recording itself. Ev
 anonymizer knows is replaced, but a name it could not remove no longer holds a game back (the owner,
 2026-10-29: "i dont care about player names being anonmized tbh"); the log says where it was left.
 A game that cannot be read, or a copy lying among the recordings, is withheld, and not tried again
-until the app is updated. The copy goes to `games/<name>-anonymized.jsonl.xz` in the repository that
-`LEAGUEASYMODE_SEND_GAMES_TO` names, through GitHub's contents API; empty sends nothing.
-`sent-games.json` beside the recordings lists what was sent and what was withheld, so each game is
-sent once; a copy there already is replaced only by `leagueasymode resend` (`resend.py`). The token
-is read from the Keychain for each round, and is never written anywhere, shown or logged.
+until the app is updated. A disk with no room for the copy says nothing about the game: the round
+stops there, as it does when GitHub refuses, and the next one tries again. The copy goes to
+`games/<name>-anonymized.jsonl.xz` in the repository that `LEAGUEASYMODE_SEND_GAMES_TO` names,
+through GitHub's contents API; empty sends nothing. `sent-games.json` beside the recordings lists
+what was sent and what was withheld, so each game is sent once; a copy there already is replaced
+only by `leagueasymode resend` (`resend.py`). The token is read from the Keychain for each round,
+and is never written anywhere, shown or logged.
 """
 
 import asyncio
 import base64
+import errno
 import hashlib
 import json
 import logging
@@ -75,6 +78,8 @@ HTTP_TOO_MANY_REQUESTS: Final = 429
 ALREADY_THERE_WORDS: Final = ("sha", "wasn't supplied")
 # How the status page's line on a refusal ends: the next round tries again by itself.
 SENDING_AGAIN_LATER: Final = "sending again later"
+# What writing a file answers when the disk, or the user's share of it, is full.
+DISK_FULL_ERROR_NUMBERS: Final = frozenset({errno.ENOSPC, errno.EDQUOT})
 REASON_CLOSED_LATER: Final = "closed later: the engine stopped before it closed the recording"
 
 logger = logging.getLogger(__name__)
@@ -253,7 +258,7 @@ def close_stale_recordings(directory: Path, now_seconds: float) -> list[Path]:
 
 
 class SendRefusedError(Exception):
-    """GitHub would not take a game; the round stops, and the next one tries again."""
+    """GitHub would not take a game, or the disk its copy: the round stops, the next tries again."""
 
 
 class WithheldError(Exception):
@@ -427,7 +432,7 @@ class GameSender:
 
         Raises:
             WithheldError: No copy of it can be made.
-            SendRefusedError: GitHub, or the way to it, would not take it.
+            SendRefusedError: GitHub, or the way to it, would not take it, or the disk its copy.
         """
         copy_bytes = await _copy_to_send(recording_path)
         await self._put(_copy_path_in_repository(recording_path), copy_bytes, token)
@@ -448,7 +453,7 @@ class GameSender:
 
         Raises:
             WithheldError: No copy of it can be made.
-            SendRefusedError: GitHub, or the way to it, would not take it.
+            SendRefusedError: GitHub, or the way to it, would not take it, or the disk its copy.
         """
         async with self._round_lock:
             copy_bytes = await _copy_to_send(recording_path)
@@ -677,6 +682,7 @@ async def _copy_to_send(recording_path: Path) -> bytes:
 
     Raises:
         WithheldError: No copy can be made of it: it is a copy already, or cannot be read.
+        SendRefusedError: The copy could not be written, as on a full disk; the recording is fine.
     """
     try:
         return await _anonymized_copy_of(recording_path)
@@ -686,9 +692,39 @@ async def _copy_to_send(recording_path: Path) -> bytes:
     except RecordingFormatError as error:
         logger.warning("withheld %s: %s", recording_path.name, error)
         raise WithheldError("could not be read") from error
+    except OSError as error:
+        # The system names no side: the recording read or the copy written. Reading it tells.
+        if not await asyncio.to_thread(_can_be_read, recording_path):
+            logger.warning("withheld %s: %s", recording_path.name, error)
+            raise WithheldError("could not be read") from error
+        logger.warning("no copy of %s could be written: %s", recording_path.name, error)
+        reason = (
+            "the disk is full"
+            if error.errno in DISK_FULL_ERROR_NUMBERS
+            else f"{type(error).__name__}; the disk may be full"
+        )
+        raise SendRefusedError(
+            f"Could not write a copy of a game ({reason}): {SENDING_AGAIN_LATER}"
+        ) from error
     except Exception as error:
         logger.exception("withheld %s: it could not be read", recording_path.name)
         raise WithheldError("could not be read") from error
+
+
+def _can_be_read(recording_path: Path) -> bool:
+    """Return whether the system gives every byte of a recording.
+
+    Args:
+        recording_path: The recording.
+
+    Returns:
+        Whether it opens and reads to its end; what it holds is not looked at.
+    """
+    try:
+        recording_path.read_bytes()
+    except OSError:
+        return False
+    return True
 
 
 async def _anonymized_copy_of(recording_path: Path) -> bytes:
