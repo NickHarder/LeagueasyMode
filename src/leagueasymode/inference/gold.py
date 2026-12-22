@@ -118,9 +118,10 @@ class GoldRules(BaseModel):
     # and so on; the last for any more.
     repeated_death_gold_losses: tuple[float, ...] = (0.0, 30.0, 85.0, 125.0, 150.0, 180.0)
     # A bounty of 1 gold for every 3 earned from kills and assists since the last death, less the
-    # first 100. Unconfirmed: its cap. Nobody whose team is behind carries one: over 10,626 kills
-    # it is paid in proportion to the team's lead, in full from about this much. Paid whatever the
-    # lead, it made a player's gold worse than no bounty at all.
+    # first 100, and capped: 43 victims with 3,000 and more paid about 690 at the median. Nobody
+    # whose team is behind carries one: over 10,626 kills it is paid in proportion to the team's
+    # lead, in full from about this much. Paid whatever the lead, it made a player's gold worse
+    # than no bounty at all.
     bounty_gold_per_gold_earned: float = 1 / 3
     unapplied_bounty_gold: float = 100.0
     max_bounty_gold: float = 700.0
@@ -209,10 +210,10 @@ class GoldRules(BaseModel):
     # the inventory into a place of their own; a basic pair is finished there, out of sight, so
     # the boots count as a finished pair. 0 where the quest does no such thing.
     quest_boots_gold: float = 1100.0
-    # The band, as wide as the spreads above make it, is widened by this much: the 80th percentile
-    # of the error over the band on the 1,179 player-minutes of the owner's five full Rift
+    # The band, as wide as the spreads above make it, is widened by about the 80th percentile of
+    # the error over the band on the 1,179 player-minutes of the owner's five full Rift
     # recordings, three standard and two Swiftplay. Each left out in turn, the others' 1.00 to
-    # 1.09 held the gold earned in it 75, 75, 84, 76 and 86% of the time. One number does for both
+    # 1.08 held the gold earned in it 76, 75, 84, 79 and 86% of the time. One number does for both
     # modes, and for early and late: the spread that grows with the clock is what tells them apart.
     band_width_scale: float = 1.06
 

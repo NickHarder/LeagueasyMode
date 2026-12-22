@@ -357,8 +357,8 @@ def test_with_nothing_on_the_scoreboard_gold_grows_as_the_roles_does() -> None:
 
 def test_the_band_is_as_wide_as_the_recorded_games_measured() -> None:
     # As wide as the spreads alone make it, the band held the truth 78% of 1,179 player-minutes on
-    # the owner's five full Rift recordings; widened by the 1.00 to 1.09 measured on four, it held
-    # it 75, 75, 84, 76 and 86% of the time on the fifth. The 1.7 before was measured on damaged
+    # the owner's five full Rift recordings; widened by the 1.00 to 1.08 measured on four, it held
+    # it 76, 75, 84, 79 and 86% of the time on the fifth. The 1.7 before was measured on damaged
     # copies, and the band it gave held the truth 26 to 65% of the time on sound ones.
     assert GOLD_RULES.band_width_scale == pytest.approx(1.06)
     narrow = GoldTracker(rules=GoldRules(band_width_scale=1.0)).update(snapshot_at(600.0), CATALOG)
