@@ -2,19 +2,23 @@
 
 import datetime
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
 import pytest
 from pydantic import JsonValue
 
+from game_payloads import all_game_data
+from leagueasymode.league_client import GAMEFLOW_SESSION_PATH
 from leagueasymode.match_history import (
     KNOWN_GAMES_NAME,
     KnownGames,
     ListedGame,
     games_on_page,
 )
-from match_history_client import OWN_PUUID, PlayedGame, history_page, puuid_of_player
+from leagueasymode.recording.writer import RecordingWriter
+from match_history_client import OWN_PUUID, PlayedGame, history_page, page_path, puuid_of_player
 
 EVENING: Final = datetime.datetime(2026, 11, 1, 18, 0, tzinfo=datetime.UTC)
 FIRST: Final = PlayedGame(5210000001, EVENING)
@@ -102,3 +106,138 @@ def test_a_game_in_the_file_that_is_not_worded_as_one_hides_no_other(tmp_path: P
     player["games"].extend(odd_games)
     file_path.write_text(json.dumps(contents))
     assert known_ids(file_path) == [FIRST.game_id]
+
+
+def recording_of(
+    directory: Path,
+    game: PlayedGame,
+    lists_by_puuid: Mapping[str, Sequence[PlayedGame]],
+    *,
+    names_its_game: bool = True,
+) -> RecordingWriter:
+    """A game's recording, still open, with the match histories looked up when it started."""
+    directory.mkdir(parents=True, exist_ok=True)
+    started_at = game.created_at + datetime.timedelta(seconds=21)
+    writer = RecordingWriter(directory / f"game-{started_at:%Y-%m-%dT%H-%M-%SZ}.jsonl")
+    writer.write_started(started_at=started_at, recorder_version="test", poll_interval_seconds=1.0)
+    writer.write_snapshot(received_at_seconds=0.0, payload=all_game_data(10.0))
+    if names_its_game:
+        session: JsonValue = {"gameData": {"gameId": game.game_id}}
+        writer.write_client_resource(0.1, GAMEFLOW_SESSION_PATH, session)
+    for puuid, games in lists_by_puuid.items():
+        writer.write_snapshot(received_at_seconds=1.0, payload=all_game_data(11.0))
+        listed: list[JsonValue] = [listed_game.listed() for listed_game in games]
+        writer.write_client_resource(1.5, page_path(0, player=puuid), history_page(listed))
+    writer.write_snapshot(received_at_seconds=2.0, payload=all_game_data(12.0))
+    return writer
+
+
+def games_from(first_id: int, count: int) -> list[PlayedGame]:
+    """That many games, an hour apart, the first created with the others' first."""
+    return [
+        PlayedGame(first_id + number, EVENING + datetime.timedelta(hours=number))
+        for number in range(count)
+    ]
+
+
+def read_anew(file_path: Path, recordings: Path, puuid: str = OWN_PUUID) -> list[str]:
+    """Read what a start of the app would, and return which recordings that were."""
+    known = KnownGames.read(file_path, puuid)
+    unread = known.recordings_to_read(list(recordings.iterdir()))
+    for recording_path in unread:
+        known.read_recording(recording_path)
+    known.save()
+    return [recording_path.name for recording_path in unread]
+
+
+def test_a_recordings_list_of_the_player_is_known_and_no_other_players(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    file_path = tmp_path / KNOWN_GAMES_NAME
+    own_games, other_games = games_from(100, 3), games_from(200, 3)
+    lists = {OTHER_PUUID: other_games, OWN_PUUID: own_games, puuid_of_player(3): other_games}
+    recording_of(recordings, PlayedGame(300, EVENING), lists).close()
+    # One a crash left open, its last line cut off; and one with no list of the player's.
+    later = PlayedGame(301, EVENING + datetime.timedelta(days=1))
+    open_writer = recording_of(recordings, later, {OWN_PUUID: games_from(110, 2)})
+    open_writer.abandon()
+    with open_writer.plain_path.open("ab") as plain_file:
+        plain_file.write(b'{"kind":"client_resource","received_at_seconds":3.0,"pa')
+    last = PlayedGame(302, EVENING + datetime.timedelta(days=2))
+    recording_of(recordings, last, {OTHER_PUUID: other_games}).close()
+    assert len(read_anew(file_path, recordings)) == 3
+    assert known_ids(file_path) == [100, 101, 102, 110, 111]
+    assert known_ids(file_path, OTHER_PUUID) == []
+    kept_text = file_path.read_text()
+    assert '"gameId": 100,' in kept_text
+    assert not [game for game in other_games if f'"gameId": {game.game_id},' in kept_text]
+
+
+def test_only_the_path_a_list_was_asked_for_by_says_whose_it_is(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    [others_game] = games_from(200, 1)
+    writer = recording_of(recordings, FIRST, {})
+    # Another player's list, whose game has the address of the player's here in its text.
+    own_address = page_path(0).partition("?")[0]
+    mentioning: JsonValue = {**others_game.listed(), "matchHistoryUri": own_address}
+    writer.write_client_resource(1.5, page_path(0, player=OTHER_PUUID), history_page([mentioning]))
+    writer.write_client_resource(1.6, page_path(0), history_page([SECOND.listed()]))
+    writer.close()
+    file_path = tmp_path / KNOWN_GAMES_NAME
+    read_anew(file_path, recordings)
+    assert known_ids(file_path) == [SECOND.game_id]
+
+
+def test_a_recording_is_read_once_and_again_only_when_it_changed(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    file_path = tmp_path / KNOWN_GAMES_NAME
+    first, second, third = (
+        PlayedGame(300 + day, EVENING + datetime.timedelta(days=day)) for day in range(3)
+    )
+    closed_path = recording_of(recordings, first, {OWN_PUUID: games_from(100, 1)}).close()
+    open_writer = recording_of(recordings, second, {OWN_PUUID: games_from(110, 1)})
+    assert sorted(read_anew(file_path, recordings)) == [
+        closed_path.name,
+        open_writer.plain_path.name,
+    ]
+    assert read_anew(file_path, recordings) == []
+    # The open one goes on, and is closed under another name; a third is made.
+    open_writer.write_snapshot(received_at_seconds=3.0, payload=all_game_data(13.0))
+    assert read_anew(file_path, recordings) == [open_writer.plain_path.name]
+    closed_later_path = open_writer.close()
+    third_path = recording_of(recordings, third, {OWN_PUUID: games_from(120, 1)}).close()
+    assert sorted(read_anew(file_path, recordings)) == [closed_later_path.name, third_path.name]
+    # Another player's lists are looked for in all of them.
+    assert len(read_anew(file_path, recordings, OTHER_PUUID)) == 3
+    assert read_anew(file_path, recordings) == []
+    # What a recording named is known without it, and its name is not kept.
+    closed_path.unlink()
+    assert read_anew(file_path, recordings) == []
+    own_part, _other_part = json.loads(file_path.read_text())["players"].values()
+    assert closed_path.name not in own_part["recordings_read"]
+    assert known_ids(file_path) == [100, 110, 120]
+
+
+def test_a_recording_that_cannot_be_read_stops_no_other(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    file_path = tmp_path / KNOWN_GAMES_NAME
+    good_path = recording_of(recordings, FIRST, {OWN_PUUID: games_from(100, 1)}).close()
+    (recordings / "game-2026-11-06T18-00-21Z.jsonl.xz").write_bytes(b"")
+    (recordings / "game-2026-11-07T18-00-21Z.jsonl.xz").write_bytes(b"not xz")
+    cut_short_path = recordings / "game-2026-11-08T18-00-21Z.jsonl.xz"
+    cut_short_path.write_bytes(good_path.read_bytes()[:200])
+    (recordings / "game-2026-11-09T18-00-21Z.jsonl").mkdir()
+    assert len(read_anew(file_path, recordings)) == 5
+    assert known_ids(file_path) == [100]
+    # A damaged file stays so and is let be. What the system would not open is tried again.
+    assert read_anew(file_path, recordings) == ["game-2026-11-09T18-00-21Z.jsonl"]
+
+
+def test_a_recording_gone_before_it_is_read_is_passed_over(tmp_path: Path) -> None:
+    recordings = tmp_path / "recordings"
+    known = KnownGames.read(tmp_path / KNOWN_GAMES_NAME, OWN_PUUID)
+    closed_path = recording_of(recordings, FIRST, {OWN_PUUID: games_from(100, 1)}).close()
+    [unread_path] = known.recordings_to_read([closed_path])
+    closed_path.unlink()
+    known.read_recording(unread_path)
+    assert known.recordings_to_read([closed_path]) == []
+    assert known.games == []

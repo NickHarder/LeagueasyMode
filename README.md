@@ -47,7 +47,10 @@ recordings on this Mac, and does it with `--confirm`
 The app, and `uv run leagueasymode run`, record the same way. They also catch up on what you played
 while they were not running: once the League client is open and no game runs, each game its match
 history lists since your first recording, and no recording holds, is fetched into `missed-games/` in
-the recordings' folder. The history is that of the account signed in to the client, whoever's it is.
+the recordings' folder. The client lists only some 20 games, so open the app before you have played
+more than that without it: an older game is fetched only if the app knows its id, from a list it saw
+before or from the recent games looked up when a recorded game started. The history is that of the
+account signed in to the client, whoever's it is.
 Such a game has its result, its players' end-of-game stats and its timeline, not what the overlay
 would have seen during it. "Missed games" in "Status…" says how far it is. `record` alone does not
 do this, and `LEAGUEASYMODE_RECORD_WHILE_RUNNING=False` turns it off with the recording.

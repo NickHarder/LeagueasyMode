@@ -244,6 +244,8 @@ class StandInLeagueClient:
     # one that answers any page.
     window_game_count: int | None = None
     is_summoner_known: bool = True
+    # Who is signed in.
+    player_puuid: str = OWN_PUUID
     # Answered in place of a page, a game or a timeline of the history, by path; None is a 404.
     answers_instead: dict[str, JsonValue] = field(default_factory=dict)
     # The length the list gives a game, by its id, in place of its own.
@@ -280,8 +282,8 @@ class StandInLeagueClient:
             return self.answers_instead[request.path_qs]
         path = request.path
         if path == "/lol-summoner/v1/current-summoner":
-            return own_summoner() if self.is_summoner_known else None
-        for player in (OWN_PUUID, "current-summoner"):
+            return own_summoner(self.player_puuid) if self.is_summoner_known else None
+        for player in (self.player_puuid, "current-summoner"):
             if path == f"/lol-match-history/v1/products/lol/{player}/matches":
                 # The client takes the last index in, as in 396 of 433 recorded pages.
                 return self._page(int(request.query["begIndex"]), int(request.query["endIndex"]))
@@ -325,12 +327,12 @@ def history_page(
     }
 
 
-def own_summoner() -> JsonValue:
+def own_summoner(puuid: str = OWN_PUUID) -> JsonValue:
     """The player here, as other tools report the client answers it."""
     return {
         "accountId": OWN_ACCOUNT_NUMBER,
         "gameName": name_of_player(1),
-        "puuid": OWN_PUUID,
+        "puuid": puuid,
         "summonerId": summoner_number_of(1),
         "tagLine": "MOSS1",
     }

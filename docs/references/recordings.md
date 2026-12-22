@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T20:12:19Z }
+generated: { by: claude-code/cloud, at: 2026-12-22T20:19:44Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -245,13 +245,29 @@ first recording is fetched; for a player without a recording, none older than th
 looked. The list is read 20 games at a time until a page brings nothing new or is older than that,
 and at most 200 games are fetched at once.
 
-**Games the client lists no more.** Each game the client lists is written down before anything else
-is asked: its id, its creation and its length, in `known-games.json`.[^match-history] One that was
-not fetched while it was listed (the app was closed or a game began in the middle, more were missed
-than are fetched at once, or the client refused it) is asked for by its id once the list holds it no
-more, and all that is said here holds for it as for the others. The games are kept for each player
-apart, and only those of the player signed in are asked for; when the client gives no PUUID, none is,
-and the engine's log says so.
+**Games the client lists no more** are asked for by their ids, where those are known, and all that is
+said here holds for them as for the others. The ids come from two places:[^match-history]
+
+- **The client's own list, seen before.** Each game it lists is written down before anything else is
+  asked: its id, its creation and its length, in `known-games.json`. So a game is not lost that was
+  not fetched while it was listed: the app was closed or a game began in the middle, more were missed
+  than are fetched at once, or the client refused it.
+- **The raw recordings.** At the start of each recorded game the last 20 games of all ten players are
+  asked for ("What is asked, and when", above), the player's own among them. A game played without
+  the app is named there if one of the next 20 or so was recorded, and the client gave the list
+  then: 42 of the 47 recordings hold the owner's.
+
+Only lists asked for by the PUUID that the client gives for the player signed in count, never another
+player's; when it gives none, no game is asked for by its id alone, and the engine's log says so. A
+game named by neither is out of reach.
+
+The recordings are looked through after the client gave its list, one at a time, each no further than
+the player's list, and not during a game. Each is read once, and again only if its size or time has
+changed; `known-games.json` says which were. Measured on 2026-12-22 in the cloud, not on the Mac, over
+the 47 recordings (20 MB, 275 MB unpacked): 1.0 second in all the first time, 22 ms for the usual
+recording and 71 for the slowest, then 3 ms at the next start. The event loop, which serves the
+overlay, was never late by more than 3 ms for it. The owner's lists in those recordings name 66 games
+since the first recording, 25 of them never recorded, from 2026-10-28 to 2026-11-14.
 
 How far back the client answers by id is not known, so such a game is given up once it has not come
 five times, whatever the reason: some two hours of the same client running, or five starts of it. The

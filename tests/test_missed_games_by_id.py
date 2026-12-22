@@ -2,7 +2,9 @@
 
 import asyncio
 import datetime
-from collections.abc import Iterator
+import json
+import threading
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -10,18 +12,21 @@ import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
 from leagueasymode import missed_games
-from leagueasymode.match_history import KNOWN_GAMES_NAME
+from leagueasymode.match_history import KNOWN_GAMES_NAME, KnownGames
 from leagueasymode.missed_games import CATCH_UP_LOG_NAME, MissedGamesTimings
 from leagueasymode.recording.sender import MISSED_GAMES_FOLDER
 from local_servers import serve
 from match_history_client import (
+    OWN_PUUID,
     PlayedGame,
     StandInLeagueClient,
     details_path_of,
     history_identities,
+    puuid_of_player,
     time_zone,
     timeline_path_of,
 )
+from test_match_history import recording_of
 from test_missed_games_catch_up import (
     FIRST_GAME,
     Machine,
@@ -211,6 +216,9 @@ async def test_a_game_the_client_gives_no_more_is_asked_for_five_times_in_all(
         for try_number in range(2, missed_games.MOST_TRIES_BY_ID + 3):
             await catch_up_once(machine, client)
             assert asked_count(client, gone) == min(try_number, missed_games.MOST_TRIES_BY_ID)
+            # The fifth settles it at once: nothing is left to wait for.
+            is_settled = try_number >= missed_games.MOST_TRIES_BY_ID
+            assert machine.part()[0] == ("ok" if is_settled else "waiting")
         assert missed_games.MOST_TRIES_BY_ID == 5
         assert machine.kept_names() == names_of(everything_else)
         assert machine.part() == (
@@ -311,6 +319,225 @@ async def test_no_line_names_the_player_or_a_game_by_its_id(
     assert "did not give missed-2026-10-29T12-00-00Z by its id 5 times" in said_text
     identities = [*history_identities(), *(str(game.game_id) for game in client.games)]
     assert not [identity for identity in identities if identity in said_text]
+
+
+# Another player's games, which the recordings' other lists hold: none created when one of the
+# player's was, for a fetched game is known by its creation.
+OTHERS_GAMES: Final = [
+    PlayedGame(
+        6000000001 + number, FIRST_GAME.created_at + datetime.timedelta(hours=5 * number, minutes=7)
+    )
+    for number in range(30)
+]
+
+
+def note_recorded_with_lists(recordings: Path, games: Sequence[PlayedGame], *places: int) -> None:
+    """Record some of a player's games, each with the ten players' lists as its start found them.
+
+    The games are newest first, and the player's own list holds the 21 created before.
+    """
+    for place in places:
+        lists = {puuid_of_player(number): OTHERS_GAMES[number:][:WINDOW] for number in range(2, 11)}
+        lists[OWN_PUUID] = list(games[place + 1 :][:WINDOW])
+        recording_of(recordings, games[place], lists).close()
+
+
+def played_since_october() -> list[PlayedGame]:
+    """Sixty games, newest first, twelve hours apart; the oldest is the first one recorded."""
+    return [
+        PlayedGame(
+            FIRST_GAME.game_id + number,
+            FIRST_GAME.created_at + datetime.timedelta(hours=12 * number),
+        )
+        for number in range(59, -1, -1)
+    ]
+
+
+async def test_games_named_by_the_recordings_alone_are_fetched_by_their_ids(
+    tmp_path: Path,
+) -> None:
+    games = played_since_october()
+    client = StandInLeagueClient(list(games), window_game_count=WINDOW)
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        # Recorded: the first, and one of 7 November, whose list goes back 21 games. The games
+        # after it are named by nothing, down to where the client's list starts.
+        note_recorded_with_lists(machine.recordings, games, 59, 39)
+        await catch_up_once(machine, client)
+        [unknown_first, unknown_last] = [21, 38]
+        assert machine.kept_names() == names_of([*games[:unknown_first], *games[40:59]])
+        assert machine.part() == (
+            "ok",
+            "Fetched 40 games played without the app since 28 October; the League client lists"
+            " no game before 17 November",
+        )
+        assert [asked_count(client, game) for game in games[unknown_first : unknown_last + 1]] == [
+            0
+        ] * 18
+    asked_ids = {int(path.rsplit("/", 1)[1]) for path in client.asked_paths if "/v1/game" in path}
+    assert not asked_ids.intersection(game.game_id for game in OTHERS_GAMES)
+    # The latest first, the listed ones before those known by their id alone.
+    assert [path for path in client.asked_paths if "/v1/games/" in path] == [
+        details_path_of(game) for game in [*games[:unknown_first], *games[40:59]]
+    ]
+
+
+async def test_a_restart_midway_goes_on_and_some_are_gone_for_good(tmp_path: Path) -> None:
+    games = played_since_october()
+    gone_games = [games[42], games[50], games[57]]
+    client = StandInLeagueClient(
+        list(games),
+        window_game_count=WINDOW,
+        answers_instead={details_path_of(game): None for game in gone_games},
+    )
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded_with_lists(machine.recordings, games, 59, 39)
+        has_stopped = asyncio.Event()
+        async with running(machine.fetcher(ONE_TRY)) as stop_requested:
+
+            def stop_among_the_older(path: str) -> None:
+                if path == timeline_path_of(games[45]):
+                    stop_requested.set()
+                    has_stopped.set()
+
+            client.on_question = stop_among_the_older
+            await has_stopped.wait()
+        kept_before = machine.kept_names()
+        assert names_of([games[45]])[0] in kept_before
+        assert names_of([games[46]])[0] not in kept_before
+        client.on_question = lambda _path: None
+        for _ in range(missed_games.MOST_TRIES_BY_ID + 1):
+            await catch_up_once(machine, client)
+        given_games = [game for game in games[40:59] if game not in gone_games]
+        assert machine.kept_names() == names_of([*games[:21], *given_games])
+        assert [asked_count(client, game) for game in gone_games] == [5, 5, 5]
+        assert {asked_count(client, game) for game in given_games} == {1}
+        assert machine.part()[0] == "ok"
+
+
+async def test_what_a_recording_holds_or_was_fetched_or_is_too_old_is_not_asked_for(
+    tmp_path: Path,
+) -> None:
+    games = played_since_october()
+    client = StandInLeagueClient(list(games), window_game_count=WINDOW)
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        # The first recording is the 55th: the list of it names older games.
+        note_recorded_with_lists(machine.recordings, games, 54, 39)
+        # Known by its id alone, for the Mac's clock was two hours off;
+        off_by_hours = PlayedGame(
+            games[50].game_id, games[50].created_at - datetime.timedelta(hours=2)
+        )
+        recording_of(machine.recordings, off_by_hours, {}).close()
+        # by its start alone, for the client gave no id; and by its start in the sent log.
+        recording_of(machine.recordings, games[48], {}, names_its_game=False).close()
+        sent_start = games[46].created_at + datetime.timedelta(seconds=21)
+        (machine.recordings / "sent-games.json").write_text(
+            json.dumps({"sent": [f"game-{sent_start:%Y-%m-%dT%H-%M-%SZ}"]})
+        )
+        # And one was fetched and sent before, by its name in the sent log beside the others.
+        missed_directory = machine.recordings / MISSED_GAMES_FOLDER
+        missed_directory.mkdir()
+        fetched_stem = names_of([games[44]])[0].removesuffix(".jsonl.xz")
+        (missed_directory / "sent-games.json").write_text(json.dumps({"sent": [fetched_stem]}))
+        await catch_up_once(machine, client)
+        assert machine.part()[0] == "ok"
+    assert [asked_count(client, game) for game in games[39:]] == [
+        # 39: recorded; 44, 46, 48 and 50 as above; from 54 on recorded or older than the first.
+        *[0, 1, 1, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 1],
+        *[0] * 6,
+    ]
+
+
+async def test_a_recording_is_not_read_again_by_the_next_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    games = played_since_october()
+    client = StandInLeagueClient(list(games), window_game_count=WINDOW)
+    read_names: list[str] = []
+    reading_threads: set[threading.Thread] = set()
+    read_recording = KnownGames.read_recording
+
+    def noting_read(known: KnownGames, recording_path: Path) -> None:
+        read_names.append(recording_path.name)
+        reading_threads.add(threading.current_thread())
+        read_recording(known, recording_path)
+
+    monkeypatch.setattr(KnownGames, "read_recording", noting_read)
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded_with_lists(machine.recordings, games, 59, 39)
+        # A copy lies among them, whose players and ids are made up.
+        copy = PlayedGame(4, games[38].created_at)
+        copied_path = recording_of(machine.recordings, copy, {OWN_PUUID: OTHERS_GAMES}).close()
+        copied_path.rename(
+            copied_path.with_name(copied_path.name.replace(".jsonl", "-anonymized.jsonl"))
+        )
+        await catch_up_once(machine, client)
+        assert len(read_names) == 2
+        # Never by the thread the overlay is served from.
+        assert threading.main_thread() not in reading_threads
+        kept_names = machine.kept_names()
+        read_names.clear()
+        await catch_up_once(machine, client)
+        assert read_names == []
+        # One more game was recorded since.
+        note_recorded_with_lists(machine.recordings, games, 21)
+        await catch_up_once(machine, client)
+        assert len(read_names) == 1
+        # Its list names the 17 that nothing named before; the copy hides the one it is of.
+        assert len(machine.kept_names()) == len(kept_names) + 16
+
+
+async def test_the_reading_is_given_up_for_a_game_and_goes_on_where_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    games = played_since_october()
+    client = StandInLeagueClient(list(games), window_game_count=WINDOW)
+    read_names: list[str] = []
+    read_recording = KnownGames.read_recording
+    async with a_machine(tmp_path) as machine, serve(client.application()) as machine.client_url:
+        note_recorded_with_lists(machine.recordings, games, 59, 50, 39)
+
+        def reading_as_a_game_starts(known: KnownGames, recording_path: Path) -> None:
+            read_names.append(recording_path.name)
+            read_recording(known, recording_path)
+            machine.game.is_running = len(read_names) == 1
+
+        monkeypatch.setattr(KnownGames, "read_recording", reading_as_a_game_starts)
+        async with running(machine.fetcher()):
+            await until(lambda: machine.game.is_running)
+            await machine.looks()
+            assert len(read_names) == 1
+            assert machine.part() == ("waiting", "Looked for after this game")
+            assert not [path for path in client.asked_paths if "/v1/games/" in path]
+            machine.game.is_running = False
+            await until(lambda: machine.part()[0] == "ok")
+        # Each was read once in all.
+        assert len(read_names) == len(set(read_names)) == 3
+        assert machine.kept_names() == names_of([*games[:21], *games[40:50], *games[51:59]])
+
+
+async def test_the_games_asked_for_by_id_are_those_of_whoever_is_signed_in(tmp_path: Path) -> None:
+    games = played_since_october()
+    others_puuid = puuid_of_player(2)
+    async with a_machine(tmp_path) as machine:
+        note_recorded_with_lists(machine.recordings, games, 59, 39)
+        # Another player of those games has signed in to the client here.
+        client = StandInLeagueClient(
+            [*OTHERS_GAMES[::-1], *games], window_game_count=5, player_puuid=others_puuid
+        )
+        async with serve(client.application()) as machine.client_url:
+            await catch_up_once(machine, client)
+            asked_ids = {int(p.rsplit("/", 1)[1]) for p in client.asked_paths if "/v1/games/" in p}
+            # The five listed, and those that the lists of theirs in the recordings hold.
+            others_known = [*OTHERS_GAMES[2 : 2 + WINDOW], *OTHERS_GAMES[-5:]]
+            assert asked_ids == {game.game_id for game in others_known}
+            # The player here signs in again.
+            client.games = list(games)
+            client.window_game_count = WINDOW
+            client.player_puuid = OWN_PUUID
+            client.asked_paths.clear()
+            await catch_up_once(machine, client)
+            own_ids = {int(p.rsplit("/", 1)[1]) for p in client.asked_paths if "/v1/games/" in p}
+        assert own_ids == {game.game_id for game in [*games[:21], *games[40:59]]}
 
 
 class OlderCatchUpLog(BaseModel):

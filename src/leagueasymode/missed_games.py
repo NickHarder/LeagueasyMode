@@ -22,9 +22,11 @@ played, unless its id is known: for an older game the client is reported to answ
 was not seen here. Nor was the list that is asked for by `current-summoner` in the place of a PUUID.
 Any other answer than the one looked for fetches nothing, and is asked for again later.
 
-Each game listed is therefore remembered (`match_history.py`), and one that was not fetched while
-the list held it is asked for by its id afterwards, by the same rules as the others, and five times
-at most, since the client may have it no more.
+The ids are known from two places (`match_history.py`): each game the client listed is remembered,
+and the raw recordings hold the list of the player's latest games as each recorded game found it. A
+game that the client's list does not hold is asked for by its id, by the same rules as the others,
+and five times at most, since the client may have it no more. Only the lists of the player signed
+in now count, by the PUUID the client gives for them.
 """
 
 import asyncio
@@ -56,6 +58,7 @@ from leagueasymode.league_client import (
 )
 from leagueasymode.match_history import (
     KNOWN_GAMES_NAME,
+    PLAYER_HISTORY_PATH_TEMPLATE,
     KnownGames,
     ListedGame,
     entries_on_page,
@@ -107,8 +110,7 @@ CURRENT_SUMMONER_NAME: Final = "current-summoner"
 # The client takes the last index in, and gives 21 games for this; what it gave says where the
 # next page starts.
 HISTORY_PAGE_PATH_TEMPLATE: Final = (
-    "/lol-match-history/v1/products/lol/{player}/matches?begIndex={first_index}"
-    "&endIndex={last_index}"
+    PLAYER_HISTORY_PATH_TEMPLATE + "?begIndex={first_index}&endIndex={last_index}"
 )
 GAMES_A_PAGE: Final = 20
 # A catch-up fetches no more games than this; the others wait for the next.
@@ -184,10 +186,9 @@ def recorded_game_ids(recordings_directory: Path) -> dict[datetime.datetime, int
         one that cannot be read, and a copy, whose ids are made up, are left out.
     """
     game_ids: dict[datetime.datetime, int] = {}
-    for path in _recording_files(recordings_directory):
-        stem = recording_stem(path)
-        start = _start_in_name(stem)
-        if start is None or stem.endswith(ANONYMIZED_SUFFIX):
+    for path in _raw_recordings(recordings_directory):
+        start = _start_in_name(recording_stem(path))
+        if start is None:
             continue
         game_id = _game_id_in(path)
         if game_id is not None:
@@ -210,6 +211,22 @@ def _recording_files(recordings_directory: Path) -> list[Path]:
         path
         for path in recordings_directory.iterdir()
         if path.name.endswith((PLAIN_SUFFIX, COMPRESSED_SUFFIX))
+    ]
+
+
+def _raw_recordings(recordings_directory: Path) -> list[Path]:
+    """Return the recordings of a folder but the anonymized copies, whose ids are made up.
+
+    Args:
+        recordings_directory: The recordings' folder.
+
+    Returns:
+        The files, in no order.
+    """
+    return [
+        path
+        for path in _recording_files(recordings_directory)
+        if not recording_stem(path).endswith(ANONYMIZED_SUFFIX)
     ]
 
 
@@ -778,8 +795,8 @@ class MissedGamesFetcher:
             catch_up: Told how far the client's list goes back.
             questions: Asks the client.
             known_games: The games seen in a list of the player's before, told of those listed
-                now; None when the client does not say who the player is, whose games are then
-                those it lists and no others.
+                now and in the recordings made since; None when the client does not say who the
+                player is, whose games are then those it lists and no others.
 
         Returns:
             The games neither recorded nor fetched, the earliest first; None when the client gave
@@ -789,6 +806,8 @@ class MissedGamesFetcher:
         listed_games = await self._listed_games(catch_up, questions, known_games, recorded)
         if not listed_games:
             return None
+        if known_games is not None:
+            await self._look_through_the_recordings(questions, known_games)
         listed_ids = {game.game_id for game in listed_games}
         known_before = [] if known_games is None else known_games.games
         games_not_listed = [game for game in known_before if game.game_id not in listed_ids]
@@ -798,6 +817,31 @@ class MissedGamesFetcher:
                 [*listed_games, *games_not_listed], recorded, catch_up
             )
         ]
+
+    async def _look_through_the_recordings(
+        self, questions: _Questions, known_games: KnownGames
+    ) -> None:
+        """Learn the games that the player's own lists in the recordings hold.
+
+        A recording not read before takes some hundredths of a second, in a thread of its own.
+        Before each it is asked whether a game started; what was read until then is kept.
+
+        Args:
+            questions: Says whether the catch-up may go on.
+            known_games: Told of the games.
+
+        Raises:
+            _CutShortError: A stop is requested, or a game runs.
+            OSError: What was learned could not be written down.
+        """
+        raw_recordings = await asyncio.to_thread(_raw_recordings, self.recordings_directory)
+        unread_recordings = await asyncio.to_thread(known_games.recordings_to_read, raw_recordings)
+        try:
+            for recording_path in unread_recordings:
+                await questions.raise_if_cut_short()
+                await asyncio.to_thread(known_games.read_recording, recording_path)
+        finally:
+            await asyncio.to_thread(known_games.save)
 
     async def _listed_games(
         self,

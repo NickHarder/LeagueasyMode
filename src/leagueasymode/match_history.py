@@ -3,7 +3,14 @@
 The client's list is short: on the owner's Mac it held the player's latest 21 games, whatever part
 of it was asked for (2026-12-22). For an older game the client is reported to answer by the game's
 id. So every game seen in a list of the player's is remembered here, in `known-games.json` beside
-the fetched games: which it is, when it was created and how long it lasted.
+the fetched games: which it is, when it was created and how long it lasted. Such a list is what the
+client answers now, and what it answered when a recorded game started: the recorder asks for the
+latest games of all ten players then, and the raw recordings keep each answer under the PUUID it
+was asked for by.
+
+A recording is up to several megabytes, and holds the player's list somewhere among the first two
+hundred lines or so. Each is read once for a player, no further than that list, and again only when
+its size or its time has changed; which were read is remembered with the games.
 
 That is a file of its own, and no field of the catch-up log beside it, because a build that does
 not know a field of that log takes the whole log for empty. This file such a build leaves alone,
@@ -14,7 +21,7 @@ import datetime
 import hashlib
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Final, Self
 
@@ -22,10 +29,14 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from leagueasymode.atomic_write import write_whole
 from leagueasymode.game_state import RiotPayloadModel
+from leagueasymode.recording.file_format import ClientResource, RecordingFormatError
+from leagueasymode.recording.reader import iter_recording_lines
 
 # The year 3000 and a day: a number past either is no time of creation, or no duration in seconds.
 LATEST_CREATION_MILLISECONDS: Final = 32_503_680_000_000
 LONGEST_GAME_SECONDS: Final = 86_400
+# A player's match history. What the recorder asks for ends in the part of the list it wants.
+PLAYER_HISTORY_PATH_TEMPLATE: Final = "/lol-match-history/v1/products/lol/{player}/matches"
 # In the fetched games' folder: the games seen in the lists of each player who was signed in.
 KNOWN_GAMES_NAME: Final = "known-games.json"
 
@@ -117,6 +128,53 @@ def _listed_game(entry: JsonValue) -> ListedGame | None:
         return None
 
 
+def games_in_recording(recording_path: Path, puuid: str) -> list[ListedGame]:
+    """Return the games a recording's list of one player's latest games holds.
+
+    Args:
+        recording_path: The recording, open or closed.
+        puuid: The player's PUUID: a list asked for by any other is not looked at.
+
+    Returns:
+        The games; none when the recording has no list of theirs.
+
+    Raises:
+        OSError: The file cannot be opened.
+        RecordingFormatError: It is no recording, or damaged before the list.
+    """
+    list_path = PLAYER_HISTORY_PATH_TEMPLATE.format(player=puuid)
+    for record in iter_recording_lines(recording_path, holding=list_path.encode()):
+        if isinstance(record, ClientResource) and record.path.partition("?")[0] == list_path:
+            entries = entries_on_page(record.payload) or []
+            return [game for game in map(_listed_game, entries) if game is not None]
+    return []
+
+
+class _RecordingRead(BaseModel):
+    """A recording as it was when it was read: one that is so still need not be read again."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    size_bytes: int
+    changed_at_nanoseconds: int
+
+    @classmethod
+    def as_it_is(cls, recording_path: Path) -> Self:
+        """Return how a recording is now.
+
+        Args:
+            recording_path: The recording.
+
+        Returns:
+            Its size and time.
+
+        Raises:
+            OSError: It is not there any more.
+        """
+        file_facts = recording_path.stat()
+        return cls(size_bytes=file_facts.st_size, changed_at_nanoseconds=file_facts.st_mtime_ns)
+
+
 class _KnownPlayer(BaseModel):
     """What the file holds of one player."""
 
@@ -125,6 +183,8 @@ class _KnownPlayer(BaseModel):
 
     # Each worded as the client words a game, and read one by one: an odd one hides no other.
     games: list[JsonValue] = Field(default_factory=list)
+    # The recordings that their lists were looked for in, by file name.
+    recordings_read: dict[str, _RecordingRead] = Field(default_factory=dict)
 
 
 class _KnownGamesFile(BaseModel):
@@ -151,6 +211,7 @@ class KnownGames:
         self._games_by_id: Final = {
             game.game_id: game for game in map(_listed_game, known_player.games) if game is not None
         }
+        self._recordings_read: Final = dict(known_player.recordings_read)
 
     @classmethod
     def read(cls, file_path: Path, puuid: str) -> Self:
@@ -181,9 +242,65 @@ class KnownGames:
             OSError: The file cannot be written.
         """
         self._games_by_id.update((game.game_id, game) for game in games)
-        self._save()
+        self.save()
 
-    def _save(self) -> None:
+    def recordings_to_read(self, recording_paths: Sequence[Path]) -> list[Path]:
+        """Return which recordings the player's list was not looked for in, as they are now.
+
+        Args:
+            recording_paths: The raw recordings there are; any other is forgotten.
+
+        Returns:
+            Those to read, the latest name first.
+        """
+        names = {recording_path.name for recording_path in recording_paths}
+        for gone_name in self._recordings_read.keys() - names:
+            del self._recordings_read[gone_name]
+        return sorted(
+            (path for path in recording_paths if not self._is_read(path)),
+            key=lambda path: path.name,
+            reverse=True,
+        )
+
+    def read_recording(self, recording_path: Path) -> None:
+        """Add the games that a recording's list of the player's holds; `save` writes them down.
+
+        Args:
+            recording_path: The recording. One that is damaged is read as far as it goes; one that
+                the system does not open is left for another time.
+        """
+        try:
+            # Looked at first: what is added to an open recording meanwhile is read the next time.
+            as_it_is = _RecordingRead.as_it_is(recording_path)
+            games = games_in_recording(recording_path, self.puuid)
+        except OSError as error:
+            logger.debug("could not open %s (%s)", recording_path.name, type(error).__name__)
+            return
+        except RecordingFormatError:
+            logger.debug("%s cannot be read, and names no game", recording_path.name)
+            self._recordings_read[recording_path.name] = as_it_is
+            return
+        # What the client says now of a game goes before what it said then.
+        for game in games:
+            self._games_by_id.setdefault(game.game_id, game)
+        self._recordings_read[recording_path.name] = as_it_is
+
+    def _is_read(self, recording_path: Path) -> bool:
+        """Return whether a recording was read as it is now.
+
+        Args:
+            recording_path: The recording.
+
+        Returns:
+            Whether it was; also when it is gone.
+        """
+        try:
+            as_it_is = _RecordingRead.as_it_is(recording_path)
+        except OSError:
+            return True
+        return self._recordings_read.get(recording_path.name) == as_it_is
+
+    def save(self) -> None:
         """Write what is known of the player, unless the file says so already.
 
         The file is read again first: it holds other players too, and a second engine may write it.
@@ -197,7 +314,10 @@ class KnownGames:
         games_by_creation = sorted(self.games, key=lambda game: game.created_milliseconds)
         player_now = player_before.model_copy(
             update={
-                "games": [game.model_dump(mode="json", by_alias=True) for game in games_by_creation]
+                "games": [
+                    game.model_dump(mode="json", by_alias=True) for game in games_by_creation
+                ],
+                "recordings_read": self._recordings_read,
             }
         )
         if player_now == player_before:
