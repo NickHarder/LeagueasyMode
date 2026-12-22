@@ -3,9 +3,12 @@
 Only an anonymized copy goes into the repository. Every Riot ID, summoner name, PUUID, account or
 summoner number and game id is replaced with a pseudonym, the same one wherever it appears: the
 player listed first in the game is `Player 1` everywhere, whether in the scoreboard, the kill feed
-or the League client's answers. Game content (champion, item, rune and spell names and their
-texts) is never touched, so a player who chose a champion's name as their own does not rename the
-champion.
+or the League client's answers. A whole number is an identity only where the game writes one, under
+the fields of `NUMBER_ID_FIELDS`: anywhere else it is a statistic and stays as it is, whatever it
+equals. Zero and below are no one's number (match history gives every other player an account
+number of 0), so they are never replaced. Game content (champion, item, rune and spell names and
+their texts) is never touched, so a player who chose a champion's name as their own does not rename
+the champion.
 
 The copy fails closed: after replacing, every string is searched again for every identity, and one
 found anywhere stops the copy before anything is written. A field this module does not know yet
@@ -114,10 +117,13 @@ class IdentityMap:
     def add_number(self, number_id: int) -> None:
         """Give an account, summoner or game number a pseudonym, unless it has one.
 
+        Zero and below stand for "no number": match history gives every other player an account
+        number of 0. Such a value identifies no one, so it gets no pseudonym and stays as it is.
+
         Args:
             number_id: The number.
         """
-        if number_id not in self.number_pseudonyms:
+        if number_id > 0 and number_id not in self.number_pseudonyms:
             self.number_pseudonyms[number_id] = len(self.number_pseudonyms) + 1
 
     def replace_text(self, text: str) -> str:
@@ -170,6 +176,19 @@ class IdentityMap:
         ]
         return [*found_names, *found_puuids, *found_numbers]
 
+    def is_searched_number(self, number: int) -> bool:
+        """Return whether a number is an identity long enough to be one wherever it appears.
+
+        Args:
+            number: The number.
+
+        Returns:
+            Whether it is one of the identities and has at least the searched number of digits.
+        """
+        return (
+            number in self.number_pseudonyms and len(str(number)) >= SHORTEST_SEARCHED_NUMBER_DIGITS
+        )
+
     def _searched_numbers(self) -> Iterator[tuple[int, int]]:
         """Yield the numbers long enough to be searched for inside text, with their pseudonyms.
 
@@ -177,7 +196,7 @@ class IdentityMap:
             Each long number and its pseudonym.
         """
         for number_id, pseudonym_number in self.number_pseudonyms.items():
-            if len(str(number_id)) >= SHORTEST_SEARCHED_NUMBER_DIGITS:
+            if self.is_searched_number(number_id):
                 yield number_id, pseudonym_number
 
 
@@ -261,7 +280,9 @@ def anonymize_value(
         return "" if isinstance(value, str) else 0
     if isinstance(value, str) and field_name not in GAME_CONTENT_FIELDS:
         return identity_map.replace_text(value)
-    if isinstance(value, int) and not isinstance(value, bool):
+    # A whole number is replaced only where the game writes an identity: elsewhere a kill count
+    # or a price that happens to equal one is not that identity.
+    if field_name in NUMBER_ID_FIELDS and isinstance(value, int) and not isinstance(value, bool):
         return identity_map.number_pseudonyms.get(value, value)
     return value
 
@@ -298,10 +319,12 @@ def find_identity_leaks(value: JsonValue, path: str, identity_map: IdentityMap) 
         ]
     if isinstance(value, str):
         return [f"{path}: {found}" for found in identity_map.leaks_in(value)]
+    # Under an identity's field every number was replaced; anywhere else only a number long
+    # enough to be searched for in text is an identity, and a short one is a statistic.
     if (
         isinstance(value, int)
         and not isinstance(value, bool)
-        and value in identity_map.number_pseudonyms
+        and identity_map.is_searched_number(value)
     ):
         return [f"{path}: {value}"]
     return []

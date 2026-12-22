@@ -23,6 +23,12 @@ from leagueasymode.recording.anonymize import IdentityLeakError, anonymize_recor
 from leagueasymode.recording.file_format import ClientResource
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
 from leagueasymode.recording.writer import RecordingWriter
+from synthetic_recordings import (
+    integer_zero_pointers,
+    recording_payloads,
+    values_under,
+    write_raw_recording,
+)
 
 STARTED_AT: Final = datetime.datetime(2026, 10, 8, 14, 0, tzinfo=datetime.UTC)
 TIMELINE_PATH: Final = f"/lol-match-history/v1/game-timelines/{GAME_ID}"
@@ -235,3 +241,27 @@ def test_the_sessions_server_address_and_spectator_key_are_left_out(tmp_path: Pa
     assert '"serverIp":""' in copy_text
     assert '"serverPort":0' in copy_text
     assert '"running":true' in copy_text
+
+
+def test_every_true_zero_survives_when_an_account_number_is_zero(tmp_path: Path) -> None:
+    # Review A1: match history gives every player the account number 0. Zero was given a pseudonym
+    # and every integer 0 of the file became it: kills, event ids, prices, timeline timestamps.
+    source_path = write_raw_recording(tmp_path, account_id=0)
+    zero_pointers = integer_zero_pointers(source_path)
+    assert len(zero_pointers) > 50
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    assert set(zero_pointers) <= set(integer_zero_pointers(copy_path))
+    assert set(values_under(copy_path, "accountId")) == {0}
+
+
+def test_a_number_that_equals_an_id_is_replaced_only_where_ids_are_written(tmp_path: Path) -> None:
+    # Review A1: a Practice Tool game has summoner numbers as small as 3; a level of 3 is no id.
+    small_ids: JsonValue = {"summonerId": 3, "level": 3, "kills": 3, "nested": {"gameId": 3}}
+    source_path = write_raw_recording(tmp_path, extra_resources=[("/lol-test/v1/small", small_ids)])
+    copy_path = anonymize_recording(source_path, tmp_path / "copy.jsonl", is_strict=False)
+    copied_answer = recording_payloads(copy_path)[-1][1]
+    assert isinstance(copied_answer, dict)
+    assert copied_answer["level"] == 3 and copied_answer["kills"] == 3
+    assert copied_answer["summonerId"] != 3
+    assert copied_answer["nested"] == {"gameId": copied_answer["summonerId"]}
+    assert values_under(copy_path, "level") == values_under(source_path, "level")
