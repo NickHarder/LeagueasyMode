@@ -4,6 +4,14 @@ What changed in this project and why, newest first. A commit shows the differenc
 gives the reason. The `handoff` skill adds to it at every checkpoint, and the `write-okf-concept`
 skill has the format.
 
+## 2026-12-27
+
+- Build 274, published on 2026-12-22, fetched the 25 older missed games on the owner's Mac by the
+  numbers its recordings hold: every one that was known, of 2026-10-28 to 11-14, each with result and
+  timeline, 24 of them ARAM: Mayhem. All arrived in the recordings repository within half a minute,
+  without a player's name. So the League client does answer for games it lists no more, two months
+  back at least, and does say who is signed in: both had only been reported by others.
+
 ## 2026-12-22
 
 - The menu has "Open with League", which the owner asked for: a small agent of launchd's looks once

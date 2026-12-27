@@ -18,13 +18,12 @@ On the owner's Mac (2026-12-22) the list came, and each listed game with its own
 timeline. The list held the latest 21 games, and the page after the first brought no other. That
 fits what other developers report: the client ignores the indices and lists a window of about 20
 games. So a game played without the app is lost once some 20 newer ones were played, unless its id
-is known: for an older game the client is reported to answer by the id, which was not seen here.
-Any other answer than the one looked for fetches nothing, and is asked for again later.
+is known: for an older game the client answers by the id. On that Mac (2026-12-27) it gave all 25
+that were asked for, two months old at most, each with its timeline. Any other answer than the one
+looked for fetches nothing, and is asked for again later.
 
-By which of its two names the list came that day is not known: the PUUID that the client gives for
-the player signed in, or, when it gives none, `current-summoner` in its place. The status page read
-the same for both then. A list comes by a PUUID during a game, as the recordings show; that the
-client says whose PUUID to ask for was not seen, and without it no older game is asked for.
+So the client also says who is signed in: older games are asked for only by the PUUID it gives.
+Where it gives none, the list is asked for by `current-summoner` in its place.
 
 The ids are known from two places (`match_history.py`): each game the client listed is remembered,
 and the raw recordings hold the list of the player's latest games as each recorded game found it. A
@@ -131,10 +130,10 @@ REFUSALS_OF_A_TIMELINE: Final = 2
 # the fifth is some two hours after the first.
 MOST_TRIES_FOR_A_TIMELINE: Final = 5
 # A game the client's list does not hold is asked for by its id, and no more once it has not come
-# this often, for whatever reason: how far back the client answers by id is not known. As with a
-# timeline, the fifth try is some two hours after the first while the same client runs, if it says
-# each time that it has no such game. After any other answer five such games end the catch-up, so
-# that many of them take longer: about a catch-up for each.
+# this often, for whatever reason: beyond two months, how far back the client answers is not known.
+# As with a timeline, the fifth try is some two hours after the first while the same client runs, if
+# it says each time that it has no such game. After any other answer five such games end the catch-
+# up, so that many of them take longer: about a catch-up for each.
 MOST_TRIES_BY_ID: Final = 5
 # A client that does not say who is signed in is asked again this often, a minute later and then
 # twice as long each time: it may be still starting. Then its list is all there is to fetch from.

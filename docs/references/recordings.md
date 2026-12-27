@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T21:15:54Z }
+generated: { by: claude-code/cloud, at: 2026-12-27T18:06:33Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -223,12 +223,12 @@ known since then of the client's match history, and what is not:
 | What | How it is known |
 |---|---|
 | The player's list, a listed game's own answer and its timeline come | Seen that day |
-| A list comes by a player's PUUID | Seen in the recorded games, which ask for it while a game runs; not known of that day |
-| The client says who is signed in, with a PUUID (`/lol-summoner/v1/current-summoner`) | Not known: held against a stand-in, build 270's line reads the same with one and without, and no recording holds that answer |
+| A list comes by a player's PUUID | Seen in the recorded games, which ask for it while a game runs |
+| The client says who is signed in, with a PUUID (`/lol-summoner/v1/current-summoner`) | Follows from 2026-12-27: older games are asked for only once it has, and they came |
 | The list held the latest 21 games, and the page after the first brought no other | Seen that day, once |
 | The client ignores the indices a page is asked for by, and lists a window of about 20 games | Reported by other developers; what was seen fits it |
-| It still answers for a game that has left the list, and gives its timeline, by the game's id | Reported by other developers; not seen |
-| The list comes with `current-summoner` in the PUUID's place, as it is asked for when the client gives no PUUID | Not known: that day's list came by this name or by the PUUID |
+| It still answers for a game that has left the list, and gives its timeline, by the game's id | Seen on the owner's Mac on 2026-12-27: all 25 asked for came, two months old at most |
+| The list comes with `current-summoner` in the PUUID's place, as it is asked for when the client gives no PUUID | Not known: the owner's client gives a PUUID |
 
 **So a game played without the app is lost once some 20 newer ones were played**, unless its id is
 known, and the client says who is signed in: without a PUUID no game is asked for by its id alone,
@@ -279,11 +279,11 @@ recording and 71 for the slowest, then 3 ms at the next start. The event loop, w
 overlay, was never late by more than 3 ms for it. The owner's lists in those recordings name 66 games
 since the first recording, 25 of them never recorded, from 2026-10-28 to 2026-11-14.
 
-How far back the client answers by id is not known, so such a game is given up once it has not come
-five times, whatever the reason. If the client says each time that it has no such game (a 404), that
+Beyond two months, how far back the client answers by id is not known, so such a game is given up
+once it has not come five times, whatever the reason. If the client says each time that it has no such game (a 404), that
 takes some two hours of the same client running, however many the games. With any other answer, or
 none, a catch-up stops after five of them, so it takes about one catch-up for each game, an hour
-apart at most: some 18 hours for 21 games. Which of the two the client gives is not known. Each
+apart at most: some 18 hours for 21 games. Which of the two the client gives is not known: it has refused none yet. Each
 start of the client or of the app is a catch-up too, so five starts can use the five tries up. The
 tries are counted in `catch-up.json` and so over any number of starts, apart from those made while
 the game was listed, so that one refused often then has all five to come. Fewer could lose a game to
