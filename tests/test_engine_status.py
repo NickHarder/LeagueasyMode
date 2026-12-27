@@ -409,13 +409,13 @@ async def test_the_server_serves_the_status() -> None:
             poll_interval_seconds=1,
             status=StatusBoard(clock=fixed_clock),
         )
-        engine.status.set_part("models", "ok", "Hand-set weights: no refit yet")
+        engine.status.set_part("models", "ok", "Built-in weights: no refit yet")
         async with (
             serve(create_overlay_application(engine)) as overlay_url,
             session.get(overlay_url + "/status") as response,
         ):
             served = EngineStatus.model_validate(await response.json())
-    assert part_of(served, "models") == ("ok", "Hand-set weights: no refit yet")
+    assert part_of(served, "models") == ("ok", "Built-in weights: no refit yet")
 
 
 def test_the_contracts_schema_is_the_one_the_page_follows() -> None:
@@ -459,7 +459,7 @@ async def test_the_command_reports_leagues_settings_the_models_and_recording(
         "ok",
         f"Read {game_config_path}: minimap scale 1.5, flipped",
     )
-    assert part_of(status, "models") == ("ok", "Hand-set weights: no refit yet")
+    assert part_of(status, "models") == ("ok", "Built-in weights: no refit yet")
     assert part_of(status, "recording") == (
         "off",
         "Off: LEAGUEASYMODE_RECORD_WHILE_RUNNING is false",

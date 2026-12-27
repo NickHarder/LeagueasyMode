@@ -76,6 +76,7 @@ from leagueasymode.league_client import (
     game_id_of,
 )
 from leagueasymode.league_settings import DEFAULT_GAME_CONFIG_PATH, read_minimap_layout
+from leagueasymode.lessons import BUILT_IN_TRAINED_AT, LessonsLearned, learn, lesson_of
 from leagueasymode.missed_games import MISSED_GAMES_TIMINGS, MissedGamesFetcher
 from leagueasymode.objective_rules_check import check_recorded_objectives
 from leagueasymode.overlay_server import create_overlay_application
@@ -120,9 +121,8 @@ from leagueasymode.recording.sending_retries import (
 from leagueasymode.refit import (
     MIN_GAMES_TO_FIT,
     ModelWeights,
+    RefitResult,
     load_model_weights,
-    refit_fights,
-    refit_win_chance,
     save_model_weights,
 )
 from leagueasymode.replay import DEFAULT_REPLAY_PORT, RecordingReplay, create_replay_application
@@ -137,13 +137,11 @@ from leagueasymode.roast.last_game import LastGameRoast, last_game_roast, roast_
 from leagueasymode.scoring import (
     RecordedGame,
     counts_toward_thresholds,
-    fight_samples,
     lines_on_enemy_jungler,
     lines_on_enemy_places,
     lines_on_missing_truth,
     read_recorded_game,
     score_game,
-    win_samples,
 )
 from leagueasymode.tuning import (
     Tuning,
@@ -297,7 +295,7 @@ async def run_overlay(
     status.set_part(
         "models",
         "ok",
-        "Hand-set weights: no refit yet"
+        "Built-in weights: no refit yet"
         if model_weights is None
         else f"Refit weights from {status.path_text(model_weights_path)}",
     )
@@ -1136,7 +1134,9 @@ def _now_text() -> str:
 
 
 def _fit(recording_paths: list[Path], settings: Settings, *, should_write: bool) -> int:
-    """Refit the hand-set models on recorded games, print how each scores, and keep what is better.
+    """Refit the models on recorded games, print how each scores, and keep what is better.
+
+    The win chance learns from the past Rift games the recordings hold as well.
 
     Args:
         recording_paths: The recordings.
@@ -1151,63 +1151,105 @@ def _fit(recording_paths: list[Path], settings: Settings, *, should_write: bool)
         games = [read_recorded_game(recording_path, tuning) for recording_path in recording_paths]
     except (RecordingFormatError, OSError) as error:
         return _refuse_unreadable_recording(error)
-    patch_stats_by_version: dict[str | None, PatchStats | None] = {}
-    for game in games:
-        game_version = game_version_of(game.client_resources.get(GAME_VERSION_PATH))
-        if game_version not in patch_stats_by_version:
-            patch_stats_by_version[game_version] = asyncio.run(
-                _load_patch_stats_once(settings, game_version)
-            )
-    win_games = [win_samples(game) for game in games]
-    fight_games = [
-        fight_samples(
-            game,
-            patch_stats_by_version[game_version_of(game.client_resources.get(GAME_VERSION_PATH))],
+    game_versions = [
+        game_version_of(game.client_resources.get(GAME_VERSION_PATH)) for game in games
+    ]
+    patch_stats_by_version = {
+        game_version: asyncio.run(_load_patch_stats_once(settings, game_version))
+        for game_version in dict.fromkeys(game_versions)
+    }
+    lessons = [
+        lesson_of(game, patch_stats_by_version[game_version])
+        for game, game_version in zip(games, game_versions, strict=True)
+    ]
+    learned = learn(lessons)
+    left_out_count = sum(1 for lesson in lessons if lesson.is_left_out)
+    if left_out_count:
+        print(  # noqa: T201 - the command's output
+            f"{left_out_count} of {len(games)} recordings' own games left out: remakes and "
+            "Practice Tool games teach nothing"
         )
-        for game in games
-    ]
-    win_refit = refit_win_chance(win_games)
-    fight_refit = refit_fights(fight_games)
-    lines = [
-        win_refit.describe()
-        if win_refit is not None
-        else (
-            f"win chance: needs {MIN_GAMES_TO_FIT} recorded games with a result, "
-            f"has {sum(1 for game in win_games if game)}"
-        ),
-        fight_refit.describe()
-        if fight_refit is not None
-        else (
-            f"fights: needs {MIN_GAMES_TO_FIT} recorded games with fights, "
-            f"has {sum(1 for game in fight_games if game)}"
-        ),
-    ]
-    kept_weights = ModelWeights(
-        win_rules=(
-            win_refit.rules
-            if win_refit is not None and win_refit.is_kept
-            else ModelWeights().win_rules
-        ),
-        fight_rules=(
-            fight_refit.rules
-            if fight_refit is not None and fight_refit.is_kept
-            else ModelWeights().fight_rules
-        ),
+    without_stats_count = sum(
+        1 for version in game_versions if patch_stats_by_version[version] is None
     )
-    weights_path = settings.model_weights or default_model_weights_path()
-    is_any_kept = kept_weights != ModelWeights()
-    if should_write and is_any_kept:
-        save_model_weights(weights_path, kept_weights)
-    written_line = (
-        f"wrote {weights_path}"
-        if should_write and is_any_kept
-        else "nothing written: the hand-set weights stand"
-        if should_write
-        else "add --write to keep what was kept"
+    if without_stats_count:
+        print(  # noqa: T201 - the command's output
+            f"no stats for the patch of {without_stats_count} of {len(games)} recordings: their "
+            "fights could not be weighed"
+        )
+    trained_on = f"{BUILT_IN_TRAINED_AT:%Y-%m-%d}"
+    win_line = (
+        learned.win_refit.describe()
+        if learned.win_refit is not None
+        else (
+            f"win chance: needs {MIN_GAMES_TO_FIT} Rift games newer than the built-in weights "
+            f"({trained_on}), has {learned.new_rift_game_count} beside "
+            f"{learned.seen_rift_game_count} older ones"
+        )
     )
-    for line in [*lines, written_line]:
+    fight_line = (
+        learned.fight_refit.describe()
+        if learned.fight_refit is not None
+        else (
+            f"fights: needs {MIN_GAMES_TO_FIT} recorded games with fights newer than the built-in "
+            f"weights ({trained_on}), has {learned.new_fight_game_count} beside "
+            f"{learned.seen_fight_game_count} older ones"
+        )
+    )
+    weights_line = _keep_better_weights(
+        learned,
+        settings.model_weights or default_model_weights_path(),
+        should_write=should_write,
+    )
+    for line in (win_line, fight_line, weights_line):
         print(line)  # noqa: T201 - the command's output
     return EXIT_SUCCESS
+
+
+def _keep_better_weights(learned: LessonsLearned, weights_path: Path, *, should_write: bool) -> str:
+    """Write the weights the engine is to use after a fit, and say whose they are.
+
+    Args:
+        learned: The refits.
+        weights_path: The file the engine reads.
+        should_write: Whether to write it.
+
+    Returns:
+        What was done, in one line.
+    """
+    if not should_write:
+        return "add --write to use what was kept"
+    current = load_model_weights(weights_path) or ModelWeights()
+    weights = learned.better_weights(current)
+    if weights != current:
+        save_model_weights(weights_path, weights)
+
+    built_in = ModelWeights()
+    win_source = _weights_source(
+        learned.win_refit, is_built_in=weights.win_rules == built_in.win_rules
+    )
+    fight_source = _weights_source(
+        learned.fight_refit, is_built_in=weights.fight_rules == built_in.fight_rules
+    )
+    written_text = f"wrote {weights_path}; " if weights != current else ""
+    return f"{written_text}the engine uses: win chance, {win_source}; fights, {fight_source}"
+
+
+def _weights_source[Rules](refit: RefitResult[Rules] | None, *, is_built_in: bool) -> str:
+    """Return whose weights the engine uses for one model after a fit.
+
+    Args:
+        refit: Its refit; None on too few new games.
+        is_built_in: Whether the weights in use are the built-in ones.
+
+    Returns:
+        Such as "this fit's weights".
+    """
+    if is_built_in:
+        return "the built-in weights"
+    if refit is not None and refit.is_kept:
+        return "this fit's weights"
+    return "an earlier fit's weights"
 
 
 async def _load_patch_stats_once(settings: Settings, game_version: str | None) -> PatchStats | None:
@@ -1538,7 +1580,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     fit_command = commands.add_parser(
         "fit",
-        help="refit the win chance and the fights on 20 or more recorded games, if that is better",
+        help="refit the win chance and the fights on 20 or more new games each, if that is better",
     )
     fit_command.add_argument("recordings", nargs="+", help="the recordings (.jsonl.xz)")
     fit_command.add_argument(

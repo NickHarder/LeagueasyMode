@@ -4,6 +4,35 @@ What changed in this project and why, newest first. A commit shows the differenc
 gives the reason. The `handoff` skill adds to it at every checkpoint, and the `write-okf-concept`
 skill has the format.
 
+## 2026-12-27
+
+- The fights' steepness and the win chance's weights are trained instead of guessed, as the owner
+  chose. Fights: 1.3 instead of 2, from 707 fights of 42 recorded games, most of them ARAMs: 0.220
+  against 0.225 on games left out of the fit (a coin: 0.250). It was too sure of itself, so "Fight
+  now" moves toward 50%: 71% becomes 64%, 80% becomes 71%. Win chance: 0.180 against 0.186, from 693
+  Rift games; on the five Rift games recorded, all lost, it is a little worse (0.222 against 0.211),
+  for which alone a first fit was left out on 2026-12-22. It stays behind "Show experimental
+  estimates".
+- `leagueasymode fit` counted remakes and Practice Tool games as games; it leaves them out and says
+  so. It learns the win chance from the past Rift games the recordings hold too, which until now
+  took a script kept nowhere, and counts each game once however long it ran: by the minute, a long
+  game spoke thirty times. It is pulled ten times less toward the weights in use, and the gold's no
+  harder than the others: before, the gold, the soul, the Baron and the Elder stayed near what had
+  been guessed. From now on it judges a fit only on games newer than the built-in numbers: those
+  know the results of the older ones, and would have turned a better fit down.
+- Swiftplay's deaths have lengths of their own, shorter than the Rift's from level 7 until about
+  27:00: 2 seconds a level and 4 more from level 4, flat until 25:00, then up to half as long again
+  by 27:30 (150 deaths of the owner's two games).
+- The roast's "behind but winnable" call, made only with "Show experimental estimates" on, reads the
+  win chance, so it comes at other moments, about as often: by the 693 games, read once a minute
+  from both sides, 43 in 100 of its calls would have come in a game that was won, against 37 before.
+- Build 274, published on 2026-12-22, fetched the 25 older missed games on the owner's Mac by the
+  numbers its recordings hold: every one that was known, of 2026-10-28 to 11-14, each with result and
+  timeline, 24 of them ARAM: Mayhem. All arrived in the recordings repository within half a minute,
+  without a player's name. So the League client does answer for games it lists no more, two months
+  back at least, and does say who is signed in: both had only been reported by others.
+- "Open with League" opened the app by itself on the owner's Mac, with the real client.
+
 ## 2026-12-22
 
 - The menu has "Open with League", which the owner asked for: a small agent of launchd's looks once

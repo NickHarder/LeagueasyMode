@@ -3,12 +3,13 @@
 If you are picking this work up, human or model: read this file top to bottom first. The `handoff` skill
 refreshes it; it describes the current state.
 
-Last updated: 2026-12-22, on `claude/exciting-wozniak-a1u8l8`. The whole-project review and the work
-on it were merged into `main` that day (`eeb66cb`) and published as build 270, which the owner's Mac
-runs. The branch's second round, which the owner approved for `main` on 2026-12-22: "Open with
-League", older missed games asked for by number, what ARAM: Mayhem's recordings showed to be wrong,
-and the gold, experience and position estimates repaired on the sound games. Until its build is out,
-the owner's Mac runs build 270.
+Last updated: 2026-12-27, on `claude/exciting-wozniak-a1u8l8`. The whole-project review and the work
+on it were merged into `main` on 2026-12-22 (`eeb66cb`, build 270). The second round followed that
+day (`5578086`, pull request 129, build 274, which the owner has installed): "Open with League",
+older missed games asked for by number, what ARAM: Mayhem's recordings showed to be wrong, and the
+gold, experience and position estimates repaired on the sound games. On 2026-12-27 the owner chose to
+have the fights and the win chance trained instead of guessed; next, asked for the same day, is the
+app training them itself after each game (item 14).
 
 ## Where things stand
 
@@ -20,21 +21,22 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 2363 tests (168 more in Chromium), secrets; about 3 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-22) |
+| Gate | Green: lint, 2416 tests (168 more in Chromium), secrets; about 3 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-27) |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
-| Real game data | 47 games in the recordings repository, the newest of 2026-11-15: 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 2 Practice Tool. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
+| Real game data | 48 games in the recordings repository, the newest of 2026-12-27 (a Practice Tool game; the newest real one is of 2026-11-15): 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 3 Practice Tool; and 46 fetched games beside them. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
 | Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |
 | Tests on real games | Two trimmed, anonymized games, every other answer replayed, scores pinned (both made again from sound copies on 2026-12-22, without the server's region); every standard Rift game in the recordings repository, where it is beside the clone or named by `LEAGUEASYMODE_RECORDED_GAMES_DIRECTORY` | `tests/test_real_recordings.py`, `tests/test_fixture_scores.py` |
-| Accuracy | On five sound Rift games (3 standard, 2 Swiftplay) gold is 135 to 279 off and experience 141 to 452, both better than their baselines in every game; the gold band holds the truth 77 to 87% (80% is meant), the experience band 72 to 85%. The likely places beat theirs over all ten players but not for enemies out of sight, and the win chance (Brier 0.053 to 0.436) beats a coin in four of the five. The own exact gold, the leftover after a trip and Swiftplay's raise of the prices come from these same five games. CI's thresholds are empty until 20 Rift games. The next item, trips to base and control wards cannot be scored: the client's timeline holds no purchase and no ward | `uv run leagueasymode score <recording>`; `tests/accuracy_thresholds.json` |
-| ARAM: Mayhem | What is shown was held against 38 sound games: scoreboard, respawns, inhibitors, records and the last game's window are right. "Fight now", the damage mix and other players' armor are not checked: the patch's files cannot be reached from the cloud | `docs/log.md`, 2026-12-22; `tests/test_snowballs.py`, `tests/test_cooldowns.py` |
+| Accuracy | On five sound Rift games (3 standard, 2 Swiftplay) gold is 135 to 279 off and experience 141 to 452, both better than their baselines in every game; the gold band holds the truth 77 to 87% (80% is meant), the experience band 72 to 85%. The likely places beat theirs over all ten players but not for enemies out of sight, and the win chance (Brier 0.043 to 0.464) beats a coin in four of the five. The own exact gold, the leftover after a trip and Swiftplay's raise of the prices come from these same five games. CI's thresholds are empty until 20 Rift games. The next item, trips to base and control wards cannot be scored: the client's timeline holds no purchase and no ward | `uv run leagueasymode score <recording>`; `tests/accuracy_thresholds.json` |
+| ARAM: Mayhem | What is shown was held against 38 sound games: scoreboard, respawns, inhibitors, records and the last game's window are right. "Fight now" beats a coin there, by a little (0.222 against 0.250, on 37 games). The damage mix and other players' armor are not checked | `docs/log.md`, 2026-12-22 and 12-27; `tests/test_snowballs.py`, `tests/test_cooldowns.py` |
+| Trained models | How steep "Fight now" is (707 fights of 42 recorded games) and the win chance's weights (693 Rift games, nearly all past games the recordings hold), since 2026-12-27. The recordings and the patch's files are needed to train again: Data Dragon is reachable from the owner's cloud environment since that day | `uv run leagueasymode fit <recordings>`; `src/leagueasymode/lessons.py`, `src/leagueasymode/past_games.py` |
 | Experimental estimates | Win chance (in game and post-game), likely places, jungle path, estimated control wards: hidden unless "Show experimental estimates" is on | `tests/test_unproven_estimates.py` |
 | Structures | Turrets and inhibitors read by the names real games send; ARAM's inhibitors respawn 4:10 (32 of 32 seen) | `src/leagueasymode/inference/structure_names.py`; `tests/test_other_maps.py` |
 | Overlay | Quiet at a glance; details and the Tab overview only while Tab or Option is held; grey and dim when the engine has gone; no widget over another or outside the window in the busiest state | `tests/test_overlay_page.py`, `tests/test_pushed_states_page.py` |
 | New, off by default | "Records in this mode" and "Count the ultimates learned" in Settings; and a trends page over every recorded game, linked from "Last game…" | `tests/test_pushed_states_page.py`, `tests/test_trends_page.py` |
 | Recording and sending | Each game recorded and sent to the private repository; a leftover name no longer withholds a game; the server address, the spectator key and any JWT are blanked; two engines never write one recording, and none outlives the app | `tests/test_sender.py`, `tests/test_anonymize.py`, `tests/test_parent_watch.py`, `tests/test_recording_ownership.py` |
-| Games played without the app | Fetched from the League client's match history once the client is open and no game runs, and sent to `missed-games/`: result, stats and timeline, nothing live. On the owner's Mac build 270 fetched 21 games on 2026-12-22 and all arrived. The client lists only about the latest 21 games: older ones are asked for by the numbers the recordings on the Mac hold (25 games), which no real client has yet been asked for | `tests/test_missed_games_run.py`, `tests/test_missed_games_by_id.py`; `docs/references/recordings.md` |
+| Games played without the app | Fetched from the League client's match history once the client is open and no game runs, and sent to `missed-games/`: result, stats and timeline, nothing live. On the owner's Mac build 270 fetched 21 games on 2026-12-22 and all arrived. The client lists only about the latest 21 games: older ones are asked for by the numbers the recordings on the Mac hold, and on 2026-12-27 build 274 fetched all 25 of them, of 2026-10-28 to 11-14, each with its timeline. Games of 2026-11-15 to 12-14, if any, are named nowhere and stay out of reach | `tests/test_missed_games_run.py`, `tests/test_missed_games_by_id.py`; `docs/references/recordings.md` |
 | A round of sending that failed | Tried again after 1, 5 and 15 minutes, then every 30, never in a game | `tests/test_sending_retries.py` |
-| Opening by itself | "Open with League" in the menu, off until turned on: launchd looks once a minute for the client. "Open at login" beside it. Works with launchd on CI's Mac and a stand-in for the client; **not yet seen on the owner's Mac** | `overlay/macos/scripts/try_open_with_league.sh`, in CI's macos-app job; `tests/test_open_with_league_script.py` |
+| Opening by itself | "Open with League" in the menu, off until turned on: launchd looks once a minute for the client. "Open at login" beside it. Opened the app by itself on the owner's Mac with the real client (the owner, 2026-12-27) | `overlay/macos/scripts/try_open_with_league.sh`, in CI's macos-app job; `tests/test_open_with_league_script.py` |
 | Updates | Never installed while League's game app runs, asked again just before the app is replaced | `AutomaticUpdate` in `overlay/macos/Sources/OverlayCore/BuildUpdate.swift` |
 
 ## How to check your work
@@ -55,23 +57,21 @@ In `AGENTS.md`, this project's own included: every session reads that file.
 
 ## Open, for the owner
 
-1. **Leave the app open outside a game once the next build is published**: it installs itself, and
-   item 3 says what to look at.
+1. **Say how macOS showed "Open with League"**, if it did: its notice, and the name in System
+   Settings, Login Items. It works: on 2026-12-27 it opened the app by itself with the real client.
 2. **Say whether players may be looked up again each game.** A rank and a record stood still from
    the first game after the app started. Asking again departs from two approved plans (phase 3,
    decision 3; phase 9, decision 2), left as they are; `3be4884` undoes it. About 70 requests a game,
    as settled below; 40 from a client that refuses, about 90 from one that answers the second time.
-3. **Once the next build runs**: turn on "Open with League" in the menu, and look at "Missed games"
-   on the status page with the client open. More than 21 means that older games came by number;
-   "did not come" that the client refused them; "does not say who is signed in" that they could not
-   be asked for. Keep the recordings on the Mac until then: they hold the numbers.
+3. **Play a real game with the app.** The only one recorded since the repairs is a Practice Tool game
+   of 3:19 (build 274, 2026-12-27, sound); the newest real one recorded live is of 2026-11-15.
 4. **Say whose games are fetched.** Whoever is signed in to the League client counts as the player,
    so a second account's games since the first recording go too, and a guest's, now with those the
    recordings name for them.
 5. **Who may build an update** (M1, S7, M2 in the review): sign it with a key held off GitHub, or
    leave it; and whether a build that does not start should be rolled back.
-6. **Say which mode is the main one.** ARAM: Mayhem is taken as such (38 of 47 games). The Rift's
-   thresholds, the win chance's fit and the turret weights wait for about 20 recorded Rift games.
+6. **Say which mode is the main one.** ARAM: Mayhem is taken as such (38 of 48 games). The Rift's
+   thresholds wait for about 20 recorded Rift games.
 7. **Say whether Tab shows the details** or only Option does (reading Tab may need Input
    Monitoring), and whether the shaded HUD regions in Edit layout sit on League's HUD.
 8. **Roasts**: go on with them, or freeze them until the core use case is settled?
@@ -91,6 +91,9 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    cases they were out on the map when their new item showed. Say "seen with new items", or drop it?
    Hide the camp timers with the jungle path they are read from? Drop the callout of where a jungler
    is at 4:00, which foretells the next game worse than always naming one half (38% against 44%)?
+14. **Training by itself** (asked for on 2026-12-27): after each game, on the Mac, from the games saved
+    there, kept only when better on games not trained on. To be built on the branch and shown before
+    it is merged. Offered beside it and not answered: a win chance for ARAM: Mayhem.
 
 ## Where everything is
 
@@ -117,6 +120,8 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
   gold and experience bands are widened 1.06 and 1.3 times, measured on five sound Rift
   recordings (2026-12-22), to measure again with more.
 
+- The numbers of "Fight now" and the win chance are the trained ones (the owner, 2026-12-27), though
+  the win chance is a little worse on the five Rift games recorded, all lost: `docs/log.md`.
 - An overlay on the Mac, not a second screen; League's local APIs, plus each patch's champion and
   item stats from Riot's Data Dragon, fetched once a patch and kept on disk (the owner, 2026-10-08:
   "pull the info from an API and then store it and refresh on patches / updates"). The plan, and
@@ -179,8 +184,9 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
 - The gold and experience estimates are judged on five Rift games with 45 players, too few for a
   verdict. A large team lead is told smaller than it is; Swiftplay's bounties, its unseen income and
   three turret prices are not confirmed, and `inference/gold.py` says which.
-- The win chance's turret weight was hand-set before any turret was ever read (the names were wrong
-  until 2026-10-30); it waits for Rift games to fit.
+- A new fit of the models is judged only on games made after the built-in numbers were trained
+  (2026-12-27 20:00 UTC, `lessons.py`), and needs 20 of them. Whoever changes the built-in numbers
+  moves that date and raises `WEIGHTS_FILE_VERSION` (`refit.py`).
 - League's HUD regions (layout slice L.3) are a guess at its default HUD, as shares of the
   window; the shading in Edit layout shows them for the owner to check.
 - Whether macOS lets the app read Tab's state without Input Monitoring is not yet seen.

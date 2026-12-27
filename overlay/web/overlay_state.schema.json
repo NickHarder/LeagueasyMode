@@ -350,7 +350,7 @@
     },
     "FightEstimate": {
       "additionalProperties": false,
-      "description": "An even fight now: every living player of both teams, at full health, all at once.\n\nAn estimate (`inference/fights.py`): each team's damage times its health against the other's\ndamage, from the combat stats, as Lanchester's square law has it; hand-set until refit.",
+      "description": "An even fight now: every living player of both teams, at full health, all at once.\n\nAn estimate (`inference/fights.py`): each team's damage times its health against the other's\ndamage, from the combat stats, as Lanchester's square law has it; how steep the\nchance is was trained on recorded fights.",
       "properties": {
         "ally_chance": {
           "title": "Ally Chance",
@@ -1832,7 +1832,7 @@
     },
     "WinChance": {
       "additionalProperties": false,
-      "description": "The chance the player's team wins, and the two things moving it most.\n\nAn estimate (`inference/win_chance.py`): a logistic model over the gold lead, levels,\nstructures, monsters and players alive, with hand-set weights until refit on recorded games.",
+      "description": "The chance the player's team wins, and the two things moving it most.\n\nAn estimate (`inference/win_chance.py`): a logistic model over the gold lead, levels,\nstructures, monsters and players alive, trained on past Rift games.",
       "properties": {
         "ally_chance": {
           "title": "Ally Chance",

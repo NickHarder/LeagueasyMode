@@ -50,7 +50,8 @@ def test_five_against_four_follows_the_square_law() -> None:
     assert fight is not None
     expected_log_odds = FIGHT_RULES.steepness * math.log((5 / 4) ** 2)
     assert fight.ally_chance == pytest.approx(1 / (1 + math.exp(-expected_log_odds)))
-    assert 0.65 < fight.ally_chance < 0.8
+    # 71% while the steepness was a guess of 2: trained on 707 recorded fights it is 1.3, so 64%.
+    assert 0.6 < fight.ally_chance < 0.7
 
 
 def test_armor_counts_against_physical_damage_only() -> None:

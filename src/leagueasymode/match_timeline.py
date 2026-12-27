@@ -4,7 +4,7 @@
 participant's position, gold and experience, and the events between frames: purchases, kills,
 wards, epic monsters. The scoring harness reads the game's own as its ground truth; the player
 lookups read past games' to see where a jungler started, and each player's creep score and gold
-at 10:00.
+at 10:00; the win chance is trained on past games' (`past_games.py`).
 """
 
 from typing import Final
@@ -22,12 +22,13 @@ class TimelinePosition(RiotPayloadModel):
 
 
 class TimelineParticipantFrame(RiotPayloadModel):
-    """One participant's gold, experience and position at one frame of the match timeline."""
+    """One participant's gold, level, experience and position at one frame of the match timeline."""
 
     participant_id: int = Field(default=0, alias="participantId")
     position: TimelinePosition | None = None
     current_gold: int = Field(default=0, alias="currentGold")
     total_gold: int = Field(default=0, alias="totalGold")
+    level: int = 1
     experience: int = Field(default=0, alias="xp")
     minions_killed: int = Field(default=0, alias="minionsKilled")
     jungle_minions_killed: int = Field(default=0, alias="jungleMinionsKilled")
@@ -62,6 +63,9 @@ class TimelineEvent(RiotPayloadModel):
     killer_team_id: int = Field(default=0, alias="killerTeamId")
     monster_type: str = Field(default="", alias="monsterType")
     monster_sub_type: str = Field(default="", alias="monsterSubType")
+    # A structure's fall: what it was, and the team that lost it.
+    building_type: str = Field(default="", alias="buildingType")
+    team_id: int = Field(default=0, alias="teamId")
 
 
 class TimelineFrame(RiotPayloadModel):

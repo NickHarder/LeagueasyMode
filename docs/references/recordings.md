@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T21:15:54Z }
+generated: { by: claude-code/cloud, at: 2026-12-27T20:44:33Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -40,6 +40,10 @@ sources:
     resource: ../../src/leagueasymode/scoring.py
   - id: refit
     resource: ../../src/leagueasymode/refit.py
+  - id: lessons
+    resource: ../../src/leagueasymode/lessons.py
+  - id: past-games
+    resource: ../../src/leagueasymode/past_games.py
   - id: accuracy-history
     resource: ../../src/leagueasymode/accuracy_history.py
   - id: accuracy-thresholds
@@ -93,15 +97,28 @@ champion kills, structures and epic monsters (1,020 timelines of the owner's rec
 2026-12-22). They cannot be scored from this source; they keep running, and no accuracy is claimed
 for them, and `leagueasymode score` says so for each.
 
-`uv run leagueasymode fit <recording>... [--write]` refits the hand-set models on recorded games:
-the win chance's weights on every minute of every game with its result, and the fights'
-steepness on every fight of the timelines. It needs 20 games or more for each. Each fit is checked
-on games it did not see (the games split into ten folds, each scored by a fit made without it),
-and printed against the hand-set weights by the Brier score; a fit is kept only when it scores
-better. The fit is a logistic regression pulled toward the hand-set weights, so that a few games
-move them little. With `--write`, the weights kept go to `model-weights.json` in the
-application's directory (`LEAGUEASYMODE_MODEL_WEIGHTS` moves it), which `leagueasymode run` reads
-at its start; without the file, or with one that cannot be read, the hand-set weights stand.[^refit]
+`uv run leagueasymode fit <recording>... [--write]` trains the models again on recorded games:
+the win chance's weights on every minute of every Rift game with its result, and the fights'
+steepness on every fight of the recorded games' timelines. The win chance learns from more than the
+games recorded: a recording, an ARAM's too, also holds the timelines of the players' newest Rift
+games, some fifteen of them, and a fetched game holds its own. Each such game against people, on
+Draft, Ranked or Swiftplay, counts, once however many recordings hold it.[^past-games] How long the
+dead stay away is worked out there, since a timeline does not say. Remakes and Practice Tool games
+are left out, and the command says how many; so are games against bots and, for the win chance, modes
+with rules of their own.[^lessons] Each game counts once for the win chance however long it ran.
+
+Each fit is judged against the built-in weights by the Brier score, minute by minute or fight by
+fight, on games neither has seen: those made after the built-in weights were trained
+(`BUILT_IN_TRAINED_AT`), split into ten folds, each scored by a fit made without it. It needs 20
+such games or more for each model. Older games are learned from too, but judge nothing: the built-in
+weights know their results. A fit is kept only when it scores better. The fit is a logistic
+regression pulled toward the built-in weights, so that a few games move them little. With `--write`,
+what the engine is to use goes to `model-weights.json` in the application's directory
+(`LEAGUEASYMODE_MODEL_WEIGHTS` moves it), which `leagueasymode run` reads at its start: for each
+model the new fit where it was kept, the built-in weights where it was not, and what an earlier fit
+left where there were too few games to tell. The file names only what differs from the built-in
+weights, and the command says which each model uses. Without the file, or with one that cannot be
+read or that a build with older built-in weights wrote, the built-in weights stand.[^refit]
 
 Every game `uv run leagueasymode run` records is scored the same way once its timeline has come,
 and its scores are kept, one line a game, in `accuracy-history.jsonl` in the application's
@@ -223,12 +240,12 @@ known since then of the client's match history, and what is not:
 | What | How it is known |
 |---|---|
 | The player's list, a listed game's own answer and its timeline come | Seen that day |
-| A list comes by a player's PUUID | Seen in the recorded games, which ask for it while a game runs; not known of that day |
-| The client says who is signed in, with a PUUID (`/lol-summoner/v1/current-summoner`) | Not known: held against a stand-in, build 270's line reads the same with one and without, and no recording holds that answer |
+| A list comes by a player's PUUID | Seen in the recorded games, which ask for it while a game runs |
+| The client says who is signed in, with a PUUID (`/lol-summoner/v1/current-summoner`) | Follows from 2026-12-27: older games are asked for only once it has, and they came |
 | The list held the latest 21 games, and the page after the first brought no other | Seen that day, once |
 | The client ignores the indices a page is asked for by, and lists a window of about 20 games | Reported by other developers; what was seen fits it |
-| It still answers for a game that has left the list, and gives its timeline, by the game's id | Reported by other developers; not seen |
-| The list comes with `current-summoner` in the PUUID's place, as it is asked for when the client gives no PUUID | Not known: that day's list came by this name or by the PUUID |
+| It still answers for a game that has left the list, and gives its timeline, by the game's id | Seen on the owner's Mac on 2026-12-27: all 25 asked for came, two months old at most |
+| The list comes with `current-summoner` in the PUUID's place, as it is asked for when the client gives no PUUID | Not known: the owner's client gives a PUUID |
 
 **So a game played without the app is lost once some 20 newer ones were played**, unless its id is
 known, and the client says who is signed in: without a PUUID no game is asked for by its id alone,
@@ -279,11 +296,11 @@ recording and 71 for the slowest, then 3 ms at the next start. The event loop, w
 overlay, was never late by more than 3 ms for it. The owner's lists in those recordings name 66 games
 since the first recording, 25 of them never recorded, from 2026-10-28 to 2026-11-14.
 
-How far back the client answers by id is not known, so such a game is given up once it has not come
-five times, whatever the reason. If the client says each time that it has no such game (a 404), that
+Beyond two months, how far back the client answers by id is not known, so such a game is given up
+once it has not come five times, whatever the reason. If the client says each time that it has no such game (a 404), that
 takes some two hours of the same client running, however many the games. With any other answer, or
 none, a catch-up stops after five of them, so it takes about one catch-up for each game, an hour
-apart at most: some 18 hours for 21 games. Which of the two the client gives is not known. Each
+apart at most: some 18 hours for 21 games. Which of the two the client gives is not known: it has refused none yet. Each
 start of the client or of the app is a catch-up too, so five starts can use the five tries up. The
 tries are counted in `catch-up.json` and so over any number of starts, apart from those made while
 the game was listed, so that one refused often then has all five to come. Fewer could lose a game to
@@ -340,9 +357,9 @@ and is written anew once games of that player are known. None of the three leave
 
 So it can feed statistics over many games (win rates, gold and creep score by minute, matchups), and
 it cannot test a live estimate: there is nothing to replay to the engine and hold against the
-truth. Nothing here takes one for a recorded game: the scoring, the trends, the replay, the refit,
-`resend` and the finishing of leftovers read the recordings' folder without the folders in it, and
-the names differ. `leagueasymode doctor <folder>/missed-games` reads them and finds no damage, but
+truth. The win chance does learn from its timeline, when it was on the Rift and `fit` is given it.
+Nothing here takes one for a recorded game: the scoring, the trends, the replay, `resend` and the
+finishing of leftovers read the recordings' folder without the folders in it, and the names differ. `leagueasymode doctor <folder>/missed-games` reads them and finds no damage, but
 prints `?` for the mode, the map and the patch, which it looks for in the live answers.
 
 **On the status page** "Missed games" says what it waits for, how many games were fetched and since
@@ -561,5 +578,7 @@ in the middle.
 [^game-trends]: `src/leagueasymode/game_trends.py`
 [^scoring]: `src/leagueasymode/scoring.py`
 [^refit]: `src/leagueasymode/refit.py`
+[^past-games]: `src/leagueasymode/past_games.py`
+[^lessons]: `src/leagueasymode/lessons.py`
 [^accuracy-history]: `src/leagueasymode/accuracy_history.py`
 [^accuracy-thresholds]: `src/leagueasymode/accuracy_thresholds.py`

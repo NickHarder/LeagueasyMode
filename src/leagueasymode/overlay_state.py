@@ -531,7 +531,8 @@ class FightEstimate(BaseModel):
     """An even fight now: every living player of both teams, at full health, all at once.
 
     An estimate (`inference/fights.py`): each team's damage times its health against the other's
-    damage, from the combat stats, as Lanchester's square law has it; hand-set until refit.
+    damage, from the combat stats, as Lanchester's square law has it; how steep the
+    chance is was trained on recorded fights.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -624,7 +625,7 @@ class WinChance(BaseModel):
     """The chance the player's team wins, and the two things moving it most.
 
     An estimate (`inference/win_chance.py`): a logistic model over the gold lead, levels,
-    structures, monsters and players alive, with hand-set weights until refit on recorded games.
+    structures, monsters and players alive, trained on past Rift games.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

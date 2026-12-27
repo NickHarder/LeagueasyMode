@@ -131,6 +131,8 @@ class HistoryStats(RiotPayloadModel):
     """A participant's end-of-game stats: the result, creep score and the inventory."""
 
     win: bool = False
+    # True for every participant of a remake.
+    ended_in_early_surrender: bool = Field(default=False, alias="gameEndedInEarlySurrender")
     total_minions_killed: int = Field(default=0, alias="totalMinionsKilled")
     neutral_minions_killed: int = Field(default=0, alias="neutralMinionsKilled")
     item0: int = 0
@@ -184,6 +186,14 @@ class HistoryIdentity(RiotPayloadModel):
     player: HistoryPlayer = Field(default_factory=HistoryPlayer)
 
 
+class HistoryTeam(RiotPayloadModel):
+    """One team of a past game, and whether it won."""
+
+    team_id: int = Field(default=0, alias="teamId")
+    # "Win" or "Fail".
+    win: str = ""
+
+
 class HistoryGame(RiotPayloadModel):
     """One past game."""
 
@@ -196,6 +206,7 @@ class HistoryGame(RiotPayloadModel):
     participant_identities: list[HistoryIdentity] = Field(
         default_factory=list, alias="participantIdentities"
     )
+    teams: list[HistoryTeam] = Field(default_factory=list)
 
     def line_of(self, puuid: str) -> HistoryParticipant | None:
         """Return the looked-up player's line in this game.

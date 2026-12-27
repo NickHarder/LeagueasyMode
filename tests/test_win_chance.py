@@ -48,10 +48,12 @@ def test_an_even_game_is_a_coin_flip() -> None:
     assert chance.reasons == []
 
 
-def test_the_blue_side_starts_a_little_ahead() -> None:
+def test_the_side_moves_an_even_game_by_a_few_points_at_most() -> None:
+    # Set by hand, blue began at 51%. In the 688 past games the weights are trained on since
+    # 2026-12-27 blue won 46%, too few games to be sure of either.
     blue = win_chance(EVEN_GAME).ally_chance
     red = win_chance(dataclasses.replace(EVEN_GAME, is_blue_side=False)).ally_chance
-    assert 0.5 < blue < 0.53
+    assert 0.46 < blue < 0.54
     assert blue + red == pytest.approx(1.0)
 
 
@@ -66,9 +68,11 @@ def test_a_lead_for_one_side_is_the_same_deficit_for_the_other() -> None:
 
 
 def test_a_medium_gold_lead_at_15_is_about_three_in_four() -> None:
-    # Seasons 7 to 10: a medium lead at 15:00 wins 75% or more, a large one 90% or more.
-    medium = win_chance(dataclasses.replace(EVEN_GAME, gold_lead=2500.0), NO_SIDE)
-    large = win_chance(dataclasses.replace(EVEN_GAME, gold_lead=5000.0), NO_SIDE)
+    # Seasons 7 to 10: a medium lead at 15:00 wins 75% or more, a large one 90% or more. Such a lead
+    # comes with levels, two and four in the games the weights are trained on, and since then the
+    # levels bear a part of what the gold alone was given by hand.
+    medium = win_chance(dataclasses.replace(EVEN_GAME, gold_lead=2500.0, level_lead=2), NO_SIDE)
+    large = win_chance(dataclasses.replace(EVEN_GAME, gold_lead=5000.0, level_lead=4), NO_SIDE)
     assert 0.70 <= medium.ally_chance <= 0.80
     assert large.ally_chance >= 0.85
 
@@ -128,14 +132,17 @@ def test_each_reason_reads_from_your_side() -> None:
         return [reason.label for reason in win_chance(features, rules).reasons]
 
     assert labels(dataclasses.replace(EVEN_GAME, soul=-1)) == ["their soul"]
-    assert labels(dataclasses.replace(EVEN_GAME, elder=-1, turret_lead=3)) == [
+    # An Elder weighs more than one turret, no longer than three: trained, it is worth little beside
+    # the gold and the levels of the team that takes it.
+    assert labels(dataclasses.replace(EVEN_GAME, elder=-1, turret_lead=1)) == [
         "their Elder",
-        "turrets +3",
+        "turrets +1",
     ]
     assert labels(dataclasses.replace(EVEN_GAME, game_minutes=30.0, enemy_alive=3)) == ["5v3"]
+    # Trained, a dragon weighs as much as an inhibitor down; by hand it weighed a quarter of one.
     assert labels(dataclasses.replace(EVEN_GAME, inhibitor_lead=1, dragon_lead=-2)) == [
-        "inhibitors +1",
         "dragons \u22122",
+        "inhibitors +1",
     ]
 
 

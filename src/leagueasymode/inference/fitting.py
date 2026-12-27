@@ -1,10 +1,11 @@
-"""Logistic regression for refitting the hand-set models (phase 5.5), with no new dependency.
+"""Logistic regression for refitting the models (phase 5.5), with no new dependency.
 
-The fit maximizes the likelihood of the results less a pull toward the hand-set weights (a normal
-prior, a ridge around them): with few games the hand-set weights stand, with many the data speaks.
+The fit maximizes the likelihood of the results less a pull toward the weights in use (a normal
+prior, a ridge around them): with few games those weights stand, with many the data speaks.
 Newton's method finds the optimum, a linear system solved by Gaussian elimination at each step;
 with a dozen weights or fewer that is quick, and the optimum is unique since the objective is
-strictly concave.
+strictly concave. A step that makes the fit worse is halved until it does not: far from the optimum
+a whole one can overshoot, and the next ones further still.
 """
 
 import math
@@ -12,6 +13,7 @@ from collections.abc import Sequence
 from typing import Final
 
 MAX_NEWTON_STEPS: Final = 50
+MAX_HALVINGS: Final = 40
 # The fit stops once no weight moves by more than this in a step.
 CONVERGED_STEP: Final = 1e-9
 
@@ -54,43 +56,84 @@ def fit_logistic(
     samples: Sequence[tuple[Sequence[float], float]],
     *,
     prior: Sequence[float],
-    prior_strength: float,
+    prior_strengths: Sequence[float],
+    sample_weights: Sequence[float] | None = None,
 ) -> list[float]:
     """Return the weights of a logistic model fitted to samples, pulled toward a prior.
 
     Args:
         samples: Each sample's inputs and result (1 for a win, 0 for a loss); no intercept is
             added, so a model that needs one carries a constant input.
-        prior: The weights the fit is pulled toward, the hand-set ones.
-        prior_strength: How hard: the log-likelihood a unit of distance from them costs, squared
-            and halved.
+        prior: The weights the fit is pulled toward, those in use.
+        prior_strengths: How hard, for each weight: the log-likelihood a unit of distance from it
+            costs, squared and halved.
+        sample_weights: How much each sample counts; once each when None.
 
     Returns:
         The fitted weights, in the inputs' order.
     """
     weights = list(prior)
+    counts = [1.0] * len(samples) if sample_weights is None else sample_weights
+    # Most inputs are 0 at most moments (no Baron, no soul), so only the others count.
+    counted_samples = [
+        ([(index, value) for index, value in enumerate(inputs) if value], result, count)
+        for (inputs, result), count in zip(samples, counts, strict=True)
+    ]
+
+    def cost(at_weights: Sequence[float]) -> float:
+        pull = sum(
+            strength * (weight - start) ** 2 / 2
+            for strength, weight, start in zip(prior_strengths, at_weights, prior, strict=True)
+        )
+        return pull + sum(
+            count * _log_loss(sum(at_weights[index] * value for index, value in nonzero), result)
+            for nonzero, result, count in counted_samples
+        )
+
     for _ in range(MAX_NEWTON_STEPS):
         gradient = [
-            prior_strength * (weight - start) for weight, start in zip(weights, prior, strict=True)
+            strength * (weight - start)
+            for strength, weight, start in zip(prior_strengths, weights, prior, strict=True)
         ]
         hessian = [
-            [prior_strength if row == column else 0.0 for column in range(len(prior))]
-            for row in range(len(prior))
+            [strength if row == column else 0.0 for column in range(len(prior))]
+            for row, strength in enumerate(prior_strengths)
         ]
-        for inputs, result in samples:
-            # Most inputs are 0 at most moments (no Baron, no soul), so only the others count.
-            nonzero = [(index, value) for index, value in enumerate(inputs) if value]
+        for nonzero, result, count in counted_samples:
             chance = logistic(sum(weights[index] * value for index, value in nonzero))
-            spread = chance * (1 - chance)
+            spread = count * chance * (1 - chance)
             for row, row_value in nonzero:
-                gradient[row] += (chance - result) * row_value
+                gradient[row] += count * (chance - result) * row_value
                 for column, column_value in nonzero:
                     hessian[row][column] += spread * row_value * column_value
         step = solve_linear(hessian, gradient)
-        weights = [weight - change for weight, change in zip(weights, step, strict=True)]
+        cost_now = cost(weights)
+        for halving in range(MAX_HALVINGS):
+            stepped = [
+                weight - change / 2**halving for weight, change in zip(weights, step, strict=True)
+            ]
+            if cost(stepped) <= cost_now:
+                break
+        else:
+            # Not even the smallest step helps: this is the optimum, to the last digits.
+            return weights
+        weights = stepped
         if max((abs(change) for change in step), default=0.0) < CONVERGED_STEP:
             break
     return weights
+
+
+def _log_loss(log_odds: float, result: float) -> float:
+    """Return the negative log-likelihood of a result, without overflow for any log-odds.
+
+    Args:
+        log_odds: The log-odds given to a win.
+        result: What happened, 1 or 0.
+
+    Returns:
+        The loss.
+    """
+    return max(log_odds, 0.0) - log_odds * result + math.log1p(math.exp(-abs(log_odds)))
 
 
 def brier_score(chances: Sequence[float], results: Sequence[float]) -> float:

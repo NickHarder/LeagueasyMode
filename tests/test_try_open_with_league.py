@@ -55,7 +55,9 @@ mkdir -p "$HOME/Library/Logs/LeagueasyMode"
 echo started > "$HOME/Library/Logs/LeagueasyMode/engine.log"
 while :; do sleep 0.1; done
 """
-# launchd: has at most one agent, and runs it every second rather than every minute.
+# launchd: has at most one agent, and runs it every second rather than every minute, but by itself
+# only until the app has started: on a Mac the next look is most of a minute off, and here one that
+# fell between the app's quitting and the script's seeing it closed would open it again unseen.
 LAUNCHCTL_STAND_IN: Final = """#!/bin/sh
 loaded="$STAND_INS/loaded"
 look() {
@@ -68,7 +70,8 @@ case $1 in
     cp "$3" "$loaded"
     : > "$STAND_INS/looks"
     [ "$LAUNCHD_LOOKS" = yes ] || exit 0
-    ( while sleep 1 && [ -f "$loaded" ]; do look; done ) > /dev/null 2>&1 &
+    started="$HOME/Library/Logs/LeagueasyMode/engine.log"
+    ( while sleep 1 && [ -f "$loaded" ] && [ ! -f "$started" ]; do look; done ) > /dev/null 2>&1 &
     ;;
   print) [ -f "$loaded" ] && printf '\\truns = %s\\n' "$(cat "$STAND_INS/looks" | wc -l)" ;;
   kickstart) look ;;

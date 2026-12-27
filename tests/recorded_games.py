@@ -56,7 +56,10 @@ def players_at(*, are_positions_given: bool, level: int = 9) -> tuple[PlayerSeed
 
 
 def game_details(
-    positions_by_champion: dict[str, str], winning_team_id: int | None = None
+    positions_by_champion: dict[str, str],
+    winning_team_id: int | None = None,
+    created_at_milliseconds: int = 0,
+    queue_id: int = 0,
 ) -> JsonValue:
     lane_and_role = {
         "TOP": ("TOP", "SOLO"),
@@ -67,6 +70,8 @@ def game_details(
     }
     return {
         "gameId": GAME_ID,
+        "gameCreation": created_at_milliseconds,
+        "queueId": queue_id,
         "participants": [
             {
                 "participantId": index + 1,
@@ -154,11 +159,14 @@ def write_scored_recording(
     map_number: int = 11,
     game_mode: str = "CLASSIC",
     last_minute: int = 15,
+    created_at_milliseconds: int = 0,
+    queue_id: int = 0,
 ) -> Path:
     """A recording of a built game, one answer a minute to 15:00 (or to `last_minute`); the feed
     shows each event from its time on. Past games' timelines, by game id, and other answers of
     the client, by path, are recorded at the start, as the player lookups ask for them. The
-    game's details are built from the positions unless given."""
+    game's details are built from the positions unless given, and name no queue unless told: in a
+    ranked one they would give each player's position by their seat."""
     writer = RecordingWriter(directory / "game.jsonl", keyframe_interval_seconds=60.0)
     writer.write_started(
         started_at=datetime.datetime(2026, 10, 8, tzinfo=datetime.UTC),
@@ -221,7 +229,7 @@ def write_scored_recording(
         path=GAME_DETAILS_PATH_TEMPLATE.format(game_id=GAME_ID),
         payload=details
         if details is not None
-        else game_details(details_positions, winning_team_id),
+        else game_details(details_positions, winning_team_id, created_at_milliseconds, queue_id),
     )
     if timeline is not None:
         writer.write_client_resource(
