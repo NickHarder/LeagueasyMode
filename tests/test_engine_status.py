@@ -56,6 +56,7 @@ STAND_IN_PASSWORD: Final = "stand-in"  # noqa: S105  the stand-in client's passw
 REPORTED_AT: Final = datetime.datetime(2026, 10, 9, 21, 30, tzinfo=datetime.UTC)
 # How many times a test looks, 10 ms apart, for the status it waits for: up to 5 s.
 STATUS_WAIT_STEPS: Final = 500
+BUILT_IN_NUMBERS: Final = "Fights: built-in numbers. Win chance: built-in numbers."
 GAME_CONNECTION: Final = ConnectionKey(
     host="127.0.0.1",
     port=2999,
@@ -409,13 +410,16 @@ async def test_the_server_serves_the_status() -> None:
             poll_interval_seconds=1,
             status=StatusBoard(clock=fixed_clock),
         )
-        engine.status.set_part("models", "ok", "Built-in weights: no refit yet")
+        engine.status.set_part("models", "ok", BUILT_IN_NUMBERS)
         async with (
             serve(create_overlay_application(engine)) as overlay_url,
             session.get(overlay_url + "/status") as response,
         ):
             served = EngineStatus.model_validate(await response.json())
-    assert part_of(served, "models") == ("ok", "Built-in weights: no refit yet")
+    assert part_of(served, "models") == (
+        "ok",
+        BUILT_IN_NUMBERS,
+    )
 
 
 def test_the_contracts_schema_is_the_one_the_page_follows() -> None:
@@ -459,7 +463,10 @@ async def test_the_command_reports_leagues_settings_the_models_and_recording(
         "ok",
         f"Read {game_config_path}: minimap scale 1.5, flipped",
     )
-    assert part_of(status, "models") == ("ok", "Built-in weights: no refit yet")
+    assert part_of(status, "models") == (
+        "ok",
+        BUILT_IN_NUMBERS,
+    )
     assert part_of(status, "recording") == (
         "off",
         "Off: LEAGUEASYMODE_RECORD_WHILE_RUNNING is false",

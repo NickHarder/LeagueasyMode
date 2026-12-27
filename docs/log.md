@@ -6,6 +6,21 @@ skill has the format.
 
 ## 2026-12-27
 
+- The models train by themselves, which the owner asked for: `leagueasymode run` learns from each
+  recorded or fetched game once it is over, and uses new numbers from the next game on when they did
+  better than the built-in ones on 20 new games or more. Had it run from the first recorded game,
+  "Fight now" would have gone from 2 to between 1.25 and 1.37 after the twentieth and stayed there,
+  and scored 0.2222 instead of 0.2246 over the player's 42 games with fights. The win chance would
+  have scored 0.181 instead of 0.186 over 693 Rift games, nearly all past games of the players met,
+  and 0.206 instead of 0.211 on the player's own five.
+- A game is scored, and its summary drawn, with the numbers it was played with. Both had used the
+  built-in ones, whatever `leagueasymode fit --write` had put in use. `leagueasymode score`, by
+  hand, uses the ones in use now.
+- The status page's "Models" says whose numbers each model uses, where it named the weights' file.
+- Settings and the how-to page said the win chance did no better than a coin flip, and Settings that
+  the likely place was right a third of the time. The win chance beat a coin flip in four of the
+  five Rift games recorded, and the likely place was right in 158 of 382 (41%); they say so now.
+  Both stay off until 20 such games bear them out.
 - The fights' steepness and the win chance's weights are trained instead of guessed, as the owner
   chose. Fights: 1.3 instead of 2, from 707 fights of 42 recorded games, most of them ARAMs: 0.220
   against 0.225 on games left out of the fit (a coin: 0.250). It was too sure of itself, so "Fight

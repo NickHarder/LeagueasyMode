@@ -10,6 +10,7 @@ from pydantic import JsonValue
 
 from data_dragon_fixtures import FIXTURE_FILES, fixture_patch_stats
 from game_payloads import (
+    ARAM_QUEUE_ID,
     CHAMPION_IDS,
     DEFAULT_PLAYERS,
     GAME_ID,
@@ -77,6 +78,7 @@ from recorded_games import (
     kill,
     monster_kill,
     players_at,
+    recording_with_a_fight,
     write_scored_recording,
 )
 
@@ -1127,6 +1129,68 @@ def test_a_scored_game_is_kept_in_the_history_and_shown(
     assert main(["history"]) == 0
     printed = capsys.readouterr().out
     assert "roles: last game 100%; 1 games 100%" in printed
+
+
+async def test_a_game_is_scored_by_the_numbers_it_was_played_with(tmp_path: Path) -> None:
+    async def load_patch_stats(_game_version: str | None) -> PatchStats | None:
+        return fixture_patch_stats()
+
+    recording = recording_with_a_fight(tmp_path)
+    sure = ModelWeights(
+        win_rules=dataclasses.replace(WIN_CHANCE_RULES, blue_side_weight=3.0),
+        fight_rules=dataclasses.replace(FIGHT_RULES, steepness=9.0),
+    )
+    values: list[dict[str, float]] = []
+    first_chances: list[float] = []
+    for name, weights in (("built-in", None), ("trained", sure)):
+        history_path, summary_path = tmp_path / f"{name}.jsonl", tmp_path / f"{name}.json"
+        await after_the_game(
+            recording,
+            load_patch_stats,
+            history_path=history_path,
+            summary_path=summary_path,
+            weights=weights,
+        )
+        (game,) = read_accuracy_history(history_path)
+        values.append({score.estimator: score.value for score in game.scores})
+        summary = GameSummary.model_validate_json(summary_path.read_text())
+        first_chances.append(summary.win_chance[0].value)
+    # Your team, the blue one, won the game and its fight: the second numbers were surer of both.
+    assert values[1]["win chance"] < values[0]["win chance"]
+    assert values[1]["fights"] < values[0]["fights"]
+    assert first_chances[1] > first_chances[0]
+
+
+def test_an_arams_fights_are_scored_by_the_trained_steepness(tmp_path: Path) -> None:
+    game = read_recorded_game(recording_with_a_fight(tmp_path, ARAM_QUEUE_ID, map_number=12))
+    sure = ModelWeights(fight_rules=dataclasses.replace(FIGHT_RULES, steepness=9.0))
+    scores = [
+        {score.estimator: score.value for score in score_game(game, fixture_patch_stats(), weights)}
+        for weights in (None, sure)
+    ]
+    assert "win chance" not in scores[0]
+    assert scores[1]["fights"] < scores[0]["fights"]
+
+
+def test_a_game_scored_by_hand_uses_the_numbers_in_use_now(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    recording = recording_with_a_fight(tmp_path)
+    weights_path = tmp_path / "model-weights.json"
+    monkeypatch.setenv("LEAGUEASYMODE_MODEL_WEIGHTS", str(weights_path))
+    monkeypatch.setenv("LEAGUEASYMODE_PATCH_DATA_DIRECTORY", str(tmp_path / "patch-data"))
+    monkeypatch.setenv("LEAGUEASYMODE_DOWNLOAD_PATCH_STATS", "false")
+    printed: list[str] = []
+    for blue_side_weight in (3.0, -3.0):
+        save_model_weights(
+            weights_path,
+            ModelWeights(
+                win_rules=dataclasses.replace(WIN_CHANCE_RULES, blue_side_weight=blue_side_weight)
+            ),
+        )
+        assert main(["score", str(recording)]) == 0
+        printed.append(capsys.readouterr().out)
+    assert printed[0] != printed[1]
 
 
 async def test_a_game_recorded_while_running_is_scored_and_summed_up(tmp_path: Path) -> None:

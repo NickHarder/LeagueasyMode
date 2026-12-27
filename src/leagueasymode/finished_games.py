@@ -77,6 +77,24 @@ def recordings_in(file_or_folder: Path) -> list[Path]:
     ]
 
 
+def finished_recordings_in(recordings_directory: Path) -> list[Path]:
+    """Return the finished recordings of a folder; one still being written is plain, and is not.
+
+    Args:
+        recordings_directory: The folder.
+
+    Returns:
+        The recordings, by name; none without the folder.
+    """
+    if not recordings_directory.is_dir():
+        return []
+    return [
+        path
+        for path in recordings_in(recordings_directory)
+        if path.name.endswith(COMPRESSED_SUFFIX)
+    ]
+
+
 def read_finished_game(recording_path: Path) -> FinishedGame:
     """Read when a recording started, its game's last answer and the client's answers.
 

@@ -181,7 +181,7 @@ def recorded_starts(recordings_directory: Path) -> list[datetime.datetime]:
     """
     stems = {recording_stem(path) for path in _recording_files(recordings_directory)}
     stems.update(read_sent_log(recordings_directory / SENT_LOG_NAME).sent)
-    starts = (_start_in_name(stem) for stem in stems)
+    starts = (start_in_name(stem) for stem in stems)
     return sorted(start for start in starts if start is not None)
 
 
@@ -197,7 +197,7 @@ def recorded_game_ids(recordings_directory: Path) -> dict[datetime.datetime, int
     """
     game_ids: dict[datetime.datetime, int] = {}
     for path in _raw_recordings(recordings_directory):
-        start = _start_in_name(recording_stem(path))
+        start = start_in_name(recording_stem(path))
         if start is None:
             continue
         game_id = _game_id_in(path)
@@ -259,7 +259,7 @@ def _game_id_in(recording_path: Path) -> int | None:
     return None
 
 
-def _start_in_name(stem: str) -> datetime.datetime | None:
+def start_in_name(stem: str) -> datetime.datetime | None:
     """Return the start a recording's name holds.
 
     Args:

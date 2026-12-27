@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-27T20:44:33Z }
+generated: { by: claude-code/cloud, at: 2026-12-27T22:46:11Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -185,9 +185,11 @@ game API ─▶ GameApiClient ─▶ GameSnapshot ─▶ estimators ─▶ Overl
 | Inhibitors down | exact | back 5:00 after they fall (4:10 in ARAM), or when the feed says they respawned, or are about to (`InhibRespawningSoon`), which corrects the timer; `Inhib_TOrder_L2_P1_…` is Order's top inhibitor (`structure_names.py`) |
 | Structures (phase 8.5) | exact | each side's outer, inner and inhibitor turrets down per lane, from the feed's turret names (`Turret_TChaos_L0_P1_…`: Chaos's bottom inhibitor turret; lane 0 bot, 1 mid, 2 top; place 3 outer, 2 inner, 1 inhibitor, 4 and 5 nexus, read against the match timelines of the owner's games, `structure_names.py`). Until 2026-10-30 the code read only the names open-source readers give (`Turret_T2_R_01_A`, `Barracks_T2_R1`), which never came in a real game, so no turret or inhibitor was ever read: no turrets per lane, no inhibitor timer, no turret gold, no turret clue, no turret lead in the win chance, and whether each inhibitor is open: its turret down and it standing. The nexus turrets are left out, since the feed does not say whether they come back. The strip shows "Enemy turrets bot 3, inhib open" and "Your turrets mid 1"; an inhibitor opening is called out once a game ("Enemy bot inhibitor is open")[^structures] |
 
-The win chance's weights and the fights' steepness can be trained again on recorded games
-(`leagueasymode fit`, in [recordings](recordings.md)); `leagueasymode run` reads the weights kept
-from `model-weights.json` at its start, and uses the built-in ones without it.
+The win chance's weights and the fights' steepness are trained again on recorded games: after each
+game by `leagueasymode run` itself, or by hand with `leagueasymode fit`
+([recordings](recordings.md)). The engine reads what was kept from `model-weights.json` at its
+start, is given what each later training brings, and uses the built-in numbers without either. A
+game is scored, and its summary drawn, with the numbers it was played with.
 
 Every rule is checked again against the first recordings. The widgets show the dragon always,
 and beside it the numbers window while it is open, any other monster up or within 90 seconds of
@@ -428,8 +430,8 @@ seventeen parts, each the rules of the code it tunes, with the hand-set value as
 - `roast`: when a moment or a team call is made, and how long each is shown;
 - `polling`: how many polls in a row go unanswered before the game counts as over (six).
 
-The win chance's and the fights' weights are not here: `leagueasymode fit --write` refits them
-on recorded games, into `model-weights.json`.
+The win chance's and the fights' weights are not here: they are trained on recorded games, into
+`model-weights.json`.
 
 The file names only what it changes; anything it leaves out keeps its default, so
 `{"intel": {"one_trick_min_share": 0.8}}` is a whole file. `uv run leagueasymode tuning` prints

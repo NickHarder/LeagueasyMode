@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-27T20:44:33Z }
+generated: { by: claude-code/cloud, at: 2026-12-27T21:59:19Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -42,6 +42,8 @@ sources:
     resource: ../../src/leagueasymode/refit.py
   - id: lessons
     resource: ../../src/leagueasymode/lessons.py
+  - id: self-training
+    resource: ../../src/leagueasymode/self_training.py
   - id: past-games
     resource: ../../src/leagueasymode/past_games.py
   - id: accuracy-history
@@ -120,14 +122,30 @@ left where there were too few games to tell. The file names only what differs fr
 weights, and the command says which each model uses. Without the file, or with one that cannot be
 read or that a build with older built-in weights wrote, the built-in weights stand.[^refit]
 
-Every game `uv run leagueasymode run` records is scored the same way once its timeline has come,
-and its scores are kept, one line a game, in `accuracy-history.jsonl` in the application's
-directory (`LEAGUEASYMODE_ACCURACY_HISTORY` moves it); `leagueasymode score <recording> --keep`
-adds a game by hand, and scoring a game again replaces its line. A line names the recording's
-file, the game's id and version, and the scores; never a player. `uv run leagueasymode history`
-prints each estimator's last game, its average over the last ten games weighed by their samples,
-and, from six games, whether the newer half beats the older half: "better", "worse" or "steady"
-(within 2%).[^accuracy-history]
+`leagueasymode run` does the same by itself, while it records games. Once a minute it looks for
+finished recordings it has not learned from, those fetched afterwards included. It reads each once,
+one at a time, and keeps what it teaches as a line of `lessons.jsonl` in the application's directory
+(`LEAGUEASYMODE_LESSONS` moves it): the recording's file name and numbers of games, never a player.
+Then it trains on every line, and the engine uses the numbers from the next game on. Numbers that
+changed are kept in `model-weights.json`, as `fit --write` keeps them. Nothing is read or trained
+while a game is on: a game that starts, or a stop, ends the work at once, and it is done again
+later. Reading a recording takes some seconds, so the first round, over all of them, takes some
+minutes. A recording that cannot be read is tried again at the next start. The status page's
+"Models" says which numbers are in use and why. Nothing of this leaves the Mac.[^self-training]
+
+A new number is used only when it did better than the built-in one on 20 new games or more. For the
+fights those are the player's own recorded games. For the win chance the players' past Rift games
+count as well, so it gets there after some ten recordings. When later games show the built-in number
+to be better, it comes back.
+
+Every game `uv run leagueasymode run` records is scored the same way once its timeline has come, and
+its scores are kept, one line a game, in `accuracy-history.jsonl` in the application's directory
+(`LEAGUEASYMODE_ACCURACY_HISTORY` moves it); `leagueasymode score <recording> --keep` adds a game by
+hand, scored with the numbers in use now, which may have learned from that very game, and scoring a
+game again replaces its line. A line names the recording's file, the game's id and version, and the
+scores; never a player. `uv run leagueasymode history` prints each estimator's last game, its
+average over the last ten games weighed by their samples, and, from six games, whether the newer
+half beats the older half: "better", "worse" or "steady" (within 2%).[^accuracy-history]
 
 CI holds the anonymized recordings in `tests/fixtures/recorded-games/` to each estimator's
 threshold in `tests/accuracy_thresholds.json`: a share must reach it, an error stay at or under
@@ -580,5 +598,6 @@ in the middle.
 [^refit]: `src/leagueasymode/refit.py`
 [^past-games]: `src/leagueasymode/past_games.py`
 [^lessons]: `src/leagueasymode/lessons.py`
+[^self-training]: `src/leagueasymode/self_training.py`
 [^accuracy-history]: `src/leagueasymode/accuracy_history.py`
 [^accuracy-thresholds]: `src/leagueasymode/accuracy_thresholds.py`

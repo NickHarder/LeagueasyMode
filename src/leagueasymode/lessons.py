@@ -10,11 +10,12 @@ say nothing about the player's games.
 """
 
 import datetime
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
 from leagueasymode.data_dragon import PatchStats
+from leagueasymode.giving_way import never_gives_way
 from leagueasymode.inference.fights import FIGHT_RULES, FightRules
 from leagueasymode.inference.win_chance import WIN_CHANCE_RULES, WinChanceRules
 from leagueasymode.past_games import (
@@ -116,14 +117,20 @@ def lesson_of(game: RecordedGame, patch_stats: PatchStats | None) -> Lesson:
     )
 
 
-def learn(lessons: Sequence[Lesson]) -> LessonsLearned:
+def learn(
+    lessons: Sequence[Lesson], *, must_give_way: Callable[[], bool] = never_gives_way
+) -> LessonsLearned:
     """Refit both models on what recordings teach, each game counted once.
 
     Args:
         lessons: What each recording teaches.
+        must_give_way: Asked before each fit; the first yes ends the training.
 
     Returns:
         The refits, judged on the games the built-in weights were not trained on.
+
+    Raises:
+        GaveWayError: The training was asked to end.
     """
     past_game_by_key = {game.key: game for lesson in lessons for game in lesson.past_games}
     own_game_by_key = {
@@ -142,8 +149,12 @@ def learn(lessons: Sequence[Lesson]) -> LessonsLearned:
     new_fight_games = [fights for key, fights in fights_by_key.items() if is_new(key)]
     seen_fight_games = [fights for key, fights in fights_by_key.items() if not is_new(key)]
     return LessonsLearned(
-        win_refit=refit_win_chance(new_rift_games, seen_games=seen_rift_games),
-        fight_refit=refit_fights(new_fight_games, seen_games=seen_fight_games),
+        win_refit=refit_win_chance(
+            new_rift_games, seen_games=seen_rift_games, must_give_way=must_give_way
+        ),
+        fight_refit=refit_fights(
+            new_fight_games, seen_games=seen_fight_games, must_give_way=must_give_way
+        ),
         new_rift_game_count=len(new_rift_games),
         seen_rift_game_count=len(seen_rift_games),
         new_fight_game_count=len(new_fight_games),

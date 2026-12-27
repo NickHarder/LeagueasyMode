@@ -69,7 +69,7 @@ const DESCRIPTIONS = {
     ],
     show_experimental_estimates: [
         "Show experimental estimates",
-        "The win chance, each enemy’s likely place and the jungler’s likely path. Off until each beats chance on 20 or more recorded Rift games: on the games so far, the win chance did no better than a coin flip and the likely place was right a third of the time.",
+        "The win chance, each enemy’s likely place and the jungler’s likely path. Off until each beats chance on 20 or more recorded Rift games: on the five so far, the win chance beat a coin flip in four, and the likely place was right four times in ten.",
     ],
     show_queue_records: [
         "Records in this mode",

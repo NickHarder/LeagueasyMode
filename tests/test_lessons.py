@@ -14,25 +14,17 @@ from leagueasymode.lessons import BUILT_IN_TRAINED_AT, Lesson, is_new, learn, le
 from leagueasymode.refit import MIN_GAMES_TO_FIT, ModelWeights, RefitResult
 from leagueasymode.scoring import read_recorded_game
 from past_game_payloads import CREATED_AT_MILLISECONDS, NEW_GAME_AT, answers_with, past_game
-from recorded_games import game_timeline, kill, players_at, write_scored_recording
+from recorded_games import (
+    game_timeline,
+    kill,
+    players_at,
+    recording_with_a_fight,
+    write_scored_recording,
+)
 
 
 def lesson_from(recording: Path) -> Lesson:
     return lesson_of(read_recorded_game(recording), fixture_patch_stats())
-
-
-def recording_with_a_fight(directory: Path, queue_id: int = RANKED_SOLO_QUEUE_ID) -> Path:
-    """A recorded game won by your team, with one fight, three against two."""
-    return write_scored_recording(
-        directory,
-        players_at(are_positions_given=True),
-        timeline=game_timeline(
-            events_by_minute={10: [kill(605.0, 1, 7, [2, 3]), kill(610.0, 3, 8, [1])]}
-        ),
-        winning_team_id=100,
-        created_at_milliseconds=NEW_GAME_AT,
-        queue_id=queue_id,
-    )
 
 
 def test_a_recorded_rift_game_teaches_its_minutes_and_its_fights(tmp_path: Path) -> None:
