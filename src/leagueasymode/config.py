@@ -249,7 +249,7 @@ class Settings(BaseSettings):
     patch_data_directory: Path | None = None
     # The refit models' weights, which `leagueasymode fit --write` writes and the engine reads at
     # its start; empty for the default (`default_model_weights_path`). Without the file, the
-    # hand-set weights stand.
+    # built-in weights stand.
     model_weights: Path | None = None
     # Every game's estimator scores, which `leagueasymode run` and `score --keep` add to and
     # `leagueasymode history` reads; empty for the default (`default_accuracy_history_path`).

@@ -139,7 +139,7 @@ def compute_overlay_state(
         ward_tracker: The same for the control wards; None to show none.
         you_tracker: The same for how long you have held your gold; None to show no You panel.
         minimap: Where League draws its minimap; None while unknown.
-        win_rules: The win chance's weights, hand-set or refit.
+        win_rules: The win chance's weights, built in or refit.
         fight_rules: The fight model's, likewise.
         status: Told whether the answer could be read, and what it held; None to tell nothing.
         tuning: The hand-set thresholds, as `tuning.json` sets them.
@@ -481,7 +481,7 @@ class OverlayEngine:
                 when it gave no record of any.
             minimap_layout: Where League draws its minimap, from its settings; None while
                 unknown.
-            model_weights: The refit models' weights; None for the hand-set ones.
+            model_weights: The refit models' weights; None for the built-in ones.
             preferences: What the player chose to see; None for everything.
             friends: The owner's friends, whose cards are marked; None for none.
             claude_take: Rewords the lines to copy (phase 11.8); None for none.

@@ -27,6 +27,8 @@ from leagueasymode.accuracy_history import read_accuracy_history
 from leagueasymode.cli import after_the_game, main
 from leagueasymode.data_dragon import PatchStats, PatchStatsStore
 from leagueasymode.game_summary import GameSummary
+from leagueasymode.inference.fights import FIGHT_RULES
+from leagueasymode.inference.fitting import logistic
 from leagueasymode.inference.rift_map import RIFT_MAP, MapPoint, RiftMap
 from leagueasymode.inference.win_chance import WIN_CHANCE_RULES, win_chance
 from leagueasymode.inference.you import physical_share_of_the_enemy
@@ -36,7 +38,12 @@ from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH
 from leagueasymode.player_intel import MATCH_HISTORY_PATH_TEMPLATE
 from leagueasymode.recorder import GAME_DETAILS_PATH_TEMPLATE, TIMELINE_PATH_TEMPLATE
 from leagueasymode.recording.writer import RecordingWriter
-from leagueasymode.refit import MIN_GAMES_TO_FIT, load_model_weights
+from leagueasymode.refit import (
+    MIN_GAMES_TO_FIT,
+    ModelWeights,
+    load_model_weights,
+    save_model_weights,
+)
 from leagueasymode.scoring import (
     ESTIMATOR_NAMES,
     counts_toward_thresholds,
@@ -63,6 +70,7 @@ from leagueasymode.scoring import (
     score_win_chance,
     win_samples,
 )
+from past_game_payloads import NEW_GAME_AT
 from recorded_games import (
     game_details,
     game_timeline,
@@ -866,7 +874,9 @@ def test_the_win_chance_at_the_start_is_the_blue_sides_lean(tmp_path: Path) -> N
     game = read_recorded_game(write_scored_recording(tmp_path, DEFAULT_PLAYERS))
     start = game.minute_win_features[0]
     assert (start.gold_lead, start.level_lead, start.is_blue_side) == (0.0, 0, True)
-    assert 0.5 < win_chance(start).ally_chance < 0.53
+    assert win_chance(start).ally_chance == pytest.approx(
+        logistic(WIN_CHANCE_RULES.blue_side_weight)
+    )
 
 
 def test_a_game_without_its_result_scores_no_win_chance(tmp_path: Path) -> None:
@@ -964,12 +974,27 @@ def test_fit_needs_twenty_games(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     weights_path = fit_settings(tmp_path, monkeypatch)
-    recording = write_scored_recording(tmp_path, DEFAULT_PLAYERS, winning_team_id=100)
+    recording = write_scored_recording(
+        tmp_path,
+        DEFAULT_PLAYERS,
+        winning_team_id=100,
+        queue_id=RANKED_SOLO_QUEUE_ID,
+        created_at_milliseconds=NEW_GAME_AT,
+    )
     assert main(["fit", str(recording), "--write"]) == 0
     printed = capsys.readouterr().out
-    assert "win chance: needs 20 recorded games with a result, has 1" in printed
-    assert "fights: needs 20 recorded games with fights, has 0" in printed
-    assert "nothing written: the hand-set weights stand" in printed
+    assert (
+        "win chance: needs 20 Rift games newer than the built-in weights (2026-12-27), "
+        "has 1 beside 0 older ones"
+    ) in printed
+    assert (
+        "fights: needs 20 recorded games with fights newer than the built-in weights "
+        "(2026-12-27), has 0 beside 0 older ones"
+    ) in printed
+    assert "no stats for the patch" not in printed
+    assert (
+        "the engine uses: win chance, the built-in weights; fights, the built-in weights" in printed
+    )
     assert not weights_path.exists()
 
 
@@ -977,6 +1002,12 @@ def test_fit_refits_on_twenty_games_and_writes_what_is_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     weights_path = fit_settings(tmp_path, monkeypatch)
+    # An earlier fit: today's games judge its win chance, and are too few to judge its fights.
+    earlier = ModelWeights(
+        win_rules=dataclasses.replace(WIN_CHANCE_RULES, blue_side_weight=0.4),
+        fight_rules=dataclasses.replace(FIGHT_RULES, steepness=1.1),
+    )
+    save_model_weights(weights_path, earlier)
     recordings = []
     for index in range(MIN_GAMES_TO_FIT):
         directory = tmp_path / f"game-{index}"
@@ -985,20 +1016,94 @@ def test_fit_refits_on_twenty_games_and_writes_what_is_kept(
         recordings.append(
             str(
                 write_scored_recording(
-                    directory, DEFAULT_PLAYERS, winning_team_id=100 if index % 10 == 0 else 200
+                    directory,
+                    DEFAULT_PLAYERS,
+                    winning_team_id=100 if index % 10 == 0 else 200,
+                    queue_id=RANKED_SOLO_QUEUE_ID,
+                    created_at_milliseconds=NEW_GAME_AT + index,
                 )
             )
         )
     assert main(["fit", *recordings, "--write"]) == 0
     printed = capsys.readouterr().out
     win_line = next(line for line in printed.splitlines() if line.startswith("win chance:"))
-    assert win_line.startswith("win chance: 20 games, 320 samples: hand-set 0.")
+    assert win_line.startswith("win chance: 20 games, 320 samples: built-in 0.")
     assert win_line.endswith("(each game held out): kept")
-    assert f"wrote {weights_path}" in printed
+    assert (
+        f"wrote {weights_path}; the engine uses: win chance, this fit's weights; fights, an "
+        "earlier fit's weights"
+    ) in printed
     weights = load_model_weights(weights_path)
     assert weights is not None
-    # Your blue side won less than the hand-set weights expected: the fit leans against it.
+    assert weights.fight_rules == earlier.fight_rules
+    # Your blue side won less than the built-in weights expected: the fit leans against it.
     assert weights.win_rules.blue_side_weight < WIN_CHANCE_RULES.blue_side_weight
+    # Without --write the same fit is kept in word only.
+    weights_path.unlink()
+    assert main(["fit", *recordings]) == 0
+    printed_again = capsys.readouterr().out
+    assert "(each game held out): kept" in printed_again
+    assert "add --write to use what was kept" in printed_again
+    assert not weights_path.exists()
+
+
+def test_fit_says_when_a_patchs_stats_are_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fit_settings(tmp_path, monkeypatch)
+    monkeypatch.setenv("LEAGUEASYMODE_PATCH_DATA_DIRECTORY", str(tmp_path / "no-patch-data"))
+    recording = write_scored_recording(tmp_path, DEFAULT_PLAYERS, winning_team_id=100)
+    assert main(["fit", str(recording)]) == 0
+    assert (
+        "no stats for the patch of 1 of 1 recordings: their fights could not be weighed"
+    ) in capsys.readouterr().out
+
+
+def test_fit_says_how_many_games_it_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fit_settings(tmp_path, monkeypatch)
+    recordings = []
+    for index, (game_mode, last_minute) in enumerate(
+        (("PRACTICETOOL", 15), ("CLASSIC", 4), ("CLASSIC", 15))
+    ):
+        directory = tmp_path / f"game-{index}"
+        directory.mkdir()
+        recordings.append(
+            str(
+                write_scored_recording(
+                    directory,
+                    DEFAULT_PLAYERS,
+                    winning_team_id=100,
+                    game_mode=game_mode,
+                    last_minute=last_minute,
+                    queue_id=RANKED_SOLO_QUEUE_ID,
+                    created_at_milliseconds=NEW_GAME_AT + index,
+                )
+            )
+        )
+    assert main(["fit", *recordings]) == 0
+    printed = capsys.readouterr().out
+    assert (
+        "2 of 3 recordings' own games left out: remakes and Practice Tool games teach nothing"
+    ) in printed
+    assert "(2026-12-27), has 1 beside 0 older ones" in printed
+
+
+def test_fit_says_when_an_earlier_fit_stays_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    weights_path = fit_settings(tmp_path, monkeypatch)
+    earlier = ModelWeights(fight_rules=dataclasses.replace(FIGHT_RULES, steepness=1.1))
+    save_model_weights(weights_path, earlier)
+    recording = write_scored_recording(tmp_path, DEFAULT_PLAYERS, winning_team_id=100)
+    assert main(["fit", str(recording), "--write"]) == 0
+    printed = capsys.readouterr().out
+    assert (
+        "the engine uses: win chance, the built-in weights; fights, an earlier fit's weights"
+    ) in printed
+    assert "wrote" not in printed
+    assert load_model_weights(weights_path) == earlier
 
 
 def test_a_scored_game_is_kept_in_the_history_and_shown(
