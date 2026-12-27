@@ -135,6 +135,15 @@ def default_game_trends_path() -> Path:
     return default_application_directory() / "game-trends.jsonl"
 
 
+def default_lessons_path() -> Path:
+    """Return where what each recording teaches the models is kept when no setting says otherwise.
+
+    Returns:
+        `lessons.jsonl` in the application's directory (`default_application_directory`).
+    """
+    return default_application_directory() / "lessons.jsonl"
+
+
 def default_claude_take_path() -> Path:
     """Return where Claude's take's settings are kept when no setting says otherwise.
 
@@ -260,6 +269,9 @@ class Settings(BaseSettings):
     # Every recorded game's numbers, which the trends page has read from the recordings, each once;
     # empty for the default (`default_game_trends_path`).
     game_trends: Path | None = None
+    # What each recording teaches the models, which `leagueasymode run` trains them on after each
+    # game; empty for the default (`default_lessons_path`).
+    lessons: Path | None = None
     # What the player chose to see, which the settings page changes; empty for the default
     # (`default_preferences_path`).
     preferences: Path | None = None

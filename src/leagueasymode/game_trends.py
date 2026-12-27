@@ -30,9 +30,9 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from leagueasymode.atomic_write import write_whole
 from leagueasymode.doctor import examine_recording
-from leagueasymode.finished_games import read_finished_game, recordings_in
+from leagueasymode.finished_games import finished_recordings_in, read_finished_game
 from leagueasymode.recorder import END_OF_GAME_STATS_PATH
-from leagueasymode.recording.file_format import COMPRESSED_SUFFIX, RecordingFormatError
+from leagueasymode.recording.file_format import RecordingFormatError
 from leagueasymode.roast.end_of_game import quick_game_roast
 from leagueasymode.scoring import counts_toward_thresholds
 
@@ -169,7 +169,7 @@ class TrendsKeeper:
             The trends, with how many recordings are still to be read.
         """
         recording_paths = await asyncio.to_thread(
-            _finished_recordings_in, self._recordings_directory
+            finished_recordings_in, self._recordings_directory
         )
         unread_paths = [
             path for path in recording_paths if path.name not in self._games_by_recording
@@ -321,24 +321,6 @@ def trends_of(kept_games: Sequence[KeptGame], *, unread_count: int, is_waiting: 
         unread_count=unread_count,
         is_waiting=is_waiting,
     )
-
-
-def _finished_recordings_in(recordings_directory: Path) -> list[Path]:
-    """Return the finished recordings of a folder; one still being written is plain, and is not.
-
-    Args:
-        recordings_directory: The folder.
-
-    Returns:
-        The recordings, by name; none without the folder.
-    """
-    if not recordings_directory.is_dir():
-        return []
-    return [
-        path
-        for path in recordings_in(recordings_directory)
-        if path.name.endswith(COMPRESSED_SUFFIX)
-    ]
 
 
 def _kept_game_of(recording_path: Path) -> KeptGame:

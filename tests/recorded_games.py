@@ -13,6 +13,7 @@ from game_payloads import (
     DEFAULT_PLAYERS,
     GAME_ID,
     JUNGLER_PARTICIPANT_IDS,
+    RANKED_SOLO_QUEUE_ID,
     PlayerSeed,
     all_game_data,
     champion_summary,
@@ -26,6 +27,7 @@ from leagueasymode.overlay_state import GoldEstimate
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH, GAME_VERSION_PATH, ITEMS_PATH
 from leagueasymode.recorder import GAME_DETAILS_PATH_TEMPLATE, TIMELINE_PATH_TEMPLATE
 from leagueasymode.recording.writer import RecordingWriter
+from past_game_payloads import NEW_GAME_AT
 
 # Clear signals for each role: Smite for the junglers, Teleport for the top laners, Heal for the
 # bottom laners, and a support with far less CS than their mid laner.
@@ -273,3 +275,20 @@ def monster_kill(
         "monsterSubType": monster_sub_type,
         "position": {"x": pit[0], "y": pit[1]},
     }
+
+
+def recording_with_a_fight(
+    directory: Path, queue_id: int = RANKED_SOLO_QUEUE_ID, *, map_number: int = 11
+) -> Path:
+    """A recorded game won by your team, with one fight, three against two."""
+    return write_scored_recording(
+        directory,
+        players_at(are_positions_given=True),
+        timeline=game_timeline(
+            events_by_minute={10: [kill(605.0, 1, 7, [2, 3]), kill(610.0, 3, 8, [1])]}
+        ),
+        winning_team_id=100,
+        created_at_milliseconds=NEW_GAME_AT,
+        queue_id=queue_id,
+        map_number=map_number,
+    )

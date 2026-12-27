@@ -43,6 +43,7 @@ from leagueasymode.config import (
     default_game_trends_path,
     default_last_game_summary_path,
     default_layout_path,
+    default_lessons_path,
     default_model_weights_path,
     default_patch_data_directory,
     default_preferences_path,
@@ -66,6 +67,7 @@ from leagueasymode.friends import load_friends
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.game_summary import game_summary
 from leagueasymode.game_trends import TrendsKeeper
+from leagueasymode.giving_way import GaveWayError
 from leagueasymode.league_client import (
     DEFAULT_LOCKFILE_PATHS,
     GAMEFLOW_SESSION_PATH,
@@ -76,8 +78,14 @@ from leagueasymode.league_client import (
     game_id_of,
 )
 from leagueasymode.league_settings import DEFAULT_GAME_CONFIG_PATH, read_minimap_layout
-from leagueasymode.lessons import BUILT_IN_TRAINED_AT, LessonsLearned, learn, lesson_of
-from leagueasymode.missed_games import MISSED_GAMES_TIMINGS, MissedGamesFetcher
+from leagueasymode.lessons import (
+    BUILT_IN_TRAINED_AT,
+    Lesson,
+    LessonsLearned,
+    learn,
+    lesson_of,
+)
+from leagueasymode.missed_games import MISSED_GAMES_TIMINGS, MissedGamesFetcher, start_in_name
 from leagueasymode.objective_rules_check import check_recorded_objectives
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.overlay_state import MinimapLayout
@@ -100,8 +108,10 @@ from leagueasymode.recording.anonymize import (
 from leagueasymode.recording.file_format import (
     COMPRESSED_SUFFIX,
     PLAIN_SUFFIX,
+    ClientResource,
     RecordingFormatError,
 )
+from leagueasymode.recording.reader import iter_recording_lines
 from leagueasymode.recording.resend import (
     ResendPlan,
     missing_recordings_text,
@@ -109,9 +119,11 @@ from leagueasymode.recording.resend import (
     resend_games,
 )
 from leagueasymode.recording.sender import (
+    MISSED_GAMES_FOLDER,
     GameSender,
     finish_interrupted_recordings,
     keychain_token,
+    recording_stem,
 )
 from leagueasymode.recording.sending_retries import (
     RETRY_TIMINGS,
@@ -142,6 +154,12 @@ from leagueasymode.scoring import (
     lines_on_missing_truth,
     read_recorded_game,
     score_game,
+)
+from leagueasymode.self_training import (
+    TRAINING_LOOK_SECONDS,
+    SelfTrainer,
+    TrainingFiles,
+    numbers_text,
 )
 from leagueasymode.tuning import (
     Tuning,
@@ -292,13 +310,7 @@ async def run_overlay(
     await asyncio.to_thread(note_league_settings, status, game_config_path, minimap_layout)
     model_weights_path = settings.model_weights or default_model_weights_path()
     model_weights = await asyncio.to_thread(load_model_weights, model_weights_path)
-    status.set_part(
-        "models",
-        "ok",
-        "Built-in weights: no refit yet"
-        if model_weights is None
-        else f"Refit weights from {status.path_text(model_weights_path)}",
-    )
+    status.set_part("models", "ok", numbers_text(model_weights or ModelWeights()))
     tuning_path = settings.tuning or default_tuning_path()
     tuning_file = await asyncio.to_thread(read_tuning_file, tuning_path)
     note_tuning(
@@ -340,14 +352,7 @@ async def run_overlay(
         history_path = settings.accuracy_history or default_accuracy_history_path()
         summary_path = settings.last_game_summary or default_last_game_summary_path()
         game_sender = _game_sender(
-            session,
-            settings,
-            status,
-            setting_problems,
-            # The engine's state shows no game while one loads, or answers what it cannot read.
-            is_game_running=lambda: (
-                engine.current_state.is_game_running or engine.game_api.is_something_there
-            ),
+            session, settings, status, setting_problems, is_game_running=_game_check(engine)
         )
         runner = web.AppRunner(
             create_overlay_application(
@@ -384,6 +389,7 @@ async def run_overlay(
                     summary_path=summary_path,
                     tuning=tuning_file.tuning,
                     friend_riot_ids=engine.friends.riot_id_keys,
+                    weights=_weights_played_with(engine, recording_path),
                 )
             except Exception as error:
                 status.set_part(
@@ -465,6 +471,21 @@ async def run_overlay(
                             stop_requested,
                         )
                     ),
+                    asyncio.create_task(
+                        keep_running(
+                            "the training",
+                            _training_on_recorded_games(
+                                settings,
+                                engine,
+                                scoring_patch_stats,
+                                tuning_file.tuning,
+                                on_error=reporter.report,
+                                stop_requested=stop_requested,
+                            ),
+                            reporter,
+                            stop_requested,
+                        )
+                    ),
                 ]
             )
         try:
@@ -505,6 +526,109 @@ def _missed_games_fetching(
     return lambda: fetcher.run(stop_requested)
 
 
+def _game_check(engine: OverlayEngine) -> Callable[[], bool]:
+    """Return what says whether a game is on now, which nothing in the background may slow down.
+
+    Args:
+        engine: The engine. Its state shows no game while one loads, or answers what it cannot
+            read; its game API tells then.
+
+    Returns:
+        The check.
+    """
+    return lambda: engine.current_state.is_game_running or engine.game_api.is_something_there
+
+
+def _weights_played_with(engine: OverlayEngine, recording_path: Path) -> ModelWeights:
+    """Return the numbers a game was played with, which a training may have replaced since.
+
+    Args:
+        engine: The engine, which knows since when it uses which.
+        recording_path: The game's recording, whose name holds when it started.
+
+    Returns:
+        The numbers.
+    """
+    started_at = start_in_name(recording_stem(recording_path))
+    return engine.model_weights if started_at is None else engine.weights_at(started_at)
+
+
+def _training_on_recorded_games(
+    settings: Settings,
+    engine: OverlayEngine,
+    load_stats: PatchStatsLoader,
+    tuning: Tuning,
+    *,
+    on_error: Callable[[str, Exception], None],
+    stop_requested: asyncio.Event,
+) -> Callable[[], Awaitable[None]]:
+    """Return what trains the models on every game saved here, until a stop is requested.
+
+    Its trainer is made once: started again after an error, it still knows what it has read.
+
+    Args:
+        settings: Where the recordings, the lessons and the weights are.
+        engine: The engine, which uses the weights and holds the status board.
+        load_stats: Loads a patch's stats.
+        tuning: The tuning the recordings are read with.
+        on_error: Told of a recording that failed in a way not foreseen.
+        stop_requested: Set to stop.
+
+    Returns:
+        The background task's function.
+    """
+
+    async def read_lesson(recording_path: Path, must_give_way: Callable[[], bool]) -> Lesson | None:
+        # The stats first: without them, the whole recording would be read for nothing.
+        game_version = await asyncio.to_thread(_game_version_in, recording_path)
+        patch_stats = await _unless_stopped(load_stats(game_version), stop_requested)
+        if patch_stats is None:
+            return None
+        game = await asyncio.to_thread(
+            read_recorded_game, recording_path, tuning, must_give_way=must_give_way
+        )
+        return await asyncio.to_thread(lesson_of, game, patch_stats)
+
+    recordings_directory = settings.recordings_directory or default_recordings_directory()
+    trainer = SelfTrainer(
+        TrainingFiles(
+            recording_folders=(recordings_directory, recordings_directory / MISSED_GAMES_FOLDER),
+            lessons_path=settings.lessons or default_lessons_path(),
+            weights_path=settings.model_weights or default_model_weights_path(),
+        ),
+        read_lesson,
+        is_game_running=_game_check(engine),
+        use_weights=engine.use_weights,
+        on_error=on_error,
+        status=engine.status,
+    )
+    return lambda: trainer.run(stop_requested, TRAINING_LOOK_SECONDS)
+
+
+def _game_version_in(recording_path: Path) -> str | None:
+    """Return the version of the game a recording is of, without reading the rest of it.
+
+    Args:
+        recording_path: The recording.
+
+    Returns:
+        The version; None when the client never gave it.
+
+    Raises:
+        OSError: The recording cannot be opened.
+        RecordingFormatError: It is no recording, or is damaged before the version.
+    """
+    version_lines = iter_recording_lines(recording_path, holding=GAME_VERSION_PATH.encode())
+    return next(
+        (
+            game_version_of(line.payload)
+            for line in version_lines
+            if isinstance(line, ClientResource) and line.path == GAME_VERSION_PATH
+        ),
+        None,
+    )
+
+
 async def _record_and_send_after_errors(
     record: Callable[[ErrorHandler], Awaitable[None]],
     reporter: ErrorReporter,
@@ -531,6 +655,33 @@ async def _record_and_send_after_errors(
     except Exception:
         game_sender.ask_for_another_round(reason)
         raise
+
+
+async def _unless_stopped[Answer](
+    request: Awaitable[Answer], stop_requested: asyncio.Event
+) -> Answer:
+    """Wait for an answer from the network, or for a stop, whichever comes first.
+
+    Args:
+        request: What waits for the answer; ended by a stop.
+        stop_requested: Set to stop.
+
+    Returns:
+        The answer.
+
+    Raises:
+        GaveWayError: The stop came first.
+    """
+    answer = asyncio.ensure_future(request)
+    stop_wait = asyncio.ensure_future(stop_requested.wait())
+    try:
+        await asyncio.wait({answer, stop_wait}, return_when=asyncio.FIRST_COMPLETED)
+        if not answer.done():
+            raise GaveWayError
+        return answer.result()
+    finally:
+        stop_wait.cancel()
+        answer.cancel()
 
 
 async def _send_until_stopped(game_sender: GameSender, stop_requested: asyncio.Event) -> None:
@@ -833,7 +984,8 @@ def _score(recording_path: Path, settings: Settings, *, should_keep: bool) -> in
         return _refuse_unreadable_recording(error)
     game_version = game_version_of(game.client_resources.get(GAME_VERSION_PATH))
     patch_stats = asyncio.run(_load_patch_stats_once(settings, game_version))
-    scores = score_game(game, patch_stats)
+    weights = load_model_weights(settings.model_weights or default_model_weights_path())
+    scores = score_game(game, patch_stats, weights)
     for line in (
         *(score.describe() for score in scores),
         *lines_on_enemy_places(game),
@@ -941,6 +1093,7 @@ async def after_the_game(
     summary_path: Path,
     tuning: Tuning | None = None,
     friend_riot_ids: frozenset[str] = frozenset(),
+    weights: ModelWeights | None = None,
 ) -> None:
     """Score a recorded game, add its scores to the accuracy history, and write its summary.
 
@@ -951,18 +1104,22 @@ async def after_the_game(
         summary_path: The last game's summary, for the post-game window.
         tuning: The hand-set thresholds the engine ran with; None for the defaults.
         friend_riot_ids: The owner's friends' Riot IDs, in lower case, marked in the case.
+        weights: The trained numbers it was played with; None for the built-in ones.
     """
+    model_weights = weights or ModelWeights()
     game = await asyncio.to_thread(read_recorded_game, recording_path, tuning or Tuning())
     patch_stats = await load_patch_stats(
         game_version_of(game.client_resources.get(GAME_VERSION_PATH))
     )
-    scores = await asyncio.to_thread(score_game, game, patch_stats)
+    scores = await asyncio.to_thread(score_game, game, patch_stats, model_weights)
     await asyncio.to_thread(
         append_game_accuracy,
         history_path,
         game_accuracy_of(recording_path, game, scores, _now_text()),
     )
-    summary = await asyncio.to_thread(game_summary, recording_path.name, game, scores)
+    summary = await asyncio.to_thread(
+        game_summary, recording_path.name, game, scores, model_weights.win_rules
+    )
     await asyncio.to_thread(write_whole, summary_path, summary.model_dump_json())
     await asyncio.to_thread(
         _keep_last_game_roast, game, summary_path, tuning or Tuning(), friend_riot_ids
@@ -1553,7 +1710,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"the port on 127.0.0.1 (default: {DEFAULT_REPLAY_PORT})",
     )
     score_command = commands.add_parser(
-        "score", help="score each estimator against what a recorded game shows to be true"
+        "score",
+        help="score each estimator, with the numbers in use now, against what a recorded game "
+        "shows to be true",
     )
     score_command.add_argument("recording", help="the recording (.jsonl.xz)")
     score_command.add_argument(

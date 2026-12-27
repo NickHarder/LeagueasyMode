@@ -7,9 +7,10 @@ Last updated: 2026-12-27, on `claude/exciting-wozniak-a1u8l8`. The whole-project
 on it were merged into `main` on 2026-12-22 (`eeb66cb`, build 270). The second round followed that
 day (`5578086`, pull request 129, build 274, which the owner has installed): "Open with League",
 older missed games asked for by number, what ARAM: Mayhem's recordings showed to be wrong, and the
-gold, experience and position estimates repaired on the sound games. On 2026-12-27 the owner chose to
-have the fights and the win chance trained instead of guessed; next, asked for the same day, is the
-app training them itself after each game (item 14).
+gold, experience and position estimates repaired on the sound games. On 2026-12-27 the owner chose
+to have the fights and the win chance trained instead of guessed (`ef42a36`, pull request 130, build
+276). Next, asked for the same day, is the app training them itself after each game: built on the
+branch, not merged (item 14).
 
 ## Where things stand
 
@@ -21,7 +22,7 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 2416 tests (168 more in Chromium), secrets; about 3 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-27) |
+| Gate | Green: lint, 2442 tests (168 more in Chromium), secrets; about 3 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-27) |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
 | Real game data | 48 games in the recordings repository, the newest of 2026-12-27 (a Practice Tool game; the newest real one is of 2026-11-15): 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 3 Practice Tool; and 46 fetched games beside them. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
 | Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |
@@ -91,9 +92,10 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    cases they were out on the map when their new item showed. Say "seen with new items", or drop it?
    Hide the camp timers with the jungle path they are read from? Drop the callout of where a jungler
    is at 4:00, which foretells the next game worse than always naming one half (38% against 44%)?
-14. **Training by itself** (asked for on 2026-12-27): after each game, on the Mac, from the games saved
-    there, kept only when better on games not trained on. To be built on the branch and shown before
-    it is merged. Offered beside it and not answered: a win chance for ARAM: Mayhem.
+14. **Training by itself** (asked for on 2026-12-27): after each game, on the Mac, from the games
+    saved there, used only when better on 20 new games or more
+    (`src/leagueasymode/self_training.py`). Built on the branch, and waits for the owner's yes
+    before it is merged. Offered beside it and not answered: a win chance for ARAM: Mayhem.
 
 ## Where everything is
 

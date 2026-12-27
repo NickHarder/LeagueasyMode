@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Final
 
 from leagueasymode.atomic_write import write_whole
+from leagueasymode.giving_way import never_gives_way, until_asked
 from leagueasymode.inference.fights import FIGHT_RULES, FightRules
 from leagueasymode.inference.fitting import brier_score, fit_logistic, logistic
 from leagueasymode.inference.win_chance import (
@@ -107,6 +108,7 @@ def refit_win_chance(
     rules: WinChanceRules = WIN_CHANCE_RULES,
     *,
     seen_games: Sequence[WinSamples] = (),
+    must_give_way: Callable[[], bool] = never_gives_way,
 ) -> RefitResult[WinChanceRules] | None:
     """Refit the win chance's weights, and check them game by game.
 
@@ -114,9 +116,13 @@ def refit_win_chance(
         games: Each game's minutes and its result: games the weights in use were not trained on.
         rules: The weights in use, which the fit is pulled toward and compared with.
         seen_games: The games they were trained on, learned from and not judged on.
+        must_give_way: Asked before each fit; the first yes ends the refit.
 
     Returns:
         The refit; None on fewer than 20 games with samples, the seen ones aside.
+
+    Raises:
+        GaveWayError: The refit was asked to end.
     """
     games_with_samples = [game for game in games if game]
     seen_with_samples = [game for game in seen_games if game]
@@ -146,7 +152,9 @@ def refit_win_chance(
     def chances(game: WinSamples, game_rules: WinChanceRules) -> list[float]:
         return [win_chance(features, game_rules).ally_chance for features, _ in game]
 
-    held_out_chances = _held_out(games_with_samples, seen_with_samples, fitted, chances)
+    held_out_chances = _held_out(
+        games_with_samples, seen_with_samples, fitted, chances, must_give_way
+    )
     results = [result for game in _by_fold(games_with_samples) for _, result in game]
     return RefitResult(
         model="win chance",
@@ -167,6 +175,7 @@ def refit_fights(
     rules: FightRules = FIGHT_RULES,
     *,
     seen_games: Sequence[FightSamples] = (),
+    must_give_way: Callable[[], bool] = never_gives_way,
 ) -> RefitResult[FightRules] | None:
     """Refit the fights' steepness, and check it game by game.
 
@@ -175,9 +184,13 @@ def refit_fights(
             the steepness in use was not trained on.
         rules: The rules in use, whose steepness the fit is pulled toward and compared with.
         seen_games: The games it was trained on, learned from and not judged on.
+        must_give_way: Asked before each fit; the first yes ends the refit.
 
     Returns:
         The refit; None on fewer than 20 games with fights, the seen ones aside.
+
+    Raises:
+        GaveWayError: The refit was asked to end.
     """
     games_with_samples = [game for game in games if game]
     seen_with_samples = [game for game in seen_games if game]
@@ -205,7 +218,8 @@ def refit_fights(
             results,
         ),
         fitted_brier=brier_score(
-            _held_out(games_with_samples, seen_with_samples, fitted, chances), results
+            _held_out(games_with_samples, seen_with_samples, fitted, chances, must_give_way),
+            results,
         ),
         rules=fitted([*seen_with_samples, *games_with_samples]),
     )
@@ -292,6 +306,7 @@ def _held_out[Game, Rules](
     seen_games: Sequence[Game],
     fitted: Callable[[Sequence[Game]], Rules],
     chances: Callable[[Game, Rules], list[float]],
+    must_give_way: Callable[[], bool],
 ) -> list[float]:
     """Return each game's chances from a fit made without its fold, fold by fold.
 
@@ -300,13 +315,17 @@ def _held_out[Game, Rules](
         seen_games: Games every fit learns from, and that are not scored.
         fitted: Fits rules on some games.
         chances: Gives a game's chances under some rules.
+        must_give_way: Asked before each fold.
 
     Returns:
         The chances, in the order of `_by_fold`.
+
+    Raises:
+        GaveWayError: The refit was asked to end.
     """
     return [
         chance
-        for fold in range(FOLD_COUNT)
+        for fold in until_asked(range(FOLD_COUNT), must_give_way)
         for fold_rules in [
             fitted(
                 [

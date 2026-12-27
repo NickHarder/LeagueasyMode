@@ -73,13 +73,14 @@ from pydantic import Field, JsonValue, ValidationError
 
 from leagueasymode.data_dragon import PatchStats
 from leagueasymode.game_state import GameSnapshot, RiotPayloadModel
+from leagueasymode.giving_way import never_gives_way, until_asked
 from leagueasymode.inference.backs import BackTracker
 from leagueasymode.inference.build_path import next_item
 from leagueasymode.inference.clues import ClueTracker
 from leagueasymode.inference.combat_stats import DEFAULT_MOVE_SPEED, estimated_combat_stats
 from leagueasymode.inference.contests import ContestedObjective, objective_contests
 from leagueasymode.inference.experience import ExperienceTracker
-from leagueasymode.inference.fights import FIGHT_RULES, fighter_of, strength_log_ratio
+from leagueasymode.inference.fights import FIGHT_RULES, FightRules, fighter_of, strength_log_ratio
 from leagueasymode.inference.fitting import logistic
 from leagueasymode.inference.gold import GoldTracker, PlayerKey, player_key, team_gold_of
 from leagueasymode.inference.jungle_path import JunglePathTracker
@@ -100,7 +101,13 @@ from leagueasymode.inference.rift_map import RIFT_MAP, RiftMap
 from leagueasymode.inference.roles import assign_roles
 from leagueasymode.inference.sightings import SightingTracker
 from leagueasymode.inference.wards import WardTracker
-from leagueasymode.inference.win_chance import WinFeatures, win_chance, win_features
+from leagueasymode.inference.win_chance import (
+    WIN_CHANCE_RULES,
+    WinChanceRules,
+    WinFeatures,
+    win_chance,
+    win_features,
+)
 from leagueasymode.inference.you import physical_share_of_the_enemy
 from leagueasymode.jungle_starts import four_minute_side, start_side
 from leagueasymode.kept_feed import FeedTracker
@@ -130,6 +137,7 @@ from leagueasymode.player_intel import (
 )
 from leagueasymode.recording.file_format import ClientResource
 from leagueasymode.recording.reader import iter_game_frames, iter_recording_lines
+from leagueasymode.refit import ModelWeights
 from leagueasymode.tuning import DEFAULT_TUNING, Tuning
 
 GAME_DETAILS_PATH_PREFIX: Final = "/lol-match-history/v1/games/"
@@ -422,20 +430,30 @@ class TimelineFight:
     victim_ids: tuple[int, ...]
 
 
-def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) -> RecordedGame:
+def read_recorded_game(
+    recording_path: Path,
+    tuning: Tuning = DEFAULT_TUNING,
+    *,
+    must_give_way: Callable[[], bool] = never_gives_way,
+) -> RecordedGame:
     """Read what the harness needs from a recording, running the trackers through it.
 
     Args:
         recording_path: The recording.
         tuning: The hand-set thresholds, as the engine had them.
+        must_give_way: Asked at each line and each answer, from the calling thread; the first yes
+            ends the reading.
 
     Returns:
         The game's snapshot at the end of each minute, the client's answers, and the gold and
         experience trackers' estimates at the start of each minute.
+
+    Raises:
+        GaveWayError: The reading was asked to end.
     """
     client_resources = {
         record.path: record.payload
-        for record in iter_recording_lines(recording_path)
+        for record in until_asked(iter_recording_lines(recording_path), must_give_way)
         if isinstance(record, ClientResource)
     }
     player_records = recorded_player_records(client_resources, tuning.lookups)
@@ -462,7 +480,7 @@ def read_recorded_game(recording_path: Path, tuning: Tuning = DEFAULT_TUNING) ->
     fight_snapshots: dict[float, GameSnapshot] = {}
     take_times = [take.seconds for take in monster_takes(timeline)] if timeline else []
     contest_moments: dict[float, tuple[GameSnapshot, Mapping[PlayerKey, list[PositionClue]]]] = {}
-    for snapshot in _snapshots_of(recording_path):
+    for snapshot in until_asked(_snapshots_of(recording_path), must_give_way):
         game_time_seconds = snapshot.game_data.game_time_seconds
         game_minute = int(game_time_seconds // SECONDS_PER_MINUTE)
         snapshot_by_minute[game_minute] = snapshot
@@ -1252,19 +1270,22 @@ def score_backs(game: RecordedGame) -> list[EstimatorScore]:
     ]
 
 
-def score_fights(game: RecordedGame, patch_stats: PatchStats | None) -> EstimatorScore | None:
+def score_fights(
+    game: RecordedGame, patch_stats: PatchStats | None, rules: FightRules = FIGHT_RULES
+) -> EstimatorScore | None:
     """Score the chance each fight's players had against which team won it.
 
     Args:
         game: The recorded game.
         patch_stats: The patch's stats, for everyone's combat stats but yours.
+        rules: How steep the chance is.
 
     Returns:
         The Brier score; None when the recording has no fight that can be scored.
     """
     samples = fight_samples(game, patch_stats)
     squared_errors = [
-        (logistic(FIGHT_RULES.steepness * log_ratio) - result) ** 2 for log_ratio, result in samples
+        (logistic(rules.steepness * log_ratio) - result) ** 2 for log_ratio, result in samples
     ]
     if not squared_errors:
         return None
@@ -1458,11 +1479,14 @@ def timeline_fights(timeline: GameTimeline) -> list[TimelineFight]:
     ]
 
 
-def score_win_chance(game: RecordedGame) -> EstimatorScore | None:
+def score_win_chance(
+    game: RecordedGame, rules: WinChanceRules = WIN_CHANCE_RULES
+) -> EstimatorScore | None:
     """Score the win chance at the start of each minute against the game's result.
 
     Args:
         game: The recorded game.
+        rules: The model's weights.
 
     Returns:
         The Brier score; None when the recording has no result or no minute.
@@ -1471,7 +1495,7 @@ def score_win_chance(game: RecordedGame) -> EstimatorScore | None:
     if not samples:
         return None
     squared_errors = [
-        (win_chance(features).ally_chance - result) ** 2 for features, result in samples
+        (win_chance(features, rules).ally_chance - result) ** 2 for features, result in samples
     ]
     return EstimatorScore(
         estimator="win chance",
@@ -1526,7 +1550,9 @@ def counts_toward_thresholds(game: RecordedGame) -> bool:
     )
 
 
-def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[EstimatorScore]:
+def score_game(
+    game: RecordedGame, patch_stats: PatchStats | None, weights: ModelWeights | None = None
+) -> list[EstimatorScore]:
     """Score every estimator a recorded game can score.
 
     Off the Rift only the estimators the overlay uses there are scored: the combat stats, the
@@ -1538,10 +1564,12 @@ def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[Estim
     Args:
         game: The recorded game.
         patch_stats: The patch's stats; None when they cannot be had.
+        weights: The trained numbers the game was played with; None for the built-in ones.
 
     Returns:
         The scores, in the plan's order of the estimators; one that cannot be scored is left out.
     """
+    model_weights = weights or ModelWeights()
     if not _is_on_the_rift(game):
         return [
             score
@@ -1549,7 +1577,7 @@ def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[Estim
                 score_combat_stats(game, patch_stats),
                 score_damage_mix(game, patch_stats),
                 score_next_items(game, patch_stats),
-                score_fights(game, patch_stats),
+                score_fights(game, patch_stats, model_weights.fight_rules),
             ]
             if score is not None
         ]
@@ -1570,7 +1598,7 @@ def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[Estim
             score
             for score in [
                 score_next_items(game, patch_stats),
-                score_fights(game, patch_stats),
+                score_fights(game, patch_stats, model_weights.fight_rules),
                 score_contests(game, patch_stats),
             ]
             if score is not None
@@ -1580,7 +1608,11 @@ def score_game(game: RecordedGame, patch_stats: PatchStats | None) -> list[Estim
         *score_control_wards(game),
         *(
             score
-            for score in [score_jungle_path(game), score_map(game), score_win_chance(game)]
+            for score in [
+                score_jungle_path(game),
+                score_map(game),
+                score_win_chance(game, model_weights.win_rules),
+            ]
             if score is not None
         ),
         *score_jungle_habits(game),

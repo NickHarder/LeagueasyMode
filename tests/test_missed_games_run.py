@@ -71,7 +71,7 @@ class RunningApp:
             if is_reached(status):
                 return status
             await asyncio.sleep(0.025)
-        pytest.fail("the status the test waits for did not come")
+        pytest.fail(f"the status the test waits for did not come: {status.parts}")
 
 
 @contextlib.asynccontextmanager

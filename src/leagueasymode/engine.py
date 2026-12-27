@@ -1,6 +1,7 @@
 """The engine: ask the game, read its answer, run the estimators, and tell the overlay."""
 
 import asyncio
+import datetime
 import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
@@ -503,7 +504,11 @@ class OverlayEngine:
         self.intel_pause_seconds: Final = intel_pause_seconds
         self.intel_retry_seconds: Final = intel_retry_seconds
         self.minimap_layout: Final = minimap_layout
-        self.model_weights: Final = model_weights or ModelWeights()
+        self.model_weights: ModelWeights = model_weights or ModelWeights()
+        # Every set of weights used since the start, and when each came into use.
+        self._weights_since: Final[list[tuple[datetime.datetime, ModelWeights]]] = [
+            (datetime.datetime.min.replace(tzinfo=datetime.UTC), self.model_weights)
+        ]
         self.status: Final = status or StatusBoard()
         self._item_catalog: ItemCatalog | None = None
         self._patch_stats: PatchStats | None = None
@@ -609,6 +614,31 @@ class OverlayEngine:
             friends: The owner's friends.
         """
         self._friends = friends
+
+    def use_weights(self, weights: ModelWeights) -> None:
+        """Use a model's newly trained numbers from the next answer of a game on.
+
+        Args:
+            weights: The weights.
+        """
+        self.model_weights = weights
+        # To the second, as a recording's name has its start.
+        since = datetime.datetime.now(datetime.UTC).replace(microsecond=0)
+        self._weights_since.append((since, weights))
+
+    def weights_at(self, moment: datetime.datetime) -> ModelWeights:
+        """Return the weights that were in use at a moment.
+
+        They never change while a game is on, so those at its start are the ones it was played
+        with, however long after it that is asked: a recording waits minutes for its timeline.
+
+        Args:
+            moment: The moment.
+
+        Returns:
+            The weights.
+        """
+        return next(weights for since, weights in reversed(self._weights_since) if since <= moment)
 
     def set_preferences(self, preferences: OverlayPreferences) -> None:
         """Take the player's new choices, and send the current state again with them.

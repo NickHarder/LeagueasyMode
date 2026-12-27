@@ -288,8 +288,8 @@ export function renderSummary(root, summary) {
         },
     ];
     const ticks = goldTicks(goldSeries.flatMap((series) => series.points.map((point) => point.value)));
-    // The server leaves the win chance out unless "Show experimental estimates" is on: it has not
-    // beaten a coin flip on real games yet. Without it, neither its chart nor what swung it shows.
+    // The server leaves the win chance out unless "Show experimental estimates" is on: it has yet to
+    // beat a coin flip on 20 recorded Rift games. Without it, neither its chart nor what swung it shows.
     const hasWinChance = summary.win_chance.length > 0;
     const winChanceSections = hasWinChance
         ? [
