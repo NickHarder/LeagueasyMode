@@ -11,6 +11,7 @@ skill has the format.
   timeline, 24 of them ARAM: Mayhem. All arrived in the recordings repository within half a minute,
   without a player's name. So the League client does answer for games it lists no more, two months
   back at least, and does say who is signed in: both had only been reported by others.
+- "Open with League" opened the app by itself on the owner's Mac, with the real client.
 
 ## 2026-12-22
 

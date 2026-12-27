@@ -33,7 +33,7 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 | Recording and sending | Each game recorded and sent to the private repository; a leftover name no longer withholds a game; the server address, the spectator key and any JWT are blanked; two engines never write one recording, and none outlives the app | `tests/test_sender.py`, `tests/test_anonymize.py`, `tests/test_parent_watch.py`, `tests/test_recording_ownership.py` |
 | Games played without the app | Fetched from the League client's match history once the client is open and no game runs, and sent to `missed-games/`: result, stats and timeline, nothing live. On the owner's Mac build 270 fetched 21 games on 2026-12-22 and all arrived. The client lists only about the latest 21 games: older ones are asked for by the numbers the recordings on the Mac hold, and on 2026-12-27 build 274 fetched all 25 of them, of 2026-10-28 to 11-14, each with its timeline. Games of 2026-11-15 to 12-14, if any, are named nowhere and stay out of reach | `tests/test_missed_games_run.py`, `tests/test_missed_games_by_id.py`; `docs/references/recordings.md` |
 | A round of sending that failed | Tried again after 1, 5 and 15 minutes, then every 30, never in a game | `tests/test_sending_retries.py` |
-| Opening by itself | "Open with League" in the menu, off until turned on: launchd looks once a minute for the client. "Open at login" beside it. Works with launchd on CI's Mac and a stand-in for the client; **not yet seen on the owner's Mac** | `overlay/macos/scripts/try_open_with_league.sh`, in CI's macos-app job; `tests/test_open_with_league_script.py` |
+| Opening by itself | "Open with League" in the menu, off until turned on: launchd looks once a minute for the client. "Open at login" beside it. Opened the app by itself on the owner's Mac with the real client (the owner, 2026-12-27) | `overlay/macos/scripts/try_open_with_league.sh`, in CI's macos-app job; `tests/test_open_with_league_script.py` |
 | Updates | Never installed while League's game app runs, asked again just before the app is replaced | `AutomaticUpdate` in `overlay/macos/Sources/OverlayCore/BuildUpdate.swift` |
 
 ## How to check your work
@@ -54,8 +54,8 @@ In `AGENTS.md`, this project's own included: every session reads that file.
 
 ## Open, for the owner
 
-1. **Say whether "Open with League" opened the app by itself.** The owner turned it on on
-   2026-12-27; that it opens with the real client has not been said yet.
+1. **Say how macOS showed "Open with League"**, if it did: its notice, and the name in System
+   Settings, Login Items. It works: on 2026-12-27 it opened the app by itself with the real client.
 2. **Say whether players may be looked up again each game.** A rank and a record stood still from
    the first game after the app started. Asking again departs from two approved plans (phase 3,
    decision 3; phase 9, decision 2), left as they are; `3be4884` undoes it. About 70 requests a game,

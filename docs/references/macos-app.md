@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check, how it opens at login or with League's client, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T20:55:33Z }
+generated: { by: claude-code/cloud, at: 2026-12-27T18:14:23Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -437,12 +437,14 @@ have limits that add up to a little over three minutes, and CI gives it five, so
 say which step failed. As it hangs on launchd's timing, on a push it only reports a failure, so that
 it never keeps a build from being published; for a pull request or a manual run it fails the job.
 
-**Not yet seen on a Mac:** any of this, until that job has run once and the owner has turned the
-switch on. The owner's Mac alone can say whether the client's processes are named as above, and
-`LeagueClient` goes on during a game; what the notice and System Settings call the item, and what the
-menu says once it is turned off there, for which launchd has to let the agent go; that League keeps
-the keyboard when the app opens in a game; and whether the script finds an app kept in Downloads,
-Documents or on the Desktop, which macOS guards.
+**Seen:** that job passed on CI's Mac on 2026-12-22, and on 2026-12-27 the switch opened the app by
+itself on the owner's Mac when the real client started, so at least one of the client's processes is
+named as above.
+
+**Not yet seen on a Mac:** whether `LeagueClient` goes on during a game; what the notice and System
+Settings call the item, and what the menu says once it is turned off there, for which launchd has to
+let the agent go; that League keeps the keyboard when the app opens in a game; and whether the script
+finds an app kept in Downloads, Documents or on the Desktop, which macOS guards.
 
 # The tracer bullet's test on a Mac
 
