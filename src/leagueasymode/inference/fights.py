@@ -10,9 +10,14 @@ their armor and magic resist (100 / (100 + resistance) of each kind).
 Teams fight as Lanchester's square law has it: when each side's damage spreads over the other's
 health and shrinks as its own players fall, the side whose damage times health is greater wins.
 The chance is a logistic of the logarithm of the two sides' ratio, so equal teams are even and a
-team twice as strong wins about 4 times in 5. Runes, penetration, shields, heals, crowd control,
-range and cooldowns are not counted: the weights are first guesses, to refit on the fights of
-recorded games (phase 5.5).
+team twice as strong wins about 7 times in 10. Runes, penetration, shields, heals, crowd control,
+range and cooldowns are not counted.
+
+How steep the chance is was set by hand until 2026-12-27, at 2, and is trained since, on 707 fights
+of 42 recorded games, 37 of them ARAMs; `leagueasymode fit` trains it again (phase 5.5). On the
+games left out of each fit it scores a mean Brier of 0.220, where 2 scored 0.225 and a coin scores
+0.250: 2 was too sure, above all in ARAM, where the fights it gave 85% were won 72% of the time. The
+damage's shares are still first guesses.
 """
 
 import math
@@ -31,15 +36,15 @@ RESISTANCE_SCALE: Final = 100.0
 
 @dataclass(frozen=True)
 class FightRules:
-    """How damage is worked out from the stats, and how steep the chance is. First guesses."""
+    """How damage is worked out from the stats (first guesses), and how steep the chance is."""
 
     # An ability's damage a second: this much per level, plus these shares of ability power and
     # attack damage.
     ability_damage_per_level: float = 4.0
     ability_power_ratio: float = 0.4
     attack_damage_ratio: float = 0.2
-    # The chance's log-odds per unit of the logarithm of the strengths' ratio.
-    steepness: float = 2.0
+    # The chance's log-odds per unit of the logarithm of the strengths' ratio: trained.
+    steepness: float = 1.3
     # The magic share of a champion Riot does not rate.
     default_magic_share: float = 0.5
 

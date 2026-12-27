@@ -909,9 +909,10 @@ def test_fights_are_scored_against_the_timelines_kills(tmp_path: Path) -> None:
         1,
         "fight_brier_score",
     )
-    # Three level-9 champions against two: your team was likely to win it, and did.
-    assert 0.0 < score.value < 0.1
-    assert score.describe().startswith("fights: 1 fights, Brier score 0.0")
+    # Three level-9 champions against two: your team was likely to win it, and did. The chance is
+    # 68% since the steepness is trained (1.3); by the first guess, 2, it was above it.
+    assert 0.0 < score.value < 0.15
+    assert score.describe().startswith("fights: 1 fights, Brier score 0.1")
 
 
 def test_without_the_patchs_stats_fights_are_not_scored(tmp_path: Path) -> None:

@@ -1,16 +1,20 @@
 """Win chance (estimator 12): the chance the player's team wins, from what the game shows now.
 
 A logistic model: each thing that moves a game, from the player's side, adds its weight to the
-log-odds of a win. The weights are hand-set first guesses, to refit on recorded games (phase
-5.5):
+log-odds of a win. The weights were set by hand until 2026-12-27, and are trained since, on 693
+Summoner's Rift games of the owner's recordings, nearly all of them past games of the players met,
+read from their timelines (`past_games.py`); `leagueasymode fit` trains them again (phase 5.5). On
+the games left out of each fit they score a mean Brier of 0.180, where the hand-set ones scored
+0.186 and a coin scores 0.250. What they weigh:
 
 - the gold lead, as a share of what each team has earned, so that a lead counts for less as the
   game's gold grows; early, against a floor rather than the little earned, so that a first kill is
-  not a won game. A medium lead at 15:00 (about 2.5k) is set to win about 3 games in 4, a large one
-  (about 5k) about 9 in 10, as seasons 7 to 10 did (Esports Tales, "The status of Snowball");
+  not a won game. A lead of 2 to 3k at 15:00, with the levels that go with it, is given 75 in 100,
+  and of the games trained on 77 in 100 were won; one of 4 to 6k, 90 against 87. Seasons 7 to 10
+  had much the same (Esports Tales, "The status of Snowball");
 - the level lead, turrets, inhibitors down, dragons, the soul, the Baron and Elder buffs;
 - the players alive, which weigh more as death timers grow;
-- the blue side, a little ahead in most seasons.
+- the side: blue won 46 in 100 of the games trained on, too few to say that it always does.
 
 The gold lead is an estimate with a band (`gold.py`), so the chance is averaged over the band rather
 than read at its middle: a lead the overlay is unsure of counts for less. For a logistic of a
@@ -64,24 +68,25 @@ type Feature = Literal[
 class WinChanceRules:
     """The model's weights, each in log-odds per unit of its feature, and how features are scaled.
 
-    First guesses, to refit on recorded games.
+    Trained on 693 Rift games (the module says how); the scales (the gold's floor, and how the
+    players alive count over time) are first guesses.
     """
 
-    blue_side_weight: float = 0.05
+    blue_side_weight: float = -0.14
     # Per unit of the gold lead over the gold each team has earned.
-    gold_share_weight: float = 10.0
+    gold_share_weight: float = 8.6
     # The least a team's earned gold counts as, about five players' at 6:00.
     team_gold_floor: float = 12_500.0
     # Per level of lead, per player.
-    level_weight: float = 0.3
-    turret_weight: float = 0.1
-    inhibitor_weight: float = 0.4
-    dragon_weight: float = 0.1
-    soul_weight: float = 0.5
-    baron_weight: float = 0.7
-    elder_weight: float = 1.0
+    level_weight: float = 0.52
+    turret_weight: float = 0.11
+    inhibitor_weight: float = 0.27
+    dragon_weight: float = 0.36
+    soul_weight: float = 0.35
+    baron_weight: float = 0.49
+    elder_weight: float = 0.17
     # Per player alive of lead, at 30:00; it grows with the game's time up to its cap.
-    alive_weight: float = 0.6
+    alive_weight: float = 0.24
     alive_full_weight_minutes: float = 30.0
     alive_weight_cap: float = 1.5
 
