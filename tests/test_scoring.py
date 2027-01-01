@@ -1377,3 +1377,35 @@ def test_thresholds_need_twenty_games(
     printed = capsys.readouterr().out
     assert "no estimator has 20 games yet: roles has 1" in printed
     assert not thresholds_path.exists()
+
+
+@pytest.mark.parametrize("items_payload", [None, {"not": "a list of items"}])
+def test_a_recording_without_its_item_list_keeps_no_gold_once_someone_holds_an_item(
+    tmp_path: Path, items_payload: JsonValue | None
+) -> None:
+    # As the engine shows none: the scoreboard's price of an item is what combining its parts
+    # costs, so gold built on it would be scored, drawn and taught thousands short.
+    game = read_recorded_game(
+        write_scored_recording(
+            tmp_path, DEFAULT_PLAYERS, zed_buys_at_minute=5, items_payload=items_payload
+        )
+    )
+    every_minute = list(range(16))
+    assert sorted(game.minute_gold_estimates) == [0, 1, 2, 3, 4]
+    assert sorted(game.minute_level_estimates) == every_minute
+    assert sorted(game.minute_win_features) == every_minute
+    # The win chance is given no gold lead for those minutes, as the engine gives it none.
+    assert {game.minute_win_features[minute].team_gold_scale for minute in (5, 10, 15)} == {0.0}
+
+
+def test_a_recording_with_its_item_list_keeps_the_gold_of_every_minute(tmp_path: Path) -> None:
+    game = read_recorded_game(
+        write_scored_recording(
+            tmp_path,
+            DEFAULT_PLAYERS,
+            zed_buys_at_minute=5,
+            items_payload=ITEMS_FOR_THE_BUILD_PATH,
+        )
+    )
+    assert sorted(game.minute_gold_estimates) == list(range(16))
+    assert all(game.minute_win_features[minute].team_gold_scale > 0 for minute in (5, 10, 15))

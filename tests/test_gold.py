@@ -1242,6 +1242,9 @@ def test_without_the_item_catalog_no_gold_is_shown_once_anyone_holds_an_item(hol
     assert gold_by_champion["Ahri"] is None
     assert list(gold_by_champion.values()) == [None] * len(DEFAULT_PLAYERS)
     assert state.team_gold is None
+    # The win chance, shown only with the experimental estimates on, is then given no gold lead.
+    assert state.win_chance is not None
+    assert [reason.label for reason in state.win_chance.reasons if "gold" in reason.label] == []
 
 
 def test_without_the_item_catalog_the_starting_gold_is_shown_while_nobody_holds_an_item() -> None:

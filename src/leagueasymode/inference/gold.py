@@ -526,6 +526,22 @@ def base_bounty_gold(level: int, rules: GoldRules = GOLD_RULES) -> float:
     return rules.base_bounty_gold + rules.base_bounty_gold_per_level * levels_above_flat
 
 
+def can_price_the_items(snapshot: GameSnapshot, item_catalog: ItemCatalog | None) -> bool:
+    """Return whether what the players hold can be priced.
+
+    Without the patch's catalog an item has only the scoreboard's price, which is what combining
+    its parts costs and not what it is worth: gold built on it reads thousands short.
+
+    Args:
+        snapshot: The game's state.
+        item_catalog: The patch's items; None while unknown.
+
+    Returns:
+        Whether the catalog is there, or nobody holds an item.
+    """
+    return item_catalog is not None or not any(player.items for player in snapshot.players)
+
+
 def player_key(player: ScoreboardPlayer) -> PlayerKey:
     """Return the key a player is known by: their team and champion alias, lower-cased.
 

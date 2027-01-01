@@ -138,3 +138,15 @@ def test_the_pages_contract_file_is_current() -> None:
     # overlay/web/src/summary.ts mirrors this schema. When the contract changes, run:
     # uv run python -m leagueasymode.game_summary > overlay/web/game_summary.schema.json
     assert json.loads(SCHEMA_PATH.read_text()) == GameSummary.model_json_schema()
+
+
+def test_a_minute_whose_items_cannot_be_priced_draws_no_estimated_gold_lead(
+    tmp_path: Path,
+) -> None:
+    # The recording holds no item list and Zed buys at 5:00: from then on the gold cannot be
+    # priced, and a lead of 0 drawn there would read as an even game.
+    recording = write_scored_recording(tmp_path, DEFAULT_PLAYERS, zed_buys_at_minute=5)
+    game = read_recorded_game(recording)
+    summary = game_summary(recording.name, game, score_game(game, fixture_patch_stats()))
+    assert [point.minute for point in summary.gold_lead_estimated] == [0, 1, 2, 3, 4]
+    assert [point.minute for point in summary.win_chance] == list(range(16))
