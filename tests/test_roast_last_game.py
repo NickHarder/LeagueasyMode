@@ -14,6 +14,7 @@ from client_game_payloads import (
     CHAMPIONS,
     HOWLING_ABYSS_MAP_ID,
     SUMMONERS_RIFT_MAP_ID,
+    carried_game_payload,
     details_payload,
     end_of_game_payload,
     real_shaped_details,
@@ -185,6 +186,33 @@ def test_a_grey_screen_line_of_the_quick_case_stays_in_the_full_case() -> None:
     assert "self-grey-screen" in template_ids(full)
 
 
+def test_a_line_the_stats_add_takes_the_place_of_a_later_one_about_the_same_teammate() -> None:
+    # Ahri went 12/1/8, so her teammates are fair game, and of them only Jax had a short longest
+    # life. A teammate is named in at most three lines of the team's case, in the templates' order.
+    details = real_shaped_details()
+    assert isinstance(details, dict)
+    participants = details["participants"]
+    assert isinstance(participants, list)
+    for participant in participants:
+        assert isinstance(participant, dict)
+        stats = participant["stats"]
+        assert isinstance(stats, dict)
+        if participant["participantId"] == AHRI_ID:
+            stats.update({"kills": 12, "deaths": 1, "assists": 8})
+        elif participant["participantId"] in (2, 4, 5):
+            stats["longestTimeSpentLiving"] = 900
+    about_jax = ["deaths-receipt", "low-kill-participation", "short-lives"]
+    assert [
+        template_id for template_id in template_ids(full_case(details)) if template_id in about_jax
+    ] == about_jax
+    # The stats add the time Jax spent dead, whose template comes before the other two: it takes
+    # one of his three places, and his last line, on his short lives, gives way.
+    with_the_stats = template_ids(full_case(details, carried_game_payload()))
+    assert [
+        template_id for template_id in with_the_stats if template_id in [*about_jax, "grey-screen"]
+    ] == ["deaths-receipt", "grey-screen", "low-kill-participation"]
+
+
 def test_the_carry_index_adds_the_teammates_time_dead_from_the_end_of_game_stats() -> None:
     exhibits = full_case(real_shaped_details(), end_of_game_payload()).game.ledger.exhibits
     assert exhibits["teammates_time_dead/p3"].value == 30 * (10 + 9 + 7 + 6)
@@ -237,6 +265,22 @@ def test_a_champion_twice_in_a_team_takes_nothing_from_the_end_of_game_stats() -
     )
 
 
+def test_a_champion_twice_in_the_details_takes_nothing_from_stats_that_hold_it_once() -> None:
+    details = real_shaped_details()
+    assert isinstance(details, dict)
+    participants = details["participants"]
+    assert isinstance(participants, list)
+    first_participant = participants[0]
+    assert isinstance(first_participant, dict)
+    # The details now hold Ahri twice on the blue team, and the stats hold her once: whose those
+    # stats are cannot be told, so neither takes them.
+    first_participant["championId"] = CHAMPIONS[AHRI_ID][0]
+    exhibits = full_case(details, end_of_game_payload()).game.ledger.exhibits
+    assert keys_named(exhibits, "time_dead") == sorted(
+        f"time_dead/p{participant_id}" for participant_id in (2, 4, 5, 6, 7, 8, 9, 10)
+    )
+
+
 def test_the_pings_come_from_the_end_of_game_stats() -> None:
     stats = end_of_game_payload(
         more_stats_by_participant_id={2: {"enemyMissingPings": 12, "allInPings": 6}}
@@ -250,6 +294,14 @@ def test_the_pings_come_from_the_end_of_game_stats() -> None:
     assert exhibits["all_in_pings/p2"].value == 6
     assert exhibits["all_in_pings/p2"].source.path == "teams[0].players[1].stats.allInPings"
     assert "question-marks" in template_ids(roast, target="player:2")
+    # The evidence list names each kind of ping, so that the two counts can be told apart.
+    assert [
+        (exhibits[key].label, exhibits[key].display, exhibits[key].unit)
+        for key in ("enemy_missing_pings/p2", "all_in_pings/p2")
+    ] == [
+        ("Lee Sin's enemy-missing pings", "12", "enemy-missing pings"),
+        ("Lee Sin's all-in pings", "6", "all-in pings"),
+    ]
 
 
 def test_control_wards_come_from_the_end_of_game_stats_on_summoners_rift() -> None:

@@ -22,6 +22,7 @@ these exhibits. The quick case reads the same stats by itself, before the detail
 (`end_of_game.py`).
 """
 
+from collections import Counter
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, JsonValue
@@ -50,8 +51,8 @@ SCOREBOARD_COUNTS: Final = (
     ("assists", "assists", "assists"),
     ("vision_score", "visionScore", "vision score"),
     ("control_wards", "detectorWardsPlaced", "control wards"),
-    ("enemy_missing_pings", "enemyMissingPings", "pings"),
-    ("all_in_pings", "allInPings", "pings"),
+    ("enemy_missing_pings", "enemyMissingPings", "enemy-missing pings"),
+    ("all_in_pings", "allInPings", "all-in pings"),
     ("damage_to_champions", "totalDamageDealtToChampions", "damage to champions"),
 )
 # The scoreboard's durations, in seconds, written as a clock.
@@ -387,8 +388,8 @@ def _end_of_game_exhibits(
 
     Only the same game's stats are used. The two answers number the players differently, so a
     participant's stats are those of the player with the same team and champion; a participant
-    found there twice, or not at all, gets nothing. Control wards are taken only on Summoner's
-    Rift.
+    found there twice, or not at all, gets nothing, and neither do two participants of one team
+    and champion. Control wards are taken only on Summoner's Rift.
 
     Args:
         details: The game's details.
@@ -410,6 +411,10 @@ def _end_of_game_exhibits(
         frozenset() if is_on_summoners_rift else SUMMONERS_RIFT_ONLY_EXHIBIT_NAMES
     )
     champion_by_id = {player.participant_id: player.champion for player in players}
+    participants_of_one_team_and_champion = Counter(
+        (as_whole_number(participant.get("teamId")), as_whole_number(participant.get("championId")))
+        for participant in participants
+    )
     exhibits: list[Exhibit] = []
     for participant in participants:
         participant_id = as_whole_number(participant.get("participantId"))
@@ -421,6 +426,7 @@ def _end_of_game_exhibits(
             or team_id is None
             or champion_id is None
             or (team_id, champion_id) not in stats_found_once
+            or participants_of_one_team_and_champion[(team_id, champion_id)] > 1
         ):
             continue
         stats_path, stats = stats_found_once[(team_id, champion_id)]
