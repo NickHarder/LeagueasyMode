@@ -25,6 +25,13 @@ RAW_SUMMONER_SPELL_PATTERN: Final = re.compile(
 SMITE_SPELL_ID: Final = "SummonerSmite"
 TELEPORT_SPELL_ID: Final = "SummonerTeleport"
 RENAMED_BASE_SPELL_IDS: Final = (SMITE_SPELL_ID, TELEPORT_SPELL_ID)
+# Flash has a second id: one of ARAM: Mayhem's augments renames it in play, and the game still
+# shows it as "Flash" (in 3 of the 38 recorded games of Mayhem, all on patch 16.21). It is named
+# by that one id and not by a pattern, so that no other spell an augment gives is taken for
+# Flash. What the augment does to its cooldown is in no file, so `base_spell_id` leaves it its
+# own id, and a mark of it starts no timer.
+FLASH_SPELL_ID: Final = "SummonerFlash"
+FLASH_SPELL_IDS: Final = frozenset({FLASH_SPELL_ID, "Augment_ARAM_FlashySpell"})
 # The game's raw name of a champion is this prefix and the champion's alias, or, for some
 # champions (Seraphine and Aatrox, in 10 of the 47 recorded games), "Character_<alias>_Name".
 RAW_CHAMPION_NAME_PREFIX: Final = "game_character_displayname_"
@@ -104,6 +111,15 @@ class SummonerSpell(RiotPayloadModel):
         """
         id_match = RAW_SUMMONER_SPELL_PATTERN.match(self.raw_display_name)
         return id_match.group("spell_id") if id_match else ""
+
+    def is_flash(self) -> bool:
+        """Return whether the spell is Flash, under either id the game gives it.
+
+        Returns:
+            True for Flash and for the Flash an augment renamed; False for any other spell, and
+            for one whose raw name holds no id.
+        """
+        return self.spell_id() in FLASH_SPELL_IDS
 
     def base_spell_id(self) -> str:
         """Return the id of the spell this one is, whatever the game renamed it to in play.
