@@ -344,6 +344,37 @@ def test_an_enemy_on_your_champion_listed_above_you_is_not_you() -> None:
     assert state.you.creep_score_per_minute == 6.0
 
 
+def test_a_riot_id_with_a_tag_and_no_game_name_still_finds_you() -> None:
+    # Only the bare placeholder is on every hidden line. A Riot ID that has a tag is on your own
+    # line alone and decides as any other does, here with an enemy on your champion listed above.
+    zed_on_chaos = 7
+    mirror = tuple(
+        dataclasses.replace(seed, champion_name="Zed") if place == 0 else seed
+        for place, seed in enumerate(DEFAULT_PLAYERS)
+    )
+    as_the_game_names = named_as_the_game_names(
+        all_game_data(600.0, players=mirror, active_player_index=zed_on_chaos)
+    )
+    assert isinstance(as_the_game_names, dict)
+    active_player = as_the_game_names["activePlayer"]
+    assert isinstance(active_player, dict)
+    tag_alone: dict[str, JsonValue] = {
+        "riotId": "#TAG",
+        "riotIdGameName": "",
+        "riotIdTagLine": "TAG",
+    }
+    payload: dict[str, JsonValue] = {
+        **as_the_game_names,
+        "activePlayer": {**active_player, **tag_alone},
+        "allPlayers": [
+            {**player, **tag_alone} if place == zed_on_chaos else player
+            for place, player in enumerate(players_of(as_the_game_names))
+        ],
+    }
+    assert who_is_you(payload) == [zed_on_chaos]
+    assert GameSnapshot.model_validate(payload).ally_team() == "CHAOS"
+
+
 def test_a_list_in_which_nobody_bears_your_riot_id_finds_you_by_summoner_name() -> None:
     as_the_game_names = named_as_the_game_names(all_game_data(600.0))
     assert isinstance(as_the_game_names, dict)

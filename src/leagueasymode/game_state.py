@@ -253,14 +253,14 @@ class ActivePlayer(RiotPayloadModel):
     def names_to_be_found_by(self) -> tuple[str, ...]:
         """Return the names that can tell this player's line of the scoreboard, the surest first.
 
-        A Riot ID is a game name, "#" and a tag. One without a game name, as the "#" the game gives
-        for a player it hides, is on every hidden line and tells nobody apart, so it is left out.
+        A Riot ID is a game name, "#" and a tag. One with neither, as the "#" the game gives for a
+        player it hides, is on every hidden line and tells nobody apart, so it is left out.
 
         Returns:
-            The Riot ID when it holds a game name, then the summoner name.
+            The Riot ID when it holds a game name or a tag, then the summoner name.
         """
-        has_game_name = bool(self.riot_id.partition("#")[0].strip())
-        return (self.riot_id, self.summoner_name) if has_game_name else (self.summoner_name,)
+        names_someone = bool(self.riot_id.replace(RIOT_ID_SEPARATOR, "").strip())
+        return (self.riot_id, self.summoner_name) if names_someone else (self.summoner_name,)
 
 
 # Summoner's Rift, and 0, the number of an answer that names no map.
@@ -423,9 +423,9 @@ class GameSnapshot(RiotPayloadModel):
         """Return whether a player of the scoreboard is the one on this machine.
 
         The game gives every player the name of their champion as their summoner name, the one on
-        this machine too, so an enemy on your champion has your summoner name. A Riot ID with a
-        game name is on your own line of the scoreboard alone, so it decides wherever a line bears
-        it; the summoner name decides only in an answer in which none does.
+        this machine too, so an enemy on your champion has your summoner name. A Riot ID that
+        names someone is on your own line of the scoreboard alone, so it decides wherever a line
+        bears it; the summoner name decides only in an answer in which none does.
 
         Args:
             player: A player of the scoreboard.
