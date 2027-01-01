@@ -82,6 +82,13 @@ POSITIONS: Final = frozenset(POSITIONS_BY_SEAT)
 # Smite in all 428 and no other seat in any; and the second seat killed the most jungle monsters
 # by 10:00 in 1,603 of 1,606 teams.
 SEATED_QUEUE_IDS: Final = frozenset({400, 420, 440, 480, 710})
+# ARAM: Mayhem is one mode under several queues, by the game's own list of queues (as
+# CommunityDragon publishes it, patch 16.24): its matchmade ones, a tournament's and custom
+# games'. Its "Classic-ish" variant, with an augment pool of its own, has two more and is a mode
+# of its own. Only 2400 and 2450 were seen in the owner's recorded games.
+ARAM_MAYHEM_QUEUE_IDS: Final = frozenset({2400, 2401, 2403, 2405, 2410, 3240, 3270})
+ARAM_MAYHEM_CLASSIC_ISH_QUEUE_IDS: Final = frozenset({2450, 3280})
+QUEUES_OF_ONE_MODE: Final = (ARAM_MAYHEM_QUEUE_IDS, ARAM_MAYHEM_CLASSIC_ISH_QUEUE_IDS)
 SMITE_SPELL_ID: Final = 11
 TEAM_ONE: Final = "ORDER"
 TEAM_TWO: Final = "CHAOS"
@@ -89,6 +96,22 @@ JUNGLE_POSITION: Final = "JUNGLE"
 TEN_MINUTES_MILLISECONDS: Final = 600_000
 
 logger = logging.getLogger(__name__)
+
+
+def queues_of_the_same_mode(queue_id: int) -> frozenset[int]:
+    """Return the queues whose games are of one mode with a queue's.
+
+    Args:
+        queue_id: The client's id of a queue.
+
+    Returns:
+        The queues of that mode, the queue itself among them; the queue alone when no other is
+        known to share its mode.
+    """
+    for queue_ids in QUEUES_OF_ONE_MODE:
+        if queue_id in queue_ids:
+            return queue_ids
+    return frozenset({queue_id})
 
 
 class LookupRules(BaseModel):
@@ -348,7 +371,7 @@ class GamePlayerRecord:
 
     champion_id: int
     record: PlayerRecord
-    # 0 when the client does not say, and for a custom game.
+    # 0 when the client does not say which.
     queue_id: int = 0
 
 

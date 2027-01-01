@@ -350,8 +350,8 @@ class PlayerCard(BaseModel):
     combat_stats: CombatStats | None = None
     # None until the League client has answered for this player.
     intel: PlayerIntel | None = None
-    # Off the Rift: their recent games in this game's queue. None on the Rift, until the client
-    # has answered, and in a custom game, whose queue every custom game shares.
+    # Off the Rift: their recent games in this game's mode. None on the Rift, until the client
+    # has answered, and in a game whose queue the client does not say.
     queue_record: QueueRecord | None = None
     # None while the engine does not follow the game's gold.
     gold: GoldEstimate | None = None

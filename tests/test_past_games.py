@@ -197,6 +197,13 @@ def test_a_game_that_teaches_nothing_of_the_rift_is_left_out(game: JsonValue) ->
     assert past_games_in(answers_with(game, timelines={7: game_timeline()})) == []
 
 
+@pytest.mark.parametrize("queue_id", [2401, 2403, 2405, 2410, 3240, 3270, 2450, 3280])
+def test_a_past_mayhem_of_any_of_its_queues_teaches_nothing_of_the_rift(queue_id: int) -> None:
+    # A past game is left out by its map, whichever of Mayhem's queues it was in.
+    game = past_game(7, queue_id=queue_id, map_id=12)
+    assert past_games_in(answers_with(game, timelines={7: game_timeline()})) == []
+
+
 def test_a_game_without_its_timeline_or_a_readable_one_is_left_out() -> None:
     assert past_games_in(answers_with(past_game(7), timelines={})) == []
     assert past_games_in(answers_with(past_game(7), timelines={7: {"frames": "none"}})) == []

@@ -35,7 +35,7 @@ from leagueasymode.inference.callouts import CalloutTracker
 from leagueasymode.inference.intel import player_intel, queue_record_of
 from leagueasymode.inference.rift_map import RIFT_MAP
 from leagueasymode.jungle_starts import FourMinuteSides, JungleStarts
-from leagueasymode.league_client import LeagueClient
+from leagueasymode.league_client import GAMEFLOW_SESSION_PATH, LeagueClient
 from leagueasymode.overlay_state import (
     OverlayState,
     PlayerCard,
@@ -43,7 +43,9 @@ from leagueasymode.overlay_state import (
     QueueRecord,
     RankedStanding,
 )
+from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH
 from leagueasymode.player_intel import (
+    MATCH_HISTORY_PATH_TEMPLATE,
     PLAYER_LOOKUP_PATH_PREFIXES,
     EarlyGame,
     GamePlayerRecord,
@@ -783,6 +785,76 @@ def test_a_queues_record_counts_the_games_of_that_queue_alone() -> None:
     assert (never_played.recent_game_count, never_played.streak) == (0, 0)
 
 
+# ARAM: Mayhem's other queues by the game's own list: three more matchmade ones, a tournament's
+# and two custom games'; and the two of its "Classic-ish" variant, a mode of its own.
+OTHER_MAYHEM_QUEUE_IDS: Final = (2401, 2403, 2405, 2410, 3240, 3270)
+CLASSIC_ISH_QUEUE_IDS: Final = (2450, 3280)
+
+
+@pytest.mark.parametrize("queue_id", OTHER_MAYHEM_QUEUE_IDS)
+def test_a_mayhem_of_any_of_its_queues_counts_the_games_of_all_of_them(queue_id: int) -> None:
+    # All 38 recorded Mayhem games are of queue 2400. In one of another queue every record read
+    # empty, because a past game counted only in the very queue of this game.
+    record = player_record(puuid_of(ZED), None, zed_aram_history(), {})
+    assert record is not None
+    assert queue_record_of(record, ZED_ID, queue_id) == ZED_MAYHEM_RECORD
+
+
+def test_a_mayhems_record_counts_past_games_in_its_other_queues() -> None:
+    history = match_history(
+        puuid_of(ZED),
+        [
+            aram_game(ZED_ID, is_win=True, queue_id=2401),
+            aram_game(AHRI_ID, is_win=False, queue_id=2410),
+            aram_game(ZED_ID, is_win=True, queue_id=3240),
+            aram_game(ZED_ID, is_win=True, queue_id=ARAM_QUEUE_ID),
+            aram_game(ZED_ID, is_win=True, queue_id=CLASSIC_ISH_QUEUE_IDS[0]),
+        ],
+    )
+    record = player_record(puuid_of(ZED), None, history, {})
+    assert record is not None
+    in_mayhem = queue_record_of(record, ZED_ID, ARAM_MAYHEM_QUEUE_ID)
+    assert (
+        in_mayhem.recent_game_count,
+        in_mayhem.recent_win_count,
+        in_mayhem.champion_game_count,
+    ) == (3, 2, 2)
+
+
+def test_classic_ish_mayhems_two_queues_share_a_record_of_their_own() -> None:
+    matchmade_queue_id, custom_queue_id = CLASSIC_ISH_QUEUE_IDS
+    history = match_history(
+        puuid_of(ZED),
+        [
+            aram_game(ZED_ID, is_win=True, queue_id=matchmade_queue_id),
+            aram_game(ZED_ID, is_win=False, queue_id=custom_queue_id),
+            aram_game(ZED_ID, is_win=True),
+        ],
+    )
+    record = player_record(puuid_of(ZED), None, history, {})
+    assert record is not None
+    for queue_id in CLASSIC_ISH_QUEUE_IDS:
+        in_classic_ish = queue_record_of(record, ZED_ID, queue_id)
+        assert (in_classic_ish.recent_game_count, in_classic_ish.recent_win_count) == (2, 1)
+    assert queue_record_of(record, ZED_ID, ARAM_MAYHEM_QUEUE_ID).recent_game_count == 1
+
+
+@pytest.mark.parametrize("queue_id", OTHER_MAYHEM_QUEUE_IDS)
+def test_off_the_rift_each_card_carries_the_record_in_this_games_mode(queue_id: int) -> None:
+    records = recorded_player_records(
+        {
+            GAMEFLOW_SESSION_PATH: gameflow_session(queue_id=queue_id),
+            CHAMPION_SUMMARY_PATH: champion_summary(),
+            MATCH_HISTORY_PATH_TEMPLATE.format(puuid=puuid_of(ZED)): zed_aram_history(),
+        }
+    )
+    state = compute_overlay_state(
+        all_game_data(600.0, map_number=12, game_mode="KIWI"), player_records=records
+    )
+    zed_card = next(card for card in state.players if card.champion_name == "Zed")
+    assert zed_card.queue_record == ZED_MAYHEM_RECORD
+
+
 async def test_off_the_rift_each_card_carries_the_record_in_this_games_queue() -> None:
     requested_paths: list[str] = []
     cache: dict[str, PlayerRecord] = {}
@@ -847,7 +919,7 @@ def test_off_the_rift_no_card_says_what_a_player_does_in_a_jungle_or_a_lane() ->
 
 
 async def test_a_game_of_no_known_queue_has_no_queue_record() -> None:
-    # A custom game's queue is 0, which every custom game shares, whatever its mode.
+    # A queue of 0 is no queue: the client did not say which the game is of.
     async with (
         serve(aram_client([], 0)) as client_url,
         aiohttp.ClientSession() as session,
