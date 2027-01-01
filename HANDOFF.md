@@ -3,14 +3,15 @@
 If you are picking this work up, human or model: read this file top to bottom first. The `handoff` skill
 refreshes it; it describes the current state.
 
-Last updated: 2026-12-27, on `claude/exciting-wozniak-a1u8l8`. The whole-project review and the work
-on it were merged into `main` on 2026-12-22 (`eeb66cb`, build 270). The second round followed that
-day (`5578086`, pull request 129, build 274, which the owner has installed): "Open with League",
+Last updated: 2027-01-01, on `claude/exciting-wozniak-a1u8l8` at `6d07c2b`. The whole-project review
+and the work on it were merged into `main` on 2026-12-22 (`eeb66cb`, build 270). The second round
+followed that day (`5578086`, pull request 129, build 274, which the owner has installed): "Open with League",
 older missed games asked for by number, what ARAM: Mayhem's recordings showed to be wrong, and the
 gold, experience and position estimates repaired on the sound games. On 2026-12-27 the owner chose
 to have the fights and the win chance trained instead of guessed (`ef42a36`, pull request 130, build
 276). The same day the owner asked for the app to train them itself after each game, and approved
-it; that is the change this file came with.
+it (`acdaa3c`, pull request 131, build 278). On 2027-01-01 six faults in how the game's answers
+are read were fixed and reviewed; the owner asked for their merge once the checks are green (item 1).
 
 ## Where things stand
 
@@ -22,7 +23,7 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 2443 tests (168 more in Chromium), secrets; about 3 minutes | `make gate`; `uv run pytest -m browser` (run 2026-12-27) |
+| Gate | Green: lint, 2539 tests (168 more in Chromium, run 2027-01-01), secrets; about 3 minutes | `make gate` (run 2027-01-01); `uv run pytest -m browser` |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
 | Real game data | 48 games in the recordings repository, the newest of 2026-12-27 (a Practice Tool game; the newest real one is of 2026-11-15): 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 3 Practice Tool; and 46 fetched games beside them. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
 | Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |
@@ -58,41 +59,51 @@ In `AGENTS.md`, this project's own included: every session reads that file.
 
 ## Open, for the owner
 
-1. **Say how macOS showed "Open with League"**, if it did: its notice, and the name in System
+1. **Look at what the six fixes of 2027-01-01 changed for a player; say what should read
+   otherwise** (`docs/log.md`). The roast's full case keeps its grey-screen lines and first shows
+   the lines on pings and, on the Rift, on no control wards; one can take the place of a later line
+   about the same teammate (three each at most). Its evidence names "enemy-missing pings" and
+   "all-in pings", new words, and files them under "the game's details", though they are from the
+   end-of-game stats. F and D on a Flash an augment renamed; no gold estimate while the items cannot
+   be priced. That build's first start reads every saved game again, about 4 minutes, and retrains.
+2. **Say how macOS showed "Open with League"**, if it did: its notice, and the name in System
    Settings, Login Items. It works: on 2026-12-27 it opened the app by itself with the real client.
-2. **Say whether players may be looked up again each game.** A rank and a record stood still from
+3. **Say whether players may be looked up again each game.** A rank and a record stood still from
    the first game after the app started. Asking again departs from two approved plans (phase 3,
    decision 3; phase 9, decision 2), left as they are; `3be4884` undoes it. About 70 requests a game,
    as settled below; 40 from a client that refuses, about 90 from one that answers the second time.
-3. **Play a real game with the app.** The only one recorded since the repairs is a Practice Tool game
+4. **Play a real game with the app.** The only one recorded since the repairs is a Practice Tool game
    of 3:19 (build 274, 2026-12-27, sound); the newest real one recorded live is of 2026-11-15.
-4. **Say whose games are fetched.** Whoever is signed in to the League client counts as the player,
+5. **Say whose games are fetched.** Whoever is signed in to the League client counts as the player,
    so a second account's games since the first recording go too, and a guest's, now with those the
    recordings name for them.
-5. **Who may build an update** (M1, S7, M2 in the review): sign it with a key held off GitHub, or
+6. **Who may build an update** (M1, S7, M2 in the review): sign it with a key held off GitHub, or
    leave it; and whether a build that does not start should be rolled back.
-6. **Say which mode is the main one.** ARAM: Mayhem is taken as such (38 of 48 games). The Rift's
+7. **Say which mode is the main one.** ARAM: Mayhem is taken as such (38 of 48 games). The Rift's
    thresholds wait for about 20 recorded Rift games.
-7. **Say whether Tab shows the details** or only Option does (reading Tab may need Input
+8. **Say whether Tab shows the details** or only Option does (reading Tab may need Input
    Monitoring), and whether the shaded HUD regions in Edit layout sit on League's HUD.
-8. **Roasts**: go on with them, or freeze them until the core use case is settled?
-9. **Documents waiting for approval** (`make docs-status`): the references on the engine,
+9. **Roasts**: go on with them, or freeze them until the core use case is settled?
+10. **Documents waiting for approval** (`make docs-status`): the references on the engine,
    recordings and the macOS app, the executors, the review, all drafts. Two approved plans say what
    the sound recordings overtook: phase 9 reads a jungler's start at 2:00 (now 1:00), the overlay
    layout marks ARAM's inhibitors "~" until a game confirms their 4:10 (32 of 32 do).
-10. **Branch rules**: "Allow auto-merge" and a rule on `main` requiring CI's checks. A rule that
+11. **Branch rules**: "Allow auto-merge" and a rule on `main` requiring CI's checks. A rule that
    names `pip-audit` must now name `dependency-audit / pip-audit`.
-11. **Compare Riot's root certificate** once with Riot's own `riotgames.pem` (fingerprint in
+12. **Compare Riot's root certificate** once with Riot's own `riotgames.pem` (fingerprint in
    `src/leagueasymode/riot_tls.py`).
-12. **Three choices on ARAM: Mayhem.** Turn "Records in this mode" on by default (355 of 357 players
+13. **Three choices on ARAM: Mayhem.** Turn "Records in this mode" on by default (355 of 357 players
    have such games to show, against 172 of 380 with Rift games). Replace "Item gold", a coin flip
    there, by a lead worked out from kills and assists (right in 567 of 714 minutes). Start an enemy's
-   snowball timer by itself when it hits, which the rule under "Settled" on marks asks for.
-13. **Three choices on the Rift.** "Vi went back · returns ~0:24" is wrong for enemies: in 26 of 28
-   cases they were out on the map when their new item showed. Say "seen with new items", or drop it?
-   Hide the camp timers with the jungle path they are read from? Drop the callout of where a jungler
-   is at 4:00, which foretells the next game worse than always naming one half (38% against 44%)?
-14. **A win chance for ARAM: Mayhem**, trained on its own games and behind "Show experimental
+   snowball timer by itself when it hits, which the rule under "Settled" on marks asks for. A
+   fourth: time a Flash an augment renamed by Flash's own cooldown, or leave its mark refused? ("Item
+   gold" leans to your team by 921 gold there: an enemy's items show as your team last saw them.)
+14. **Three choices on the Rift.** "Vi went back · returns ~0:24" is wrong for enemies: in 26 of 28
+   cases they were out on the map when their new item showed, and 15 of 148 such trips were shopping
+   while dead. Say "seen with new items", or drop it? Hide the camp timers with the jungle path they
+   are read from? Drop the callout of where a jungler is at 4:00, which foretells the next game
+   worse than always naming one half (38% against 44%)?
+15. **A win chance for ARAM: Mayhem**, trained on its own games and behind "Show experimental
     estimates" as the Rift's is: offered on 2026-12-27 and not answered.
 
 ## Where everything is
@@ -197,7 +208,11 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
 - On a Mac, not yet seen: that the engine stops when the app is killed, and that two engines never
   write one recording (both tested on Linux only); that League keeps the keyboard after an update or
   an alert; the notes shown above League in borderless; a strict `anonymize` of a raw recording.
-- Two enemies on one champion in one team share a callout; no recorded game has them.
+- Two enemies on one champion in one team share a callout, and take nothing from the end-of-game
+  stats in the roast's full case; with one champion on both teams the kill feed names both alike, so
+  a kill there goes to whoever the scoreboard lists first. No recorded game has either.
+- A spell one of ARAM: Mayhem's augments gives an enemy cannot be timed (no file has its cooldown):
+  its mark is refused, a Flash the augment renamed included.
 - Two engines at once (`leagueasymode record` beside the app) each record the game, and it is counted
   twice. A lock against that could cost a game and was taken out (`docs/log.md`, 2026-12-22).
 - A strip in a small window (1280 x 692) leaves out some "last seen" lines to stay off the minimap;

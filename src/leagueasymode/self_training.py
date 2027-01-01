@@ -42,8 +42,9 @@ from leagueasymode.refit import (
 )
 
 # To raise whenever `lessons.py` or what it calls reads a recording otherwise: the recordings are
-# then read again, and the lines an older build kept passed over.
-LESSONS_VERSION: Final = 1
+# then read again, and the lines an older build kept passed over. 2: a game first recorded on its
+# loading screen teaches its first minute from its first answer that names the players.
+LESSONS_VERSION: Final = 2
 # How long after one look for new recordings the next one comes.
 TRAINING_LOOK_SECONDS: Final = 60.0
 FEATURE_NAMES: Final = tuple(field.name for field in dataclasses.fields(WinFeatures))
@@ -69,7 +70,7 @@ class KeptLesson(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    version: Literal[1] = LESSONS_VERSION
+    version: Literal[2] = LESSONS_VERSION
     recording_name: str
     own_key: GameKey | None
     is_left_out: bool

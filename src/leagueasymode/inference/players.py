@@ -90,7 +90,8 @@ def player_cards(
             unknown.
         player_records: Each player's record from the League client, for their intel; None
             while unknown.
-        gold_estimates: Each player's gold, by key; None while the game's gold is not followed.
+        gold_estimates: Each player's gold, by key; None while the game's gold is not followed
+            or the items cannot be priced.
         level_estimates: Each player's experience, by key; None while it is not followed.
         last_backs: Each player's last trip to base, by key; None while trips are not followed.
         position_clues: Each player's clues to where they are, oldest first, by key; None while
@@ -224,7 +225,7 @@ def _next_item(
         item_catalog: The patch's items; None while unknown.
         patch_stats: The patch's stats, for the champion's classes; None while unknown.
         player_records: Each player's record; None while unknown.
-        gold: Their gold; None while it is not followed.
+        gold: Their gold; None while it is not followed or the items cannot be priced.
         gold_rules: The gold numbers it follows.
         rules: The build path's weights.
 
@@ -379,7 +380,7 @@ def _intel(
 def _queue_record(
     player: ScoreboardPlayer, player_records: PlayerRecords | None, rules: IntelRules
 ) -> QueueRecord | None:
-    """Return a player's recent games in this game's queue, matched as their intel is.
+    """Return a player's recent games in this game's mode, matched as their intel is.
 
     Args:
         player: The player.

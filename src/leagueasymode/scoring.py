@@ -82,7 +82,13 @@ from leagueasymode.inference.contests import ContestedObjective, objective_conte
 from leagueasymode.inference.experience import ExperienceTracker
 from leagueasymode.inference.fights import FIGHT_RULES, FightRules, fighter_of, strength_log_ratio
 from leagueasymode.inference.fitting import logistic
-from leagueasymode.inference.gold import GoldTracker, PlayerKey, player_key, team_gold_of
+from leagueasymode.inference.gold import (
+    GoldTracker,
+    PlayerKey,
+    can_price_the_items,
+    player_key,
+    team_gold_of,
+)
 from leagueasymode.inference.jungle_path import JunglePathTracker
 from leagueasymode.inference.objectives import (
     buff_timers,
@@ -329,7 +335,8 @@ class RecordedGame:
     minute_snapshots: tuple[GameSnapshot, ...]
     # The League client's latest answer for each path it was asked.
     client_resources: Mapping[str, JsonValue]
-    # The gold tracker's estimates at the first answer of each minute of game time, by minute.
+    # The gold tracker's estimates at the first answer of each minute of game time, by minute;
+    # none for a minute whose items could not be priced, as the engine shows none then.
     minute_gold_estimates: Mapping[int, Mapping[PlayerKey, GoldEstimate]]
     # The experience tracker's, the same way.
     minute_level_estimates: Mapping[int, Mapping[PlayerKey, LevelEstimate]]
@@ -430,6 +437,23 @@ class TimelineFight:
     victim_ids: tuple[int, ...]
 
 
+def _item_catalog_in(client_resources: Mapping[str, JsonValue]) -> ItemCatalog | None:
+    """Return the patch's items a recording holds.
+
+    Args:
+        client_resources: The client's answers the recording holds, by path.
+
+    Returns:
+        The catalog; None when the recording has no item list, or, as the engine has it, one in
+        which no item could be read.
+    """
+    items_payload = client_resources.get(ITEMS_PATH)
+    if not items_payload:
+        return None
+    catalog = ItemCatalog.from_client_items(items_payload)
+    return catalog if catalog.items_by_id else None
+
+
 def read_recorded_game(
     recording_path: Path,
     tuning: Tuning = DEFAULT_TUNING,
@@ -437,6 +461,10 @@ def read_recorded_game(
     must_give_way: Callable[[], bool] = never_gives_way,
 ) -> RecordedGame:
     """Read what the harness needs from a recording, running the trackers through it.
+
+    The recording's item list prices the game from its first answer, whenever the client gave it;
+    live, the engine shows no gold until the list has come. Without a list that can be read, a
+    minute in which someone holds an item keeps no gold estimate, as the engine shows none.
 
     Args:
         recording_path: The recording.
@@ -457,8 +485,7 @@ def read_recorded_game(
         if isinstance(record, ClientResource)
     }
     player_records = recorded_player_records(client_resources, tuning.lookups)
-    items_payload = client_resources.get(ITEMS_PATH)
-    item_catalog = ItemCatalog.from_client_items(items_payload) if items_payload else None
+    item_catalog = _item_catalog_in(client_resources)
     gold_tracker = GoldTracker(rules=tuning.gold, swiftplay_rules=tuning.swiftplay_gold)
     experience_tracker = ExperienceTracker(
         rules=tuning.experience, swiftplay_rules=tuning.swiftplay_experience
@@ -504,8 +531,14 @@ def read_recorded_game(
         is_minute_start = game_time_seconds - game_minute * SECONDS_PER_MINUTE <= (
             FRAME_ALIGNMENT_SECONDS
         )
-        if is_minute_start and game_minute not in gold_estimates_by_minute:
-            gold_estimates_by_minute[game_minute] = gold_estimates
+        # The loading screen's answer names nobody, so it does not say which side is yours: a
+        # minute starts with the first answer that has players.
+        if is_minute_start and snapshot.players and game_minute not in level_estimates_by_minute:
+            # As the engine shows no gold it cannot price, none is kept here to be scored, drawn
+            # or taught; the tracker above follows every answer all the same.
+            is_gold_priced = can_price_the_items(snapshot, item_catalog)
+            if is_gold_priced:
+                gold_estimates_by_minute[game_minute] = gold_estimates
             level_estimates_by_minute[game_minute] = level_estimates
             position_estimates_by_minute[game_minute] = _position_estimates(
                 snapshot, position_clues, sightings, player_records, tuning.positions
@@ -513,7 +546,7 @@ def read_recorded_game(
             jungle_camps_by_minute[game_minute] = jungle_tracker.last_clears()
             win_features_by_minute[game_minute] = win_features(
                 snapshot,
-                team_gold=team_gold_of(snapshot, gold_estimates),
+                team_gold=team_gold_of(snapshot, gold_estimates) if is_gold_priced else None,
                 team_item_gold=None,
                 dragon=dragon_timer(snapshot, tuning.dragon),
                 buffs=buff_timers(snapshot),
@@ -886,8 +919,7 @@ def score_next_items(game: RecordedGame, patch_stats: PatchStats | None) -> Esti
         timeline, the game's details, the item catalog, or a purchase to score.
     """
     timeline = _game_timeline(game)
-    items_payload = game.client_resources.get(ITEMS_PATH)
-    item_catalog = ItemCatalog.from_client_items(items_payload) if items_payload else None
+    item_catalog = _item_catalog_in(game.client_resources)
     if timeline is None or item_catalog is None:
         return None
     scored_pairs = list(_next_item_pairs(game, timeline, item_catalog, patch_stats))

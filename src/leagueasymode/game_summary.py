@@ -111,8 +111,8 @@ class GameSummary(BaseModel):
     duration_seconds: float
     # Your team's chance at the start of each minute.
     win_chance: list[SummaryPoint]
-    # Your team's gold lead each minute: the overlay's estimate, and the timeline's truth (empty
-    # without a timeline).
+    # Your team's gold lead each minute: the overlay's estimate (no point for a minute whose items
+    # could not be priced), and the timeline's truth (empty without a timeline).
     gold_lead_estimated: list[SummaryPoint]
     gold_lead_true: list[SummaryPoint]
     moments: list[SummaryMoment]
@@ -153,9 +153,12 @@ def game_summary(
             last_snapshot.game_data.game_time_seconds if last_snapshot is not None else 0.0
         ),
         win_chance=win_series,
+        # A minute whose items could not be priced has no gold estimate, and is left out: its
+        # lead of 0 would be drawn as an even game.
         gold_lead_estimated=[
             SummaryPoint(minute=minute, value=round(features.gold_lead))
             for minute, features in features_by_minute
+            if minute in game.minute_gold_estimates
         ],
         gold_lead_true=[
             SummaryPoint(minute=minute, value=lead)

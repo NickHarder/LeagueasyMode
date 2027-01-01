@@ -112,8 +112,9 @@ export interface PlayerIntel {
 }
 
 /**
- * What a player's recent games in this game's queue say, off the Rift: in an ARAM: Mayhem, those in
- * ARAM: Mayhem and no other. Counted as `PlayerIntel` counts their games on the Rift.
+ * What a player's recent games in this game's mode say, off the Rift: in an ARAM: Mayhem, those in
+ * ARAM: Mayhem, whichever of its queues, and no other. Counted as `PlayerIntel` counts their games
+ * on the Rift.
  */
 export interface QueueRecord {
   readonly recent_game_count: number;
@@ -223,7 +224,7 @@ export interface PlayerCard {
   readonly finished_item_names: readonly string[];
   readonly combat_stats: CombatStats | null;
   readonly intel: PlayerIntel | null;
-  /** Off the Rift: their recent games in this game's queue; null on it, or while not known. */
+  /** Off the Rift: their recent games in this game's mode; null on it, or while not known. */
   readonly queue_record: QueueRecord | null;
   readonly gold: GoldEstimate | null;
   readonly level_estimate: LevelEstimate | null;
@@ -679,7 +680,7 @@ export function isPlayerIntel(value: unknown): value is PlayerIntel {
   );
 }
 
-/** Return whether a value is a player's record in this game's queue as the engine sends it. */
+/** Return whether a value is a player's record in this game's mode as the engine sends it. */
 export function isQueueRecord(value: unknown): value is QueueRecord {
   return (
     isRecord(value) &&

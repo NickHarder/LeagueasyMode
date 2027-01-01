@@ -1233,7 +1233,7 @@ function learnedUltimatesText(cards) {
 }
 /**
  * Return a player's row in the overview. With `isQueueRecordShown`, the record, the games on the
- * champion and the tags are of this game's queue, for a player whose record there is known.
+ * champion and the tags are of this game's mode, for a player whose record there is known.
  */
 function overviewRowElement(card, isQueueRecordShown) {
     const row = document.createElement("div");

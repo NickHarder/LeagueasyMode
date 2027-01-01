@@ -4,6 +4,108 @@ What changed in this project and why, newest first. A commit shows the differenc
 gives the reason. The `handoff` skill adds to it at every checkpoint, and the `write-okf-concept`
 skill has the format.
 
+## 2027-01-01
+
+- Eight ways the game's or the client's answers might be read wrongly were looked into against the
+  48 recorded games before anything was changed. Three were no fault: a player keeps one identity
+  through another champion's form and a scoreboard in another order (99,313 answers), a feed that
+  starts over is put back whole, and levels above 18, which a player passes in 8 recorded games, are
+  read and shown. Guard tests pin all three (`tests/test_player_forms.py`,
+  `tests/test_kept_feed.py`, `tests/test_levels_above_18.py`); the guard of the widgets' level text
+  needs a browser and is not written. The other five were faults, narrower than feared, and looking
+  into the first of the three turned up a sixth; each is fixed test first. The owner asked for them
+  to be merged once they were reviewed and the checks green; what a player reads differently is in
+  the entries below and in `HANDOFF.md`, item 1, for the owner to look at in the build.
+- The six fixes were then read by five reviewers, each from one angle, and each of their 19 findings
+  by a second reader who tried to refute it. All 19 were confirmed. None was a wrong behaviour on a
+  recorded game; one was wrong on an input no recording holds, two participants of one team and
+  champion in a game's details. Four changed code, test first: scoring a recording follows the
+  engine's rule on gold that cannot be priced, and the post-game chart draws no estimated lead for
+  such a minute; a Riot ID that is only the placeholder tells nobody apart; two participants of one
+  team and champion take nothing from the end-of-game stats; the evidence list names the two kinds
+  of ping apart. The rest were statements that said too little, and comments the fixes had left
+  behind: "queue" where a record is of the mode, when a card's gold is absent, and why the gold
+  tracker is still fed. Two more readers then went over those changes: nothing was wrong on a
+  recorded game or a likely answer. Taken in from them: a Riot ID with a tag and no game name still
+  finds you, tests for a minute's start and for the carry line in a full case, and wording that
+  said too much. The entries below are written with those corrections; the commit messages of the
+  fixes are as they were.
+- A game first recorded on its loading screen (4 of 48) was scored from that answer, which names
+  nobody: minute 0 read as the blue side with nobody alive, so its post-game win chance started at
+  46.5% whatever the side, and a game on the red side would have taught the training one sample with
+  the wrong side. A minute now starts with its first answer that names the players. The recorder
+  took the champions whose details it records from the session's two teams, which left players out
+  in 10 of 45 recorded games; it reads the session's picks too, which named all ten in every one.
+- What a recording teaches changed with that for one of the owner's 94 saved games, a Rift game of
+  27 minutes, and for no other. So the kept lessons' version is raised (`LESSONS_VERSION` 2): the
+  first start of a build with this change passes over the lines an older build kept, reads every
+  saved game once more, which took about 4 minutes for 94 games, and trains on what it reads.
+- Without the patch's item catalog the gold read thousands short and was still called exact: the
+  scoreboard's price of an item is what combining its parts costs, 29% of what the inventories of
+  the 48 recorded games were worth. No estimate of gold is shown then once any player holds an
+  item: no card's gold or unspent gold and no "Gold" lead (the You panel's gold in hand is the
+  game's own figure and stays); with the experimental estimates on, the win chance takes no gold
+  lead and the "behind but winnable" call is not said until the catalog comes. The tracker
+  is still fed every answer, so that what is earned and spent meanwhile is not lost. Scoring a
+  recording follows the same rule: a minute whose items cannot be priced keeps no gold to be scored,
+  drawn or taught, and an item list in which no item can be read is no catalog. The post-game page
+  then draws its "Gold lead" over the minutes that could be priced, or an empty chart when none
+  could and the game has no timeline; whether to hide it then is the owner's to say. A recording's
+  list still prices it from its first answer, whenever the client gave it. Every recorded game had
+  its catalog, so none showed it, and none of the 94 saved games teaches otherwise for it.
+- "Records in this mode" counted a past game only in the very queue of this game. ARAM: Mayhem has
+  seven queues (2400, 2401, 2403, 2405, 2410, and 3240 and 3270 for custom games, by the game's own
+  list of queues) and its "Classic-ish" variant two (2450 and 3280). A past game now counts when its
+  queue is of one mode with this game's; Classic-ish is a mode of its own. All 38 recorded Mayhems
+  are of queue 2400. Two comments said a custom game's queue is 0; the client gives it a queue of
+  its own, and 0 when it does not say.
+- A Flash that one of Mayhem's augments renames in play is still the enemy's Flash for a mark. The
+  game keeps showing it as "Flash" under another id (`Augment_ARAM_FlashySpell`: on some player in 3
+  of the 38 recorded Mayhems, all on patch 16.21, and on an enemy in 1). The mark code knew one id,
+  so with the snowball first and that Flash second the buttons swapped, F started the snowball's
+  timer with "has no Mark", and D was refused. F and D now keep naming the same two spells. The
+  renamed Flash still starts no timer, like every spell an augment gives: no file has its cooldown,
+  and whether to time it by Flash's own is the owner's to say.
+- An enemy on the champion you play is no longer taken for you. The game gives every player their
+  champion's name as their summoner name, the player on this machine too, and that name was
+  accepted, so such an enemy was "you" as well and shown with your exact gold. The active player's
+  Riot ID now decides wherever a line of the scoreboard bears it, which is one line in all 99,313
+  recorded answers; no recorded game has such a pair. In such a game that enemy's line also showed
+  your exact health, armor and the rest and now shows an estimate, so "Fight now", the "Gold" lead
+  and the experimental win chance are right where they were wrong; and with that enemy listed above
+  you, the You panel read their line of the scoreboard and now reads yours. A Riot ID with neither
+  a game name nor a tag, as the "#" the game gives for a player it hides, tells nobody apart, so
+  the summoner name decides then; no recorded answer gives one for the player on this machine. The
+  kill feed still names both alike, so a kill there goes to whoever is listed first.
+- The full post-game case keeps what only the end-of-game stats hold. It asked the game's details
+  for the time each player spent dead, their enemy-missing and all-in pings and the control wards
+  they placed; no recorded details hold any of the four, and the end-of-game stats of all 44
+  recorded games that have them hold all four for all 440 players. So the grey-screen lines showed
+  only for the seconds the quick case stood, and the ping and control-ward lines never showed. The
+  full case now takes from the same recording's stats what the details lack: only when both name the
+  same game, each participant by team and champion (one found twice or not at all gets nothing;
+  two participants of one team and champion get nothing either), each exhibit citing its path in
+  the stats, and control wards on Summoner's Rift alone. Over those 44 games the team case at the
+  default spice reads differently in 39 and the roast card's first lines in 14; lines gained, by
+  games: the player's own grey screen 31, a teammate's 8, no control wards 4 (all on the Rift),
+  question-mark pings 3, all-in pings 2. No wording changed. A teammate is named in at most three
+  lines of a team's case and the templates are tried in their order, so a line gained can take the
+  place of a later one about the same teammate, which then goes to the next teammate it fits: in 2
+  of the 44 games the short-lives line names another teammate, and in one of them the
+  low-kill-participation line too, at every spice. Where no other teammate fits, that line is
+  gone; in the recorded games one always did (`tests/test_roast_case.py` and
+  `tests/test_roast_last_game.py` pin which gives way). The carry-impossibility line needs
+  every teammate's time dead, so a full case can now write it; none of the 44 does. The evidence
+  list names the two kinds of ping apart ("enemy-missing pings", "all-in pings"); it still says
+  each of these entries is from "the game's details", which is the owner's to reword. A fetched
+  game has no such stats and is as it was. Counted over the anonymized copies with the working
+  copy's own reader; not attested.
+- Known since, and left as they are for the owner: "Item gold" is not a true sum for the enemies,
+  whose inventory the scoreboard shows as your team last saw it. Against the timeline's spent gold
+  it leans to your team by 921 gold on average over 714 minutes of ARAM: Mayhem, by 1,263 on the
+  three standard Rift games and by 1,158 on the two of Swiftplay. And 15 of 148 enemy trips to base
+  read in the five Rift games were shopping while dead, seen more than 0:30 after the respawn.
+
 ## 2026-12-27
 
 - The models train by themselves, which the owner asked for: `leagueasymode run` learns from each

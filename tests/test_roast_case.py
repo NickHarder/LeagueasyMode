@@ -10,6 +10,7 @@ from leagueasymode.roast.case import (
     build_case,
     exhibit_letter,
 )
+from leagueasymode.roast.exhibits import Exhibit, ExhibitLedger, ExhibitSource
 from leagueasymode.roast.rules import RoastRules
 from leagueasymode.roast.safety import floor_problems
 from leagueasymode.roast.targets import Target, parse_target
@@ -150,3 +151,78 @@ def test_exhibits_are_lettered_in_order_from_the_verdict() -> None:
     ]
     assert case.exhibits[0].exhibit.key == case.verdict.exhibit_keys[0]
     assert exhibit_letter(26) == "AA"
+
+
+LEE_SIN_ID: Final = 2
+GAREN_ID: Final = 1
+
+
+def stats_exhibit(name: str, participant_id: int, value: int, display: str, unit: str) -> Exhibit:
+    """An exhibit of one player, as the game's end stats give it."""
+    return Exhibit(
+        key=f"{name}/p{participant_id}",
+        label=f"Participant {participant_id}'s {name}",
+        value=value,
+        display=display,
+        unit=unit,
+        source=ExhibitSource(
+            kind="game", path=f"teams[0].players[{participant_id - 1}].stats.{name}"
+        ),
+        participant_id=participant_id,
+    )
+
+
+def lines_of_the_team_case(more_exhibits: list[Exhibit], *, spice: int = 1) -> list[str]:
+    """The lines of the team's case on the built game, with more exhibits in its ledger."""
+    ledger = built_ledger()
+    case = build_case(
+        built_players(),
+        ExhibitLedger(
+            game_id=ledger.game_id,
+            exhibits={**ledger.exhibits, **{exhibit.key: exhibit for exhibit in more_exhibits}},
+        ),
+        DEFENDANT_ID,
+        remade=False,
+        options=CaseOptions(target="team", spice=spice),
+        rules=RoastRules(),
+    )
+    return [line.text for line in case.lines]
+
+
+def test_a_teammate_with_three_lines_gives_their_later_line_to_the_next_teammate() -> None:
+    # Lee Sin died 9 times and Garen 6; both had a short longest life.
+    short_lives = [
+        stats_exhibit("longest_alive", LEE_SIN_ID, 200, "3:20", "alive"),
+        stats_exhibit("longest_alive", GAREN_ID, 300, "5:00", "alive"),
+    ]
+    assert lines_of_the_team_case(short_lives)[-2:] == [
+        "Lee Sin died 9 times, rough game",
+        "Lee Sin's longest life was 3:20",
+    ]
+    # A teammate is named in at most three lines of a team's case, and the templates are tried in
+    # their order. So a line that comes in ahead, here the time Lee Sin spent dead, takes the
+    # place of a later one about them, which goes to the next teammate it fits.
+    time_dead = stats_exhibit("time_dead", LEE_SIN_ID, 300, "5:00", "dead")
+    assert lines_of_the_team_case([*short_lives, time_dead])[-3:] == [
+        "Lee Sin died 9 times, rough game",
+        "Lee Sin spent 5:00 dead",
+        "Garen's longest life was 5:00",
+    ]
+
+
+@pytest.mark.parametrize("spice_level", [1, 2, 3, 4])
+def test_the_carry_index_writes_its_line_in_a_game_the_team_lost(spice_level: int) -> None:
+    # The index needs the teammates' time dead, which a full case has once it reads the game's
+    # end stats: from then on this line can show in one.
+    carry_index = Exhibit(
+        key=f"carry_impossibility_index/p{DEFENDANT_ID}",
+        label="Ahri's Carry Impossibility Index",
+        value=61,
+        display="61",
+        unit="points",
+        source=ExhibitSource(kind="computation", formula="made up by this overlay"),
+        participant_id=DEFENDANT_ID,
+    )
+    carry_line = "carry impossibility 61. not even faker carries this"
+    assert carry_line not in lines_of_the_team_case([], spice=spice_level)
+    assert carry_line in lines_of_the_team_case([carry_index], spice=spice_level)

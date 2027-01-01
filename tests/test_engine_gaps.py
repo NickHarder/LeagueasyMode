@@ -527,3 +527,27 @@ async def test_a_game_first_seen_on_its_loading_screen_is_new_once() -> None:
         await engine._take_one_answer()
         assert engine._trackers is new_games_trackers
     assert engine.current_state.game_time_seconds == 1.0
+
+
+async def test_the_overlay_reads_a_game_alike_whether_or_not_its_loading_screen_answered() -> None:
+    # Four of the owner's 48 recorded games begin with the loading screen's answer, which names
+    # nobody. From the second answer with players on, the overlay shows the same with it and
+    # without: the side, the cards and the trackers do not start from the empty answer.
+    async def states_of(answers: list[JsonValue | None]) -> list[dict[str, object]]:
+        engine = await engine_on(ScriptedGame(list(answers)))
+        states = []
+        for _ in answers[1:]:
+            await engine._take_one_answer()
+            states.append(engine.current_state.model_dump(mode="json"))
+        return states
+
+    zed_on_the_red_side = 7
+    game: list[JsonValue | None] = [
+        all_game_data(seconds, [game_start_event()], active_player_index=zed_on_the_red_side)
+        for seconds in (0.03, 0.5, 1.0, 60.0, 240.0, 241.0, 600.0)
+    ]
+    loading_screen = loading_screen_answer(map_number=11, game_mode="CLASSIC")
+    from_the_loading_screen = await states_of([loading_screen, *game])
+    from_the_first_players = await states_of(game)
+    assert from_the_loading_screen[-1]["you"] is not None
+    assert from_the_loading_screen[1:] == from_the_first_players

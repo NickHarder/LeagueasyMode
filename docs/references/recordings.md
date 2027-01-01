@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-27T21:59:19Z }
+generated: { by: claude-code/cloud, at: 2027-01-01T18:47:40Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -88,7 +88,8 @@ the last answer before it against the team that lost fewer, by its Brier score; 
 team's takes of Dragon, the Elder or Baron, the chance of a contest given 20 seconds before
 against whether the other team fought there (a kill with one of theirs in it within 3000 units,
 from 30 seconds before to 10 after), by its Brier score; and the win chance at the start of each
-minute
+minute (its first answer that names the players: the loading screen's names nobody, and so not
+which side is yours)
 against the result the game's details record, by its Brier score (0.25 for a coin flip every
 minute, lower is better). It reads each player on the champion they play, whatever form the
 scoreboard shows them in, as the engine does.[^scoring]
@@ -130,7 +131,11 @@ Then it trains on every line, and the engine uses the numbers from the next game
 changed are kept in `model-weights.json`, as `fit --write` keeps them. Nothing is read or trained
 while a game is on: a game that starts, or a stop, ends the work at once, and it is done again
 later. Reading a recording takes some seconds, so the first round, over all of them, takes some
-minutes. A recording that cannot be read is tried again at the next start. The status page's
+minutes. A recording that cannot be read is tried again at the next start. A line kept by a build
+that read recordings otherwise is passed over and its recording read again (`LESSONS_VERSION`; 2
+since 2027-01-01, when a game first recorded on its loading screen began to teach its first minute
+from its first answer that names the players), so the first start of such a build reads every
+saved game once more. The status page's
 "Models" says which numbers are in use and why. Nothing of this leaves the Mac.[^self-training]
 
 A new number is used only when it did better than the built-in one on 20 new games or more. For the
@@ -226,7 +231,9 @@ recordings.[^writer]
   or `LEAGUEASYMODE_LEAGUE_CLIENT_LOCKFILE`) or, failing that, the arguments of its `LeagueClientUx`
   process.[^league-client] At the start of a game: the gameflow session (which holds the game's id),
   the game version, and the patch's items, champion summary, summoner spells, runes and rune styles,
-  then each champion in the game, then each player's ranked stats and last 20 games, and the
+  then each champion in the game (the scoreboard's, and those the session's two teams and its
+  picks name: the loading screen's answer has no players, and the session's teams left players out
+  in 10 of 45 recorded games), then each player's ranked stats and last 20 games, and the
   timelines of each player's newest five games and, for a likely jungler, of up to five of their
   recent jungle games, one request at a time (`LEAGUEASYMODE_PLAYER_LOOKUP_PAUSE_SECONDS` apart);
   while `leagueasymode run` also shows the overlay, the engine and the recorder share those

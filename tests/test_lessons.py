@@ -3,6 +3,7 @@
 import dataclasses
 import datetime
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -68,6 +69,21 @@ def test_a_game_against_bots_teaches_nothing(tmp_path: Path) -> None:
 
 def test_a_mode_with_rules_of_its_own_teaches_only_its_fights(tmp_path: Path) -> None:
     lesson = lesson_from(recording_with_a_fight(tmp_path, queue_id=900))  # URF, on the Rift
+    assert len(lesson.fights) == 1
+    assert lesson.own_rift_game is None
+
+
+# ARAM: Mayhem's queues and its "Classic-ish" variant's, by the game's own list of queues.
+EVERY_MAYHEM_QUEUE_ID: Final = (2400, 2401, 2403, 2405, 2410, 3240, 3270, 2450, 3280)
+
+
+@pytest.mark.parametrize("queue_id", EVERY_MAYHEM_QUEUE_ID)
+def test_a_mayhem_of_any_of_its_queues_teaches_its_fights_and_not_the_win_chance(
+    tmp_path: Path, queue_id: int
+) -> None:
+    # A guard, which passed before: no queue of Mayhem's needs naming. None is among the queues
+    # that teach the win chance or the bots' queues, and their map gives no win samples either.
+    lesson = lesson_from(recording_with_a_fight(tmp_path, queue_id=queue_id, map_number=12))
     assert len(lesson.fights) == 1
     assert lesson.own_rift_game is None
 

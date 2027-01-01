@@ -41,6 +41,7 @@ from leagueasymode.refit import (
 )
 from leagueasymode.scoring import RecordedGame, read_recorded_game
 from leagueasymode.self_training import (
+    LESSONS_VERSION,
     KeptLesson,
     SelfTrainer,
     TrainingFiles,
@@ -242,6 +243,25 @@ async def test_each_recording_is_read_once_over_two_starts(tmp_path: Path) -> No
     assert len(recordings.used) == 2
 
 
+async def test_what_a_build_before_the_loading_screen_fix_kept_is_read_again(
+    tmp_path: Path,
+) -> None:
+    # Until 2027-01-01 a game first recorded on its loading screen taught a wrong first minute: one
+    # of the owner's 94 saved games. A line that build kept is passed over, so that its recording
+    # is read again by the code that reads it right.
+    recordings = Recordings(tmp_path)
+    recordings.add("first.jsonl.xz", lesson_with_fights(1, 2.0))
+    await recordings.trainer().train()
+    kept_by_this_build = recordings.files.lessons_path.read_text()
+    assert '"version":2' in kept_by_this_build
+    recordings.files.lessons_path.write_text(
+        kept_by_this_build.replace('"version":2', '"version":1')
+    )
+    await recordings.trainer().train()
+    assert recordings.read_names == ["first.jsonl.xz", "first.jsonl.xz"]
+    assert recordings.files.lessons_path.read_text() == kept_by_this_build
+
+
 async def test_a_game_that_starts_stops_the_reading_and_the_training(tmp_path: Path) -> None:
     recordings = Recordings(tmp_path)
     add_games(recordings, MIN_GAMES_TO_FIT, steepness=6.0)
@@ -393,7 +413,10 @@ def test_a_lesson_comes_back_from_its_line_as_it_was(tmp_path: Path) -> None:
     minute = first_line.past_games[0].minutes[0]
     wrong_lines = [
         whole_line[:40],
-        whole_line.replace('"version":1', '"version":0'),
+        *(
+            whole_line.replace(f'"version":{LESSONS_VERSION}', f'"version":{other_version}')
+            for other_version in (0, LESSONS_VERSION - 1, LESSONS_VERSION + 1)
+        ),
         *(
             first_line.model_copy(
                 update={
@@ -405,6 +428,7 @@ def test_a_lesson_comes_back_from_its_line_as_it_was(tmp_path: Path) -> None:
             for wrong_minute in (minute[:-1], [*minute, 0.0])
         ),
     ]
+    assert whole_line not in wrong_lines
     lessons_path.write_text(lessons_path.read_text() + "\n".join(wrong_lines) + "\n")
     first, second = load_kept_lessons(lessons_path)
     assert taught_lesson(first) == lesson

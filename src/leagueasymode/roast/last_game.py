@@ -1,9 +1,10 @@
 """The last game, kept for its case (phase 11.3): its players, its exhibits and who played here.
 
-After each game, `leagueasymode run` reads the client's details and timeline from the recording
-(`roast/client_game.py`) and keeps them beside the last game's summary. The post-game window then
-asks `/case` for a case about any target at any spice level, and the case is built from this file
-on each ask, so a new target or another take costs nothing to keep.
+After each game, `leagueasymode run` reads the client's details and timeline from the recording,
+and from its end-of-game stats what the details do not hold (`roast/client_game.py`), and keeps
+them beside the last game's summary. The post-game window then asks `/case` for a case about any
+target at any spice level, and the case is built from this file on each ask, so a new target or
+another take costs nothing to keep.
 
 The file holds no one's name or Riot ID: players are their champions, and a friend is a flag.
 """
@@ -18,6 +19,7 @@ from leagueasymode.game_state import GameSnapshot
 from leagueasymode.inference.gold import player_key
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH
 from leagueasymode.player_intel import champion_aliases
+from leagueasymode.recorder import END_OF_GAME_STATS_PATH
 from leagueasymode.roast.client_game import (
     ClientGame,
     champion_names,
@@ -70,6 +72,10 @@ def last_game_roast(
 ) -> LastGameRoast | None:
     """Return what a recorded game's case is built from.
 
+    The details and the timeline, and the end-of-game stats for what the details do not hold: the
+    time each player spent dead, their pings and their control wards. A recording without those
+    stats, as of a game fetched later, gives a case without them.
+
     Args:
         client_resources: The client's latest answer for each path the recording asked.
         last_snapshot: The game's last answer, which says who played on this machine.
@@ -86,6 +92,7 @@ def last_game_roast(
     game = read_client_game(
         details,
         this_games_resource(client_resources, TIMELINE_PATH_PREFIX),
+        end_of_game_payload=client_resources.get(END_OF_GAME_STATS_PATH),
         names_by_champion_id=champion_names(client_resources.get(CHAMPION_SUMMARY_PATH)),
         friend_riot_ids=friend_riot_ids,
         lane_rules=lane_rules,

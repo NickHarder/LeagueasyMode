@@ -31,7 +31,6 @@ from leagueasymode.overlay_state import CooldownTimer
 
 type MarkedSpell = Literal["flash", "summoner", "ultimate"]
 
-FLASH_SPELL_ID: Final = "SummonerFlash"
 ROLE_ORDER: Final = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
 # The levels at which an ultimate reaches rank 2 and rank 3.
 ULTIMATE_RANK_LEVELS: Final = (11, 16)
@@ -321,7 +320,9 @@ def _summoner_spell_marked(enemy: ScoreboardPlayer, *, is_flash: bool) -> Summon
     """Return which of an enemy's summoner spells a mark names.
 
     Flash is their Flash, and the other spell the one that is not; an enemy without Flash has
-    their first spell marked as "Flash" and their second as the other.
+    their first spell marked as "Flash" and their second as the other. A Flash that an augment
+    renamed is still their Flash (`SummonerSpell.is_flash`), so that the two marks keep naming
+    the same spells when it is renamed in the middle of a game.
 
     Args:
         enemy: The enemy.
@@ -331,7 +332,7 @@ def _summoner_spell_marked(enemy: ScoreboardPlayer, *, is_flash: bool) -> Summon
         The spell.
     """
     spells = (enemy.summoner_spells.first, enemy.summoner_spells.second)
-    flash = next((spell for spell in spells if spell.spell_id() == FLASH_SPELL_ID), None)
+    flash = next((spell for spell in spells if spell.is_flash()), None)
     if flash is None:
         return spells[0] if is_flash else spells[1]
     if is_flash:

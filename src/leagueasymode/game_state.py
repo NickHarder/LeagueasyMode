@@ -25,6 +25,13 @@ RAW_SUMMONER_SPELL_PATTERN: Final = re.compile(
 SMITE_SPELL_ID: Final = "SummonerSmite"
 TELEPORT_SPELL_ID: Final = "SummonerTeleport"
 RENAMED_BASE_SPELL_IDS: Final = (SMITE_SPELL_ID, TELEPORT_SPELL_ID)
+# Flash has a second id: one of ARAM: Mayhem's augments renames it in play, and the game still
+# shows it as "Flash" (in 3 of the 38 recorded games of Mayhem, all on patch 16.21). It is named
+# by that one id and not by a pattern, so that no other spell an augment gives is taken for
+# Flash. What the augment does to its cooldown is in no file, so `base_spell_id` leaves it its
+# own id, and a mark of it starts no timer.
+FLASH_SPELL_ID: Final = "SummonerFlash"
+FLASH_SPELL_IDS: Final = frozenset({FLASH_SPELL_ID, "Augment_ARAM_FlashySpell"})
 # The game's raw name of a champion is this prefix and the champion's alias, or, for some
 # champions (Seraphine and Aatrox, in 10 of the 47 recorded games), "Character_<alias>_Name".
 RAW_CHAMPION_NAME_PREFIX: Final = "game_character_displayname_"
@@ -104,6 +111,15 @@ class SummonerSpell(RiotPayloadModel):
         """
         id_match = RAW_SUMMONER_SPELL_PATTERN.match(self.raw_display_name)
         return id_match.group("spell_id") if id_match else ""
+
+    def is_flash(self) -> bool:
+        """Return whether the spell is Flash, under either id the game gives it.
+
+        Returns:
+            True for Flash and for the Flash an augment renamed; False for any other spell, and
+            for one whose raw name holds no id.
+        """
+        return self.spell_id() in FLASH_SPELL_IDS
 
     def base_spell_id(self) -> str:
         """Return the id of the spell this one is, whatever the game renamed it to in play.
@@ -233,6 +249,18 @@ class ActivePlayer(RiotPayloadModel):
     level: int = 1
     current_gold: float = Field(default=0.0, alias="currentGold")
     champion_stats: ActiveChampionStats | None = Field(default=None, alias="championStats")
+
+    def names_to_be_found_by(self) -> tuple[str, ...]:
+        """Return the names that can tell this player's line of the scoreboard, the surest first.
+
+        A Riot ID is a game name, "#" and a tag. One with neither, as the "#" the game gives for a
+        player it hides, is on every hidden line and tells nobody apart, so it is left out.
+
+        Returns:
+            The Riot ID when it holds a game name or a tag, then the summoner name.
+        """
+        names_someone = bool(self.riot_id.replace(RIOT_ID_SEPARATOR, "").strip())
+        return (self.riot_id, self.summoner_name) if names_someone else (self.summoner_name,)
 
 
 # Summoner's Rift, and 0, the number of an answer that names no map.
@@ -394,6 +422,11 @@ class GameSnapshot(RiotPayloadModel):
     def is_active_player(self, player: ScoreboardPlayer) -> bool:
         """Return whether a player of the scoreboard is the one on this machine.
 
+        The game gives every player the name of their champion as their summoner name, the one on
+        this machine too, so an enemy on your champion has your summoner name. A Riot ID that
+        names someone is on your own line of the scoreboard alone, so it decides wherever a line
+        bears it; the summoner name decides only in an answer in which none does.
+
         Args:
             player: A player of the scoreboard.
 
@@ -403,10 +436,10 @@ class GameSnapshot(RiotPayloadModel):
         active_player = self.active_player
         if active_player is None:
             return False
-        return any(
-            player.is_named(active_name)
-            for active_name in (active_player.riot_id, active_player.summoner_name)
-        )
+        for active_name in active_player.names_to_be_found_by():
+            if self.player_named(active_name) is not None:
+                return player.is_named(active_name)
+        return False
 
     def ally_team(self) -> str:
         """Return the team of the player on this machine; `ORDER` when spectating.
@@ -416,7 +449,7 @@ class GameSnapshot(RiotPayloadModel):
         """
         active_player = self.active_player
         if active_player is not None:
-            for active_name in (active_player.riot_id, active_player.summoner_name):
+            for active_name in active_player.names_to_be_found_by():
                 active_team = self.team_of(active_name)
                 if active_team is not None:
                     return active_team

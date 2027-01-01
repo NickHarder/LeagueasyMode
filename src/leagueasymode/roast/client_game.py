@@ -8,15 +8,27 @@ answer it came from. A field the answer does not hold gives no exhibit and no li
 The details' shape is the client's older one: stats nested under each participant, who each player
 is in a list of its own, and a team's result as "Win" or "Fail". All 45 recorded games with an
 answer have it so. They hold no control wards placed, no pings and no time dead, so those exhibits
-never come from them. The client's end-of-game stats hold all three, and the quick case takes the
-time dead from there (`end_of_game.py`).
+never come from them.
+
+The client's end-of-game stats (`/lol-end-of-game/v1/eog-stats-block`) hold all of those under the
+same names, and a recording holds them beside the details when the client gave them after the
+game. So a scoreboard exhibit the details did not give is taken from the same game's stats, and
+cites its path there: the details first, the stats only for what is missing, nothing without
+them. The two answers number the players differently, so a participant's stats are those of the
+player with the same team and champion; one found there twice, or not at all, gets nothing from
+them, and neither do two participants of one team and champion. Control wards are taken only on
+Summoner's Rift: no other map has them, so a count of none says nothing of a player there. A game
+fetched later has no end-of-game stats, and so none of these exhibits. The quick case reads the
+same stats by itself, before the details come (`end_of_game.py`).
 """
 
+from collections import Counter
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from leagueasymode.clock_text import game_time_text
+from leagueasymode.player_intel import SUMMONERS_RIFT_MAP_ID
 from leagueasymode.roast.client_json import (
     as_flag,
     as_list,
@@ -39,8 +51,8 @@ SCOREBOARD_COUNTS: Final = (
     ("assists", "assists", "assists"),
     ("vision_score", "visionScore", "vision score"),
     ("control_wards", "detectorWardsPlaced", "control wards"),
-    ("enemy_missing_pings", "enemyMissingPings", "pings"),
-    ("all_in_pings", "allInPings", "pings"),
+    ("enemy_missing_pings", "enemyMissingPings", "enemy-missing pings"),
+    ("all_in_pings", "allInPings", "all-in pings"),
     ("damage_to_champions", "totalDamageDealtToChampions", "damage to champions"),
 )
 # The scoreboard's durations, in seconds, written as a clock.
@@ -48,6 +60,9 @@ SCOREBOARD_DURATIONS: Final = (
     ("time_dead", "totalTimeSpentDead", "dead"),
     ("longest_alive", "longestTimeSpentLiving", "alive"),
 )
+# The exhibits taken from the end-of-game stats only on Summoner's Rift. Every player of another
+# map placed no control ward, since it has none, and a line about that would blame the map on them.
+SUMMONERS_RIFT_ONLY_EXHIBIT_NAMES: Final = frozenset({"control_wards"})
 # Each team's objectives: the exhibit's name, the team field, and the objective's plural.
 TEAM_OBJECTIVES: Final = (
     ("dragons", "dragonKills", "dragons"),
@@ -131,6 +146,7 @@ def read_client_game(
     details_payload: JsonValue | None,
     timeline_payload: JsonValue | None,
     *,
+    end_of_game_payload: JsonValue | None = None,
     names_by_champion_id: dict[int, str],
     friend_riot_ids: frozenset[str] = frozenset(),
     lane_rules: LaneRules,
@@ -140,6 +156,9 @@ def read_client_game(
     Args:
         details_payload: The game's details, from `/lol-match-history/v1/games/<id>`.
         timeline_payload: The game's timeline, or None when it has not come.
+        end_of_game_payload: The end-of-game stats the recording holds, from
+            `/lol-end-of-game/v1/eog-stats-block`, for what the details did not give; None when
+            it holds none, as a game fetched later never does.
         names_by_champion_id: Champions' names, by id (`champion_names`).
         friend_riot_ids: The owner's friends' Riot IDs, as "name#tag" in lower case.
         lane_rules: Our thresholds for a lane's outcome.
@@ -151,8 +170,19 @@ def read_client_game(
     game_id = as_whole_number(details.get("gameId")) or 0
     participants = [as_object(entry) or {} for entry in as_list(details.get("participants"))]
     players = _players(details, participants, names_by_champion_id, friend_riot_ids)
+    details_scoreboard = _scoreboard_exhibits(participants, players)
+    # Before the shares and the timeline's exhibits, which are worked out from the scoreboard's:
+    # the Carry Impossibility Index adds up the time each teammate spent dead.
+    end_of_game_scoreboard = _end_of_game_exhibits(
+        details,
+        participants,
+        players,
+        end_of_game_payload,
+        frozenset(exhibit.key for exhibit in details_scoreboard),
+    )
     exhibits = [
-        *_scoreboard_exhibits(participants, players),
+        *details_scoreboard,
+        *end_of_game_scoreboard,
         *_team_exhibits(details),
         *_game_exhibits(details, participants),
     ]
@@ -286,43 +316,167 @@ def _scoreboard_exhibits(
         participant_id = as_whole_number(participant.get("participantId"))
         if participant_id not in champion_by_id or participant_id is None:
             continue
-        stats = as_object(participant.get("stats")) or {}
-        champion = champion_by_id[participant_id]
-        for exhibit_name, field_name, unit in SCOREBOARD_COUNTS:
-            count = as_whole_number(stats.get(field_name))
-            if count is not None:
-                exhibits.append(
-                    Exhibit(
-                        key=f"{exhibit_name}/p{participant_id}",
-                        label=f"{champion}'s {unit}",
-                        value=count,
-                        display=format_count(count),
-                        unit=unit,
-                        source=ExhibitSource(
-                            kind="game", path=f"participants[{index}].stats.{field_name}"
-                        ),
-                        participant_id=participant_id,
-                    )
-                )
-        for exhibit_name, field_name, unit in SCOREBOARD_DURATIONS:
-            seconds = as_whole_number(stats.get(field_name))
-            if seconds is not None:
-                exhibits.append(
-                    Exhibit(
-                        key=f"{exhibit_name}/p{participant_id}",
-                        label=f"Time {champion} spent {unit}"
-                        if unit == "dead"
-                        else f"{champion}'s longest life",
-                        value=seconds,
-                        display=game_time_text(seconds),
-                        unit=unit,
-                        source=ExhibitSource(
-                            kind="game", path=f"participants[{index}].stats.{field_name}"
-                        ),
-                        participant_id=participant_id,
-                    )
-                )
+        exhibits.extend(
+            _stats_exhibits(
+                as_object(participant.get("stats")) or {},
+                f"participants[{index}].stats",
+                champion_by_id[participant_id],
+                participant_id,
+            )
+        )
     return exhibits
+
+
+def _stats_exhibits(
+    stats: dict[str, JsonValue], stats_path: str, champion: str, participant_id: int
+) -> list[Exhibit]:
+    """Return one player's counts and durations from their stats, in either answer.
+
+    The details and the end-of-game stats name these fields alike.
+
+    Args:
+        stats: The player's stats.
+        stats_path: The path of those stats in the answer they are part of.
+        champion: The player's champion.
+        participant_id: The player's participant id in the details.
+
+    Returns:
+        One exhibit per field the stats hold, citing its path.
+    """
+    exhibits: list[Exhibit] = []
+    for exhibit_name, field_name, unit in SCOREBOARD_COUNTS:
+        count = as_whole_number(stats.get(field_name))
+        if count is not None:
+            exhibits.append(
+                Exhibit(
+                    key=f"{exhibit_name}/p{participant_id}",
+                    label=f"{champion}'s {unit}",
+                    value=count,
+                    display=format_count(count),
+                    unit=unit,
+                    source=ExhibitSource(kind="game", path=f"{stats_path}.{field_name}"),
+                    participant_id=participant_id,
+                )
+            )
+    for exhibit_name, field_name, unit in SCOREBOARD_DURATIONS:
+        seconds = as_whole_number(stats.get(field_name))
+        if seconds is not None:
+            exhibits.append(
+                Exhibit(
+                    key=f"{exhibit_name}/p{participant_id}",
+                    label=f"Time {champion} spent {unit}"
+                    if unit == "dead"
+                    else f"{champion}'s longest life",
+                    value=seconds,
+                    display=game_time_text(seconds),
+                    unit=unit,
+                    source=ExhibitSource(kind="game", path=f"{stats_path}.{field_name}"),
+                    participant_id=participant_id,
+                )
+            )
+    return exhibits
+
+
+def _end_of_game_exhibits(
+    details: dict[str, JsonValue],
+    participants: list[dict[str, JsonValue]],
+    players: tuple[RoastPlayer, ...],
+    end_of_game_payload: JsonValue | None,
+    keys_from_the_details: frozenset[str],
+) -> list[Exhibit]:
+    """Return the scoreboard exhibits the details did not give, from the end-of-game stats.
+
+    Only the same game's stats are used. The two answers number the players differently, so a
+    participant's stats are those of the player with the same team and champion; a participant
+    found there twice, or not at all, gets nothing, and neither do two participants of one team
+    and champion. Control wards are taken only on Summoner's Rift.
+
+    Args:
+        details: The game's details.
+        participants: Its participants.
+        players: The game's players.
+        end_of_game_payload: The end-of-game stats, or None when the recording holds none.
+        keys_from_the_details: The keys of the scoreboard exhibits the details gave.
+
+    Returns:
+        The exhibits, each citing its path in the stats; none without the same game's stats.
+    """
+    end_of_game_stats = as_object(end_of_game_payload) or {}
+    game_id = as_whole_number(details.get("gameId"))
+    if game_id is None or as_whole_number(end_of_game_stats.get("gameId")) != game_id:
+        return []
+    stats_found_once = _end_of_game_stats_found_once(end_of_game_stats)
+    is_on_summoners_rift = as_whole_number(details.get("mapId")) == SUMMONERS_RIFT_MAP_ID
+    names_left_out: frozenset[str] = (
+        frozenset() if is_on_summoners_rift else SUMMONERS_RIFT_ONLY_EXHIBIT_NAMES
+    )
+    champion_by_id = {player.participant_id: player.champion for player in players}
+    participants_of_one_team_and_champion = Counter(
+        (as_whole_number(participant.get("teamId")), as_whole_number(participant.get("championId")))
+        for participant in participants
+    )
+    exhibits: list[Exhibit] = []
+    for participant in participants:
+        participant_id = as_whole_number(participant.get("participantId"))
+        team_id = as_whole_number(participant.get("teamId"))
+        champion_id = as_whole_number(participant.get("championId"))
+        if (
+            participant_id is None
+            or participant_id not in champion_by_id
+            or team_id is None
+            or champion_id is None
+            or (team_id, champion_id) not in stats_found_once
+            or participants_of_one_team_and_champion[(team_id, champion_id)] > 1
+        ):
+            continue
+        stats_path, stats = stats_found_once[(team_id, champion_id)]
+        keys_left_out = keys_from_the_details | {
+            f"{exhibit_name}/p{participant_id}" for exhibit_name in names_left_out
+        }
+        exhibits.extend(
+            exhibit
+            for exhibit in _stats_exhibits(
+                stats, stats_path, champion_by_id[participant_id], participant_id
+            )
+            if exhibit.key not in keys_left_out
+        )
+    return exhibits
+
+
+def _end_of_game_stats_found_once(
+    end_of_game_stats: dict[str, JsonValue],
+) -> dict[tuple[int, int], tuple[str, dict[str, JsonValue]]]:
+    """Return the stats of each player the end-of-game stats list once for a team and champion.
+
+    A team that has a champion twice gives neither of the two: which is which participant of the
+    details cannot be told.
+
+    Args:
+        end_of_game_stats: The end-of-game stats.
+
+    Returns:
+        The path of the player's stats in the answer, and those stats, by team id and champion id.
+    """
+    found: dict[tuple[int, int], list[tuple[str, dict[str, JsonValue]]]] = {}
+    for team_index, team in enumerate(as_list(end_of_game_stats.get("teams"))):
+        team_object = as_object(team) or {}
+        team_id = as_whole_number(team_object.get("teamId"))
+        for player_index, entry in enumerate(as_list(team_object.get("players"))):
+            entry_object = as_object(entry) or {}
+            champion_id = as_whole_number(entry_object.get("championId"))
+            if team_id is None or champion_id is None:
+                continue
+            found.setdefault((team_id, champion_id), []).append(
+                (
+                    f"teams[{team_index}].players[{player_index}].stats",
+                    as_object(entry_object.get("stats")) or {},
+                )
+            )
+    return {
+        team_and_champion: stats_there[0]
+        for team_and_champion, stats_there in found.items()
+        if len(stats_there) == 1
+    }
 
 
 def share_exhibits(

@@ -76,13 +76,14 @@ def scripted_game(answers: list[JsonValue | None]) -> web.Application:
 END_OF_GAME_STATS: Final[JsonValue] = {"gameId": GAME_ID, "gameLength": 1834, "teams": []}
 
 
-def stand_in_client(timeline_misses: int) -> web.Application:
-    """A League client whose timeline turns up after a few tries, as it does after a real game."""
+def stand_in_client(timeline_misses: int, session: JsonValue | None = None) -> web.Application:
+    """A League client whose timeline turns up after a few tries, as it does after a real game. Its
+    gameflow session is the built game's unless one is given."""
     application = web.Application()
     timeline_requests: list[int] = []
 
     async def session_route(_request: web.Request) -> web.Response:
-        return web.json_response(gameflow_session())
+        return web.json_response(session if session is not None else gameflow_session())
 
     async def items_route(_request: web.Request) -> web.Response:
         return web.json_response([{"id": 1001, "name": "Boots", "priceTotal": 300}])
@@ -438,6 +439,89 @@ async def test_champion_details_are_asked_for_when_the_first_answer_is_the_loadi
         f"/lol-game-data/assets/v1/champions/{CHAMPION_IDS[seed.champion_name]}.json"
         for seed in DEFAULT_PLAYERS
     } <= paths
+
+
+def session_whose_teams_leave_two_players_out() -> JsonValue:
+    """A gameflow session as real ones are: every pick under `playerChampionSelections`, and each
+    team one player short (the teams of 10 of 45 recorded games left players out)."""
+    session = gameflow_session()
+    assert isinstance(session, dict)
+    game_data = session["gameData"]
+    assert isinstance(game_data, dict)
+    team_one, team_two = game_data["teamOne"], game_data["teamTwo"]
+    assert isinstance(team_one, list)
+    assert isinstance(team_two, list)
+    return {
+        **session,
+        "gameData": {
+            **game_data,
+            "teamOne": team_one[:4],
+            "teamTwo": team_two[:4],
+            "playerChampionSelections": [
+                {
+                    "championId": CHAMPION_IDS[seed.champion_name],
+                    "puuid": puuid_of(seed),
+                    "selectedSkinIndex": 0,
+                    "spell1Id": 4,
+                    "spell2Id": 14,
+                }
+                for seed in DEFAULT_PLAYERS
+            ],
+        },
+    }
+
+
+def serve_champion_files(client_application: web.Application) -> None:
+    """Give a stand-in client the champion summary, and a file for any champion's id."""
+
+    async def summary_route(_request: web.Request) -> web.Response:
+        return web.json_response(champion_summary())
+
+    async def details_route(request: web.Request) -> web.Response:
+        return web.json_response({"id": int(request.match_info["champion_id"])})
+
+    client_application.router.add_get(
+        "/lol-game-data/assets/v1/champion-summary.json", summary_route
+    )
+    client_application.router.add_get(
+        "/lol-game-data/assets/v1/champions/{champion_id}.json", details_route
+    )
+
+
+def test_the_sessions_picks_name_the_champions_its_teams_leave_out() -> None:
+    # The Rift game recorded from its loading screen had four players in each of the session's
+    # teams, and details for eight of its ten champions. The session's picks named all ten.
+    first_four_ids, last_four_ids = (
+        [CHAMPION_IDS[seed.champion_name] for seed in team[:4]]
+        for team in (DEFAULT_PLAYERS[:5], DEFAULT_PLAYERS[5:])
+    )
+    left_out_ids = [CHAMPION_IDS[seed.champion_name] for seed in DEFAULT_PLAYERS[4::5]]
+    asked_ids = recorder._champion_ids_in_game(
+        champion_summary(), loading_screen_answer(), session_whose_teams_leave_two_players_out()
+    )
+    # The teams first, then the picks they left out, none twice.
+    assert asked_ids == [*first_four_ids, *last_four_ids, *left_out_ids]
+
+
+async def test_every_champions_details_are_recorded_when_the_loading_screen_answers_first(
+    tmp_path: Path,
+) -> None:
+    client_application = stand_in_client(
+        timeline_misses=0, session=session_whose_teams_leave_two_players_out()
+    )
+    serve_champion_files(client_application)
+    answers = [None, loading_screen_answer(), *a_game_of(3, ends_with_game_end=True)[2:]]
+    recording_path = await record(tmp_path, answers, client_application)
+    recorded_paths = {
+        line.path
+        for line in iter_recording_lines(recording_path)
+        if isinstance(line, ClientResource)
+    }
+    wanted_paths = {
+        f"/lol-game-data/assets/v1/champions/{CHAMPION_IDS[seed.champion_name]}.json"
+        for seed in DEFAULT_PLAYERS
+    }
+    assert wanted_paths - recorded_paths == set()
 
 
 def test_a_champion_is_found_by_either_form_of_its_raw_name() -> None:

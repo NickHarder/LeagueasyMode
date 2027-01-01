@@ -8,7 +8,7 @@ where they usually are at 4:00, are the sides most of their recent jungle games 
 (`jungle_starts.py`).
 
 Off the Rift their games on it say little of this one, so `queue_record_of` counts instead their
-recent games in the queue being played, as ARAM: Mayhem's.
+recent games in the mode being played, as ARAM: Mayhem's, whichever of its queues they were in.
 """
 
 from collections import Counter
@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict
 
 from leagueasymode.jungle_starts import four_minute_half, start_half
 from leagueasymode.overlay_state import PlayerIntel, QueueRecord
-from leagueasymode.player_intel import PlayerRecord
+from leagueasymode.player_intel import PlayerRecord, queues_of_the_same_mode
 
 
 class IntelRules(BaseModel):
@@ -119,7 +119,10 @@ def player_intel(
 def queue_record_of(
     record: PlayerRecord, champion_id: int, queue_id: int, rules: IntelRules = INTEL_RULES
 ) -> QueueRecord:
-    """Return what a player's recent games in one queue off the Rift say.
+    """Return what a player's recent games in one mode off the Rift say.
+
+    A mode can have several queues, as ARAM: Mayhem has: a past game counts when its queue is of
+    one mode with this game's.
 
     Args:
         record: The player's recent games.
@@ -128,9 +131,10 @@ def queue_record_of(
         rules: The hand-set thresholds.
 
     Returns:
-        The record; no games when none of the recent ones was in that queue.
+        The record; no games when none of the recent ones was of that mode.
     """
-    games = [game for game in record.games_off_the_rift if game.queue_id == queue_id]
+    queue_ids = queues_of_the_same_mode(queue_id)
+    games = [game for game in record.games_off_the_rift if game.queue_id in queue_ids]
     champion_games = [game for game in games if game.champion_id == champion_id]
     return QueueRecord(
         recent_game_count=len(games),

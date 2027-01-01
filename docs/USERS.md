@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T19:39:40Z }
+generated: { by: claude-code/cloud, at: 2027-01-01T18:29:02Z }
 ---
 
 # Users, moments and use cases
@@ -261,7 +261,8 @@ is scored from the post-game timeline, so it has no value until the owner's game
 - **What a wrong answer costs:** a fight taken into a Flash that was up; the player's.
 - **Why this and not the alternative:** memory, or a chat ping, which counts down nowhere.
 - **Refusal behaviors:** no mark before the patch's cooldowns are known (the engine answers 409);
-  no rank shown for an ultimate ranked another way.
+  no rank shown for an ultimate ranked another way; no timer for a spell one of ARAM: Mayhem's
+  augments gives, a Flash the augment renamed included, since no file has its cooldown (409 too).
 - **Several turns or chained tools:** two keys, or one click.
 - **Guarded today by:** `tests/test_cooldowns.py`, `tests/test_click_to_mark.py`, the mark
   browser tests.

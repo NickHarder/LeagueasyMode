@@ -2,9 +2,10 @@ import dataclasses
 from typing import Final
 
 import pytest
+from pydantic import JsonValue
 
 from data_dragon_fixtures import fixture_patch_stats
-from game_payloads import DEFAULT_PLAYERS, PlayerSeed, all_game_data
+from game_payloads import DEFAULT_PLAYERS, PlayerSeed, all_game_data, raw_summoner_spell_name
 from leagueasymode.engine import compute_overlay_state
 from leagueasymode.game_state import GameSnapshot, SummonerSpell
 from leagueasymode.inference.cooldowns import (
@@ -14,16 +15,53 @@ from leagueasymode.inference.cooldowns import (
     running_cooldowns,
     ultimate_rank,
 )
+from leagueasymode.overlay_state import CooldownTimer
 
 ZED: Final = DEFAULT_PLAYERS[7]
 BLACK_CLEAVER: Final = (3071, "Black Cleaver", 3000)
 IONIAN_BOOTS: Final = (3158, "Ionian Boots of Lucidity", 900)
 MIDDLE_SLOT: Final = 3
+FLASH_SPELL_ID: Final = "SummonerFlash"
+# The id one of ARAM: Mayhem's augments gives Flash in play; the game still shows it as "Flash".
+RENAMED_FLASH_SPELL_ID: Final = "Augment_ARAM_FlashySpell"
+# The patch's 300 and 80 seconds, by the 70 summoner spell haste of ARAM's map.
+FLASH_COOLDOWN_SECONDS_IN_ARAM: Final = 300.0 * 100 / 170
+SNOWBALL_COOLDOWN_SECONDS_IN_ARAM: Final = 80.0 * 100 / 170
 
 
 def snapshot_with(zed: PlayerSeed, game_time_seconds: float = 600.0) -> GameSnapshot:
     players = tuple(zed if seed is ZED else seed for seed in DEFAULT_PLAYERS)
     return GameSnapshot.model_validate(all_game_data(game_time_seconds, players=players))
+
+
+def aram_answer_with_zeds_flash_as(
+    flash_spell_id: str, zed_spells: tuple[str, str], game_time_seconds: float = 600.0
+) -> JsonValue:
+    """An answer in ARAM in which the enemy Zed has these two spells, their Flash under that id."""
+    zed = dataclasses.replace(ZED, summoner_spells=zed_spells)
+    players = tuple(zed if seed is ZED else seed for seed in DEFAULT_PLAYERS)
+    answer = all_game_data(game_time_seconds, players=players, map_number=12, game_mode="KIWI")
+    assert isinstance(answer, dict) and isinstance(answer["allPlayers"], list)
+    zed_payload = answer["allPlayers"][DEFAULT_PLAYERS.index(ZED)]
+    assert isinstance(zed_payload, dict) and isinstance(zed_payload["summonerSpells"], dict)
+    for spell_payload in zed_payload["summonerSpells"].values():
+        assert isinstance(spell_payload, dict)
+        if spell_payload["displayName"] == "Flash":
+            spell_payload["rawDisplayName"] = raw_summoner_spell_name(flash_spell_id)
+    return answer
+
+
+def zeds_marks(answer: JsonValue) -> tuple[list[str], CooldownTimer | None, CooldownTimer | None]:
+    """What Zed's two buttons read, then the timers a "flash" and a "summoner" mark of them give."""
+    zed_card = next(
+        card for card in compute_overlay_state(answer).players if card.champion_name == "Zed"
+    )
+    assert zed_card.enemy_slot is not None
+    snapshot = GameSnapshot.model_validate(answer)
+    patch_stats = fixture_patch_stats()
+    flash_timer = marked_cooldown(snapshot, zed_card.enemy_slot, "flash", patch_stats)
+    other_timer = marked_cooldown(snapshot, zed_card.enemy_slot, "summoner", patch_stats)
+    return zed_card.marked_spell_names, flash_timer, other_timer
 
 
 def test_a_summoner_spell_is_known_by_its_raw_name() -> None:
@@ -35,6 +73,21 @@ def test_a_summoner_spell_is_known_by_its_raw_name() -> None:
     )
     assert flash.spell_id() == "SummonerFlash"
     assert SummonerSpell.model_validate({"displayName": "Flash"}).spell_id() == ""
+
+
+def test_flash_is_flash_under_the_id_an_augment_gives_it_too() -> None:
+    def is_flash(spell_id: str) -> bool:
+        return SummonerSpell.model_validate(
+            {"displayName": "any", "rawDisplayName": raw_summoner_spell_name(spell_id)}
+        ).is_flash()
+
+    assert is_flash(FLASH_SPELL_ID)
+    assert is_flash(RENAMED_FLASH_SPELL_ID)
+    # Neither the snowball nor a spell that another augment gives is Flash.
+    assert not is_flash("SummonerSnowball")
+    assert not is_flash("Augment_Totentanz")
+    # It goes by the id: the name shown is in the player's language.
+    assert not SummonerSpell.model_validate({"displayName": "Flash"}).is_flash()
 
 
 def test_enemies_are_numbered_in_role_order() -> None:
@@ -132,6 +185,44 @@ def test_a_player_without_flash_has_their_first_spell_marked_as_flash() -> None:
     timer = marked_cooldown(snapshot_with(zed), MIDDLE_SLOT, "flash", fixture_patch_stats())
     assert timer is not None
     assert timer.spell_name == "Ghost"
+
+
+@pytest.mark.parametrize("zed_spells", [("Mark", "Flash"), ("Flash", "Mark")])
+def test_a_flash_an_augment_renamed_is_still_the_spell_a_flash_mark_names(
+    zed_spells: tuple[str, str],
+) -> None:
+    # Recorded in ARAM: Mayhem with the snowball first and the renamed Flash second. No file has
+    # the renamed Flash's cooldown, so its mark is refused, as for any spell an augment gives.
+    button_names, flash_timer, other_timer = zeds_marks(
+        aram_answer_with_zeds_flash_as(RENAMED_FLASH_SPELL_ID, zed_spells)
+    )
+    assert button_names == ["Flash", "Mark"]
+    assert flash_timer is None
+    assert other_timer is not None
+    assert (other_timer.spell_name, other_timer.label) == ("Mark", "MAR")
+    assert other_timer.ready_at_game_time_seconds == pytest.approx(
+        600.0 + SNOWBALL_COOLDOWN_SECONDS_IN_ARAM
+    )
+
+
+@pytest.mark.parametrize("zed_spells", [("Mark", "Flash"), ("Flash", "Mark")])
+def test_an_ordinary_flash_beside_the_snowball_is_marked_as_before(
+    zed_spells: tuple[str, str],
+) -> None:
+    button_names, flash_timer, other_timer = zeds_marks(
+        aram_answer_with_zeds_flash_as(FLASH_SPELL_ID, zed_spells)
+    )
+    assert button_names == ["Flash", "Mark"]
+    assert flash_timer is not None
+    assert other_timer is not None
+    assert (flash_timer.spell_name, flash_timer.label) == ("Flash", "F")
+    assert flash_timer.ready_at_game_time_seconds == pytest.approx(
+        600.0 + FLASH_COOLDOWN_SECONDS_IN_ARAM
+    )
+    assert (other_timer.spell_name, other_timer.label) == ("Mark", "MAR")
+    assert other_timer.ready_at_game_time_seconds == pytest.approx(
+        600.0 + SNOWBALL_COOLDOWN_SECONDS_IN_ARAM
+    )
 
 
 def test_an_empty_slot_or_unknown_patch_gives_no_timer() -> None:

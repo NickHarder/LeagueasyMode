@@ -27,6 +27,7 @@ from leagueasymode.inference.gold import (
     NEW_GAME_SLACK_SECONDS,
     GoldTracker,
     PlayerKey,
+    can_price_the_items,
     player_key,
     team_gold,
 )
@@ -124,7 +125,9 @@ def compute_overlay_state(
         payload: The answer, as it came or read already, or None when no game answered. The engine
             gives it read, with every player as themselves (`player_forms.py`) and the game's
             whole feed (`kept_feed.py`).
-        item_catalog: The patch's items, for the item facts; None while unknown.
+        item_catalog: The patch's items, for the item facts; None while unknown, and then no
+            estimate of gold is shown once a player holds an item, which only the catalog can
+            price. The You panel's gold in hand is the game's own figure and stays.
         patch_stats: The patch's champion and item stats, for the combat stats; None while
             unknown.
         player_records: Each player's record from the League client, for their intel; None
@@ -169,11 +172,17 @@ def compute_overlay_state(
         player_records or {},
         ((player.team, player.champion_alias().lower()) for player in snapshot.players),
     )
-    gold_estimates = (
+    followed_gold = (
         gold_tracker.update(snapshot, item_catalog)
         if gold_tracker is not None and on_the_rift
         else None
     )
+    # Without the patch's catalog an item has only the scoreboard's price, which is what combining
+    # its parts costs and not what it is worth: gold built on it read thousands short, as exact.
+    # The tracker follows every answer all the same, so that what is earned and spent meanwhile
+    # is not lost (a potion drunk, a kill at its victim's level); what it estimates is shown once
+    # the inventories can be priced.
+    gold_estimates = followed_gold if can_price_the_items(snapshot, item_catalog) else None
     level_estimates = (
         experience_tracker.update(snapshot)
         if experience_tracker is not None and on_the_rift

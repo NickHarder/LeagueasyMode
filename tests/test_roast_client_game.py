@@ -10,6 +10,8 @@ from client_game_payloads import (
     GAME_ID,
     MIDDLE_ID,
     details_payload,
+    end_of_game_payload,
+    real_shaped_details,
     summary_payload,
     timeline_payload,
 )
@@ -41,6 +43,17 @@ def read(
     )
 
 
+def read_recorded(details: JsonValue, end_of_game_stats: JsonValue) -> ClientGame:
+    """Read a game whose recording holds the end-of-game stats beside the details."""
+    return read_client_game(
+        details,
+        timeline_payload(),
+        names_by_champion_id=champion_names(summary_payload()),
+        lane_rules=LaneRules(),
+        end_of_game_payload=end_of_game_stats,
+    )
+
+
 def value_at(payload: JsonValue, path: str) -> JsonValue:
     """Follow a path such as `participants[2].stats.kills` into a payload, as a reader would."""
     found = payload
@@ -66,6 +79,31 @@ def test_every_cited_value_is_the_value_at_its_path() -> None:
     assert len(cited) > 100
     for exhibit in cited:
         payload = details if exhibit.source.kind == "game" else timeline
+        assert exhibit.source.path is not None
+        assert value_at(payload, exhibit.source.path) == exhibit.value, exhibit.key
+
+
+def test_every_value_cited_from_the_end_of_game_stats_is_the_value_at_its_path() -> None:
+    details = real_shaped_details()
+    stats = end_of_game_payload(
+        more_stats_by_participant_id={
+            participant_id: {
+                "enemyMissingPings": participant_id,
+                "allInPings": 2 * participant_id,
+                "detectorWardsPlaced": participant_id % 3,
+            }
+            for participant_id in range(1, 11)
+        }
+    )
+    exhibits = read_recorded(details, stats).ledger.exhibits
+    cited = [exhibit for exhibit in exhibits.values() if exhibit.source.kind == "game"]
+    # A path through a team's players lies in the end-of-game stats: the details have none such.
+    keys_from_the_stats = {
+        exhibit.key for exhibit in cited if ".players[" in (exhibit.source.path or "")
+    }
+    assert len(keys_from_the_stats) == 10 * 4
+    for exhibit in cited:
+        payload = stats if exhibit.key in keys_from_the_stats else details
         assert exhibit.source.path is not None
         assert value_at(payload, exhibit.source.path) == exhibit.value, exhibit.key
 
@@ -227,3 +265,13 @@ def test_reading_does_not_change_the_answers() -> None:
     read(details, timeline)
     assert details == details_before
     assert timeline == timeline_before
+
+
+def test_reading_does_not_change_the_end_of_game_stats() -> None:
+    details = real_shaped_details()
+    stats = end_of_game_payload()
+    details_before = copy.deepcopy(details)
+    stats_before = copy.deepcopy(stats)
+    assert "time_dead/p3" in read_recorded(details, stats).ledger.exhibits
+    assert details == details_before
+    assert stats == stats_before

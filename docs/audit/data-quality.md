@@ -4,7 +4,7 @@ title: "Data quality"
 description: How much of what the estimators assume about the game's and the League client's answers is confirmed by real recordings, where the built test data disagrees with them, and what that leaves unproven.
 tags: [audit, data-quality]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-11-04T13:52:54Z }
+generated: { by: claude-code/cloud, at: 2027-01-01T18:29:02Z }
 ---
 
 # Scope and timing
@@ -112,6 +112,7 @@ counted.
   wait for the first answer with players; add a test whose first answer is the real loading one.
 
 - **Status:** fixed 2026-11-04: the recorder also takes the champions' ids from the gameflow session's two teams, so a first answer from the loading screen (the owner's ARAM of 2026-10-29 18:07, 0 players, no champion details recorded) still gets every champion's details; `test_champion_details_are_asked_for_when_the_first_answer_is_the_loading_screen`.
+- **Status, 2027-01-01:** two gaps were left. The session's two teams left players out in 10 of 45 recorded games, so their champions' details were not recorded when the loading screen answered first; the recorder now also reads the session's picks (`playerChampionSelections`), which named all ten in every one. And scoring read minute 0 of such a game (4 of 48) from the loading screen's answer, as the blue side with nobody alive; a minute now starts with its first answer that names the players. `test_the_sessions_picks_name_the_champions_its_teams_leave_out`, `test_a_minutes_start_is_not_read_from_the_loading_screens_answer`.
 ### [DQ-03] The loading-screen `activePlayer` is an error object that validates as an empty player
 - **Severity:** medium
 - **Location:** `src/leagueasymode/game_state.py:163` (`ActivePlayer`, every field defaulted,

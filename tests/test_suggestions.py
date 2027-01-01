@@ -1,6 +1,7 @@
 from typing import Final
 
 import pytest
+from pydantic import JsonValue
 
 from leagueasymode.inference.callouts import CalloutTracker
 from leagueasymode.overlay_state import (
@@ -12,6 +13,8 @@ from leagueasymode.overlay_state import (
     OverlayState,
     PlayerCard,
 )
+from test_cooldowns import RENAMED_FLASH_SPELL_ID, aram_answer_with_zeds_flash_as
+from test_engine_gaps import ScriptedGame, engine_on, new_callout_texts
 
 BARON_UP: Final = ObjectiveTimer(
     objective="baron", status="alive", spawns_at_game_time_seconds=1200.0, is_rule_verified=True
@@ -173,6 +176,22 @@ def test_a_marked_flash_is_a_chance_to_punish() -> None:
     assert suggestion_texts(tracker, state_at(1400.0, cooldowns=[flash_timer("flash")])) == [
         "Zed has no Flash for 5:00: punish it"
     ]
+
+
+async def test_a_flash_mark_on_a_renamed_flash_suggests_nothing_about_the_snowball() -> None:
+    # One of ARAM: Mayhem's augments renames Flash in play. With the snowball in the first place,
+    # a Flash mark must not start the snowball's timer and call that a chance to punish.
+    answers: list[JsonValue | None] = [
+        aram_answer_with_zeds_flash_as(
+            RENAMED_FLASH_SPELL_ID, ("Mark", "Flash"), game_time_seconds=600.0 + place * 0.5
+        )
+        for place in range(3)
+    ]
+    engine = await engine_on(ScriptedGame(answers))
+    # In ARAM the strip keeps the scoreboard's order: Zed is the third enemy listed.
+    engine.mark_cooldown(3, "flash")
+    assert await new_callout_texts(engine, 2) == []
+    assert engine.current_state.cooldowns == []
 
 
 def test_a_marked_ultimate_is_a_window_to_fight() -> None:
