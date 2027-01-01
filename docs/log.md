@@ -17,14 +17,19 @@ skill has the format.
   to be merged once they were reviewed and the checks green; what a player reads differently is in
   the entries below and in `HANDOFF.md`, item 1, for the owner to look at in the build.
 - The six fixes were then read by five reviewers, each from one angle, and each of their 19 findings
-  by a second reader who tried to refute it. All 19 were confirmed and none was a wrong behaviour of
-  a fix. Four changed code, test first: scoring a recording follows the engine's rule on gold that
-  cannot be priced, and the post-game chart draws no estimated lead for such a minute; a Riot ID
-  without a game name tells nobody apart; two participants of one team and champion take nothing
-  from the end-of-game stats; the evidence list names the two kinds of ping apart. The rest were
-  statements that said too little, and comments the fixes had left behind: "queue" where a record
-  is of the mode, when a card's gold is absent, and why the gold tracker is still fed. The entries
-  below are written with those corrections; the commit messages of the fixes are as they were.
+  by a second reader who tried to refute it. All 19 were confirmed. None was a wrong behaviour on a
+  recorded game; one was wrong on an input no recording holds, two participants of one team and
+  champion in a game's details. Four changed code, test first: scoring a recording follows the
+  engine's rule on gold that cannot be priced, and the post-game chart draws no estimated lead for
+  such a minute; a Riot ID that is only the placeholder tells nobody apart; two participants of one
+  team and champion take nothing from the end-of-game stats; the evidence list names the two kinds
+  of ping apart. The rest were statements that said too little, and comments the fixes had left
+  behind: "queue" where a record is of the mode, when a card's gold is absent, and why the gold
+  tracker is still fed. Two more readers then went over those changes: nothing was wrong on a
+  recorded game or a likely answer. Taken in from them: a Riot ID with a tag and no game name still
+  finds you, tests for a minute's start and for the carry line in a full case, and wording that
+  said too much. The entries below are written with those corrections; the commit messages of the
+  fixes are as they were.
 - A game first recorded on its loading screen (4 of 48) was scored from that answer, which names
   nobody: minute 0 read as the blue side with nobody alive, so its post-game win chance started at
   46.5% whatever the side, and a game on the red side would have taught the training one sample with
@@ -37,13 +42,17 @@ skill has the format.
   saved game once more, which took about 4 minutes for 94 games, and trains on what it reads.
 - Without the patch's item catalog the gold read thousands short and was still called exact: the
   scoreboard's price of an item is what combining its parts costs, 29% of what the inventories of
-  the 48 recorded games were worth. No gold is shown then once any player holds an item: no card's
-  gold, no unspent gold and no "Gold" lead; with the experimental estimates on, the win chance takes
-  no gold lead and the "behind but winnable" call is not said until the catalog comes. The tracker
+  the 48 recorded games were worth. No estimate of gold is shown then once any player holds an
+  item: no card's gold or unspent gold and no "Gold" lead (the You panel's gold in hand is the
+  game's own figure and stays); with the experimental estimates on, the win chance takes no gold
+  lead and the "behind but winnable" call is not said until the catalog comes. The tracker
   is still fed every answer, so that what is earned and spent meanwhile is not lost. Scoring a
   recording follows the same rule: a minute whose items cannot be priced keeps no gold to be scored,
-  drawn or taught, and an item list in which no item can be read is no catalog. Every recorded game
-  had its catalog, so none showed it, and none of the 94 saved games teaches otherwise for it.
+  drawn or taught, and an item list in which no item can be read is no catalog. The post-game page
+  then draws its "Gold lead" over the minutes that could be priced, or an empty chart when none
+  could and the game has no timeline; whether to hide it then is the owner's to say. A recording's
+  list still prices it from its first answer, whenever the client gave it. Every recorded game had
+  its catalog, so none showed it, and none of the 94 saved games teaches otherwise for it.
 - "Records in this mode" counted a past game only in the very queue of this game. ARAM: Mayhem has
   seven queues (2400, 2401, 2403, 2405, 2410, and 3240 and 3270 for custom games, by the game's own
   list of queues) and its "Classic-ish" variant two (2450 and 3280). A past game now counts when its
@@ -64,10 +73,10 @@ skill has the format.
   recorded answers; no recorded game has such a pair. In such a game that enemy's line also showed
   your exact health, armor and the rest and now shows an estimate, so "Fight now", the "Gold" lead
   and the experimental win chance are right where they were wrong; and with that enemy listed above
-  you, the You panel read their line of the scoreboard and now reads yours. A Riot ID without a
-  game name, as the "#" the game gives for a player it hides, tells nobody apart, so the summoner
-  name decides then; no recorded answer gives one for the player on this machine. The kill feed
-  still names both alike, so a kill there goes to whoever is listed first.
+  you, the You panel read their line of the scoreboard and now reads yours. A Riot ID with neither
+  a game name nor a tag, as the "#" the game gives for a player it hides, tells nobody apart, so
+  the summoner name decides then; no recorded answer gives one for the player on this machine. The
+  kill feed still names both alike, so a kill there goes to whoever is listed first.
 - The full post-game case keeps what only the end-of-game stats hold. It asked the game's details
   for the time each player spent dead, their enemy-missing and all-in pings and the control wards
   they placed; no recorded details hold any of the four, and the end-of-game stats of all 44
