@@ -4,6 +4,11 @@ What the forms look like comes from the recorded games. Viego is given the champ
 and that champion's items, which the scoreboard goes on showing after he let go until he is next in
 sight (13 to 55 seconds in the Draft Pick of 2026-10-29T20-04-25Z); Neeko the teammate she looks
 like, or "Red_Minion_Wizard" with the minion's level; Gnar "GnarBig".
+
+The last three tests pin what those games show besides, on answers named as the game names players
+(`named_as_the_game_names`): the player on this machine in a form beside the champion they took it
+from, a kill the feed gives to a player in a form (by their own name in 83 of 83), and a scoreboard
+in another order (the player on this machine moves from the top to their place in 21 games).
 """
 
 import dataclasses
@@ -15,11 +20,20 @@ import pytest
 from pydantic import JsonValue
 
 from data_dragon_fixtures import fixture_patch_stats
-from game_payloads import DEFAULT_PLAYERS, PlayerSeed, all_game_data
+from game_payloads import (
+    ACTIVE_PLAYER_INDEX,
+    DEFAULT_PLAYERS,
+    ORDER,
+    PlayerSeed,
+    all_game_data,
+    champion_kill_event,
+    game_start_event,
+    named_as_the_game_names,
+)
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.game_state import GameSnapshot
-from leagueasymode.inference.gold import player_key
+from leagueasymode.inference.gold import GoldTracker, player_key
 from leagueasymode.overlay_state import PlayerCard, RankedStanding
 from leagueasymode.patch_data import CatalogItem, ItemCatalog
 from leagueasymode.player_forms import PlayerFormTracker
@@ -252,6 +266,29 @@ class ScriptedGame(GameApiClient):
         return self.answers.pop(0) if self.answers else None
 
 
+def records_by_place(
+    own_players: tuple[PlayerSeed, ...],
+) -> dict[tuple[str, str], GamePlayerRecord]:
+    """A record for each player: ranked, with as many points as their place among the players."""
+    return {
+        (seed.team, seed.champion_name.lower()): GamePlayerRecord(
+            champion_id=1,
+            record=PlayerRecord(
+                ranked=RankedStanding(
+                    queue="solo",
+                    tier="GOLD",
+                    division="II",
+                    league_points=place,
+                    wins=1,
+                    losses=1,
+                ),
+                recent_games=(),
+            ),
+        )
+        for place, seed in enumerate(own_players)
+    }
+
+
 async def cards_of_each_answer(
     answers: list[JsonValue], own_players: tuple[PlayerSeed, ...]
 ) -> list[dict[str, PlayerCard]]:
@@ -263,23 +300,7 @@ async def cards_of_each_answer(
     cards: list[dict[str, PlayerCard]] = []
     for _ in answers:
         await engine._take_one_answer()
-        engine._player_records = {
-            (seed.team, seed.champion_name.lower()): GamePlayerRecord(
-                champion_id=1,
-                record=PlayerRecord(
-                    ranked=RankedStanding(
-                        queue="solo",
-                        tier="GOLD",
-                        division="II",
-                        league_points=place,
-                        wins=1,
-                        losses=1,
-                    ),
-                    recent_games=(),
-                ),
-            )
-            for place, seed in enumerate(own_players)
-        }
+        engine._player_records = records_by_place(own_players)
         cards.append({card.champion_name: card for card in engine.current_state.players})
     return cards
 
@@ -382,3 +403,109 @@ def test_a_recorded_game_is_scored_on_the_champions_they_play(tmp_path: Path) ->
         ("CHAOS", "viego") in gold_estimates
         for gold_estimates in game.minute_gold_estimates.values()
     )
+
+
+async def test_you_stay_you_on_your_own_champion_through_a_form() -> None:
+    # You play Viego and possess the enemy's Darius, who stays on the scoreboard beside you.
+    viego = with_player(ACTIVE_PLAYER_INDEX, champion_name="Viego")
+    as_darius = with_player(ACTIVE_PLAYER_INDEX, viego, champion_name="Darius")
+    own_names = tuple(seed.champion_name for seed in viego)
+    answers = [
+        named_as_the_game_names(all_game_data(600.0 + index / 2, players=players), own_names)
+        for index, players in enumerate((viego, as_darius, as_darius, viego))
+    ]
+    engine = OverlayEngine(ScriptedGame(list(answers)), poll_interval_seconds=0.5)
+    own_cards = sorted(
+        ("ally" if seed.team == ORDER else "enemy", seed.champion_name) for seed in viego
+    )
+    for _ in answers:
+        await engine._take_one_answer()
+        cards = engine.current_state.players
+        assert [card.champion_name for card in cards if card.is_you] == ["Viego"]
+        assert sorted((card.side, card.champion_name) for card in cards) == own_cards
+
+
+def test_a_kill_by_a_player_in_another_form_is_theirs() -> None:
+    # The enemy's Viego kills your Garen while the scoreboard shows him as a Garen too. The feed
+    # names him by his own champion, as it did every player in another form in the recorded games.
+    viego = with_player(VI_PLACE, champion_name="Viego")
+    as_garen = with_player(VI_PLACE, viego, champion_name="Garen")
+    own_names = tuple(seed.champion_name for seed in viego)
+    kill = champion_kill_event(1, 601.0, "Viego", "Garen", [])
+    forms = PlayerFormTracker()
+    gold_tracker = GoldTracker()
+    before = forms.in_own_forms(
+        GameSnapshot.model_validate(
+            named_as_the_game_names(all_game_data(600.0, players=viego), own_names)
+        )
+    )
+    gold_before = gold_tracker.update(before, None)
+    after = forms.in_own_forms(
+        GameSnapshot.model_validate(
+            named_as_the_game_names(
+                all_game_data(601.5, [game_start_event(), kill], players=as_garen), own_names
+            )
+        )
+    )
+    gold_after = gold_tracker.update(after, None)
+    killer = after.player_named("Viego")
+    assert killer is not None
+    assert player_key(killer) == ("CHAOS", "viego")
+    # Nobody is kept under the form's champion, and the kill's gold is the killer's alone.
+    assert set(gold_after) == {(seed.team, seed.champion_name.lower()) for seed in viego}
+    paid_for_the_kill = [
+        key
+        for key, estimate in gold_after.items()
+        if estimate.total_gold - gold_before[key].total_gold >= 300
+    ]
+    assert paid_for_the_kill == [("CHAOS", "viego")]
+
+
+async def test_another_order_of_the_scoreboard_keeps_marks_and_records() -> None:
+    # An ARAM, as the recorded ones begin: you at the top of the list, then in your place. Then
+    # the enemies in another order, which no recorded game had.
+    seeds = tuple(
+        dataclasses.replace(seed, position="", summoner_spells=("Flash", "Mark"))
+        for seed in DEFAULT_PLAYERS
+    )
+    you = seeds[ACTIVE_PLAYER_INDEX]
+    you_first = (you, *seeds[:ACTIVE_PLAYER_INDEX], *seeds[ACTIVE_PLAYER_INDEX + 1 :])
+    enemies_turned = (*seeds[:5], *reversed(seeds[5:]))
+    answers = [
+        named_as_the_game_names(
+            all_game_data(
+                600.0 + index / 2,
+                players=players,
+                active_player_index=players.index(you),
+                map_number=12,
+                game_mode="KIWI",
+            )
+        )
+        for index, players in enumerate((you_first, seeds, enemies_turned))
+    ]
+    engine = OverlayEngine(ScriptedGame(list(answers)), poll_interval_seconds=0.5)
+    engine._patch_stats = fixture_patch_stats()
+    await engine._take_one_answer()
+    trackers = engine._trackers
+    engine._player_records = records_by_place(seeds)
+    timer = engine.mark_cooldown(1, "flash")
+    assert timer is not None
+    assert timer.champion_name == "Darius"
+    for _ in answers[1:]:
+        await engine._take_one_answer()
+        state = engine.current_state
+        assert [card.champion_name for card in state.players if card.is_you] == ["Ahri"]
+        # The mark stays on the enemy it was set on, and everyone keeps their own record.
+        assert [running.champion_name for running in state.cooldowns] == ["Darius"]
+        assert {card.champion_name: points_shown(card) for card in state.players} == {
+            seed.champion_name: place for place, seed in enumerate(seeds)
+        }
+    # One game throughout: what the engine follows of it goes on.
+    assert engine._trackers is trackers
+    # The strip, and so the slot the next mark counts, follows the list.
+    enemy_slots = {
+        card.champion_name: card.enemy_slot
+        for card in engine.current_state.players
+        if card.side == "enemy"
+    }
+    assert enemy_slots == {"Lux": 1, "Caitlyn": 2, "Zed": 3, "Vi": 4, "Darius": 5}
