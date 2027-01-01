@@ -3,6 +3,10 @@
 A player was known by team and champion alone, so two Zeds on a team shared one gold figure, one
 experience estimate and one trip to base. None of the 47 recorded games has such a team; one has a
 Neeko who looks like a teammate, who is given back her own champion first (`test_player_forms.py`).
+
+An enemy on the champion you play is not you either. The game gives every player their champion's
+name as their summoner name, the player on this machine too, so that name fits both; only your own
+line of the scoreboard bears your Riot ID. No recorded game has the same champion on both teams.
 """
 
 import asyncio
@@ -16,13 +20,16 @@ from pydantic import JsonValue
 
 from data_dragon_fixtures import fixture_patch_stats
 from game_payloads import (
+    ACTIVE_PLAYER_INDEX,
     CHAMPION_IDS,
     DEFAULT_PLAYERS,
+    HIDDEN_RIOT_ID,
     PlayerSeed,
     all_game_data,
     champion_kill_event,
     champion_summary,
     gameflow_session,
+    named_as_the_game_names,
     puuid_of,
     ranked_stats,
 )
@@ -56,6 +63,7 @@ CATALOG: Final = ItemCatalog(
 FIRST_ZED_KEY: Final = ("CHAOS", "zed")
 SECOND_ZED_KEY: Final = ("CHAOS", "zed#2")
 SECOND_ZED_NAME: Final = "Second Shadow"
+ENEMY_TOP_PLACE: Final = 5
 
 
 def with_two_zeds(
@@ -261,3 +269,65 @@ def test_the_overlay_shows_each_of_the_two_their_own_numbers() -> None:
     # Each can be marked on their own.
     assert {first_zed.enemy_slot, second_zed.enemy_slot} <= {1, 2, 3, 4, 5}
     assert first_zed.enemy_slot != second_zed.enemy_slot
+
+
+def players_of(payload: JsonValue) -> list[dict[str, JsonValue]]:
+    """The players of a built answer, in the scoreboard's order."""
+    assert isinstance(payload, dict)
+    players = payload["allPlayers"]
+    assert isinstance(players, list)
+    return [player for player in players if isinstance(player, dict)]
+
+
+def who_is_you(payload: JsonValue) -> list[int]:
+    """The places of the scoreboard whose player an answer takes for the one on this machine."""
+    snapshot = GameSnapshot.model_validate(payload)
+    return [
+        place for place, player in enumerate(snapshot.players) if snapshot.is_active_player(player)
+    ]
+
+
+def test_an_enemy_on_your_champion_is_not_you() -> None:
+    # Chaos's top laner is on Ahri, as you are, which a blind pick allows.
+    mirror = tuple(
+        dataclasses.replace(seed, champion_name="Ahri") if place == ENEMY_TOP_PLACE else seed
+        for place, seed in enumerate(DEFAULT_PLAYERS)
+    )
+    payload = named_as_the_game_names(
+        all_game_data(600.0, players=mirror, game_mode="SWIFTPLAY", current_gold=725.0)
+    )
+    assert who_is_you(payload) == [ACTIVE_PLAYER_INDEX]
+    state = compute_overlay_state(payload, gold_tracker=GoldTracker())
+    both_ahris = [card for card in state.players if card.champion_name == "Ahri"]
+    assert [(card.side, card.is_you) for card in both_ahris] == [("ally", True), ("enemy", False)]
+    # The gold in your hand is the game's own figure, and yours alone.
+    assert [
+        (card.gold.source, card.gold.unspent_gold == 725) for card in both_ahris if card.gold
+    ] == [("exact", True), ("estimate", False)]
+
+
+def test_a_list_in_which_nobody_bears_your_riot_id_finds_you_by_summoner_name() -> None:
+    as_the_game_names = named_as_the_game_names(all_game_data(600.0))
+    assert isinstance(as_the_game_names, dict)
+    # Your own line hidden behind your champion's name, as everyone else's is.
+    hidden_like_everyone: dict[str, JsonValue] = {
+        **as_the_game_names,
+        "allPlayers": [{**player, **HIDDEN_RIOT_ID} for player in players_of(as_the_game_names)],
+    }
+    # An answer that knows no Riot ID at all, yours neither: the summoner name is all there is.
+    built = all_game_data(600.0)
+    assert isinstance(built, dict)
+    active_player = built["activePlayer"]
+    assert isinstance(active_player, dict)
+    without_riot_ids: dict[str, JsonValue] = {
+        **built,
+        "activePlayer": {
+            name: value for name, value in active_player.items() if name not in HIDDEN_RIOT_ID
+        },
+        "allPlayers": [
+            {name: value for name, value in player.items() if name not in HIDDEN_RIOT_ID}
+            for player in players_of(built)
+        ],
+    }
+    payloads = (hidden_like_everyone, without_riot_ids)
+    assert [who_is_you(payload) for payload in payloads] == [[ACTIVE_PLAYER_INDEX]] * 2

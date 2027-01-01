@@ -410,6 +410,11 @@ class GameSnapshot(RiotPayloadModel):
     def is_active_player(self, player: ScoreboardPlayer) -> bool:
         """Return whether a player of the scoreboard is the one on this machine.
 
+        The game gives every player the name of their champion as their summoner name, the one on
+        this machine too, so an enemy on your champion has your summoner name. Your Riot ID is on
+        your own line of the scoreboard alone, so it decides wherever a line bears it; the summoner
+        name decides only in an answer in which none does.
+
         Args:
             player: A player of the scoreboard.
 
@@ -419,10 +424,9 @@ class GameSnapshot(RiotPayloadModel):
         active_player = self.active_player
         if active_player is None:
             return False
-        return any(
-            player.is_named(active_name)
-            for active_name in (active_player.riot_id, active_player.summoner_name)
-        )
+        if self.player_named(active_player.riot_id) is not None:
+            return player.is_named(active_player.riot_id)
+        return player.is_named(active_player.summoner_name)
 
     def ally_team(self) -> str:
         """Return the team of the player on this machine; `ORDER` when spectating.

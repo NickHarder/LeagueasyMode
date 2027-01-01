@@ -175,10 +175,11 @@ def _own_form_of(
     """Return a player as themselves, given how they were last known.
 
     The champion a player was first seen on is theirs, unless the overlay started while they were
-    in another form. The game hides a player behind the name of the champion they play, so an
-    answer that gives them the champion of that name settles it. A player whose own name shows,
-    as the one on this machine and their friends, has no such sign: for them it is the champion
-    they are then shown on for longer than any form lasts, but for a disguise.
+    in another form. The game gives a player the name of the champion they play as their summoner
+    name, so an answer that gives them the champion of that name settles it. That holds for the
+    player on this machine and for the friends whose Riot ID shows too: in the recorded games only
+    a Practice Tool's bots bore a name of their own. A player so named has no such sign: for them
+    it is the champion they are then shown on for longer than any form lasts, but for a disguise.
 
     Args:
         player: The player, as the answer shows them.
