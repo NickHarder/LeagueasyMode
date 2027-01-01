@@ -3,7 +3,7 @@
 If you are picking this work up, human or model: read this file top to bottom first. The `handoff` skill
 refreshes it; it describes the current state.
 
-Last updated: 2027-01-01, on `claude/exciting-wozniak-a1u8l8` at `65a8158`. The whole-project review
+Last updated: 2027-01-01, on `claude/exciting-wozniak-a1u8l8` at `db798a5`. The whole-project review
 and the work on it were merged into `main` on 2026-12-22 (`eeb66cb`, build 270). The second round
 followed that day (`5578086`, pull request 129, build 274, which the owner has installed): "Open with League",
 older missed games asked for by number, what ARAM: Mayhem's recordings showed to be wrong, and the
@@ -11,7 +11,7 @@ gold, experience and position estimates repaired on the sound games. On 2026-12-
 to have the fights and the win chance trained instead of guessed (`ef42a36`, pull request 130, build
 276). The same day the owner asked for the app to train them itself after each game, and approved
 it (`acdaa3c`, pull request 131, build 278). On 2027-01-01 six faults in how the game's answers
-are read were fixed on the branch, pushed and not merged: no build has them (item 1 below).
+are read were fixed and reviewed; the owner had them merged once the checks were green (item 1).
 
 ## Where things stand
 
@@ -23,7 +23,7 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 2522 tests (168 more in Chromium, run 2026-12-27; no page changed since), secrets; about 3 minutes | `make gate` (run 2027-01-01); `uv run pytest -m browser` |
+| Gate | Green: lint, 2536 tests (168 more in Chromium, run 2027-01-01), secrets; about 3 minutes | `make gate` (run 2027-01-01); `uv run pytest -m browser` |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
 | Real game data | 48 games in the recordings repository, the newest of 2026-12-27 (a Practice Tool game; the newest real one is of 2026-11-15): 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 3 Practice Tool; and 46 fetched games beside them. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
 | Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |
@@ -59,11 +59,13 @@ In `AGENTS.md`, this project's own included: every session reads that file.
 
 ## Open, for the owner
 
-1. **Look at the six fixes of 2027-01-01, then say whether they go into a build** (`docs/log.md`).
-   A player reads differently: the roast keeps its grey-screen lines and shows, for the first time
-   on a real game, the lines on pings and, on the Rift, on no control wards; F and D on an enemy
-   whose Flash an augment renamed; no gold while the items cannot be priced. That build's first
-   start reads every saved game once more, about 4 minutes, and trains on them again.
+1. **Look at what the six fixes of 2027-01-01 changed for a player; say what should read
+   otherwise** (`docs/log.md`). The roast's full case keeps its grey-screen lines and first shows
+   the lines on pings and, on the Rift, on no control wards; one can take the place of a later line
+   about the same teammate (three each at most). Its evidence names "enemy-missing pings" and
+   "all-in pings", new words, and files them under "the game's details", though they are from the
+   end-of-game stats. F and D on a Flash an augment renamed; no gold while the items cannot be
+   priced. That build's first start reads every saved game again, about 4 minutes, and retrains.
 2. **Say how macOS showed "Open with League"**, if it did: its notice, and the name in System
    Settings, Login Items. It works: on 2026-12-27 it opened the app by itself with the real client.
 3. **Say whether players may be looked up again each game.** A rank and a record stood still from
@@ -98,9 +100,9 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    gold" leans to your team by 921 gold there: an enemy's items show as your team last saw them.)
 14. **Three choices on the Rift.** "Vi went back · returns ~0:24" is wrong for enemies: in 26 of 28
    cases they were out on the map when their new item showed, and 15 of 148 such trips were shopping
-   while dead. Say "seen with new items", or drop it?
-   Hide the camp timers with the jungle path they are read from? Drop the callout of where a jungler
-   is at 4:00, which foretells the next game worse than always naming one half (38% against 44%)?
+   while dead. Say "seen with new items", or drop it? Hide the camp timers with the jungle path they
+   are read from? Drop the callout of where a jungler is at 4:00, which foretells the next game
+   worse than always naming one half (38% against 44%)?
 15. **A win chance for ARAM: Mayhem**, trained on its own games and behind "Show experimental
     estimates" as the Rift's is: offered on 2026-12-27 and not answered.
 
