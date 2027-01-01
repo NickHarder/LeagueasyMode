@@ -360,7 +360,7 @@ class PlayerRecord:
     four_minute_sides: FourMinuteSides | None = None
     # Their newest games at 10:00, newest first; a game whose timeline did not say is left out.
     early_games: tuple[EarlyGame, ...] = ()
-    # The recent games on any other map, newest first, whatever their queue: those of the queue
+    # The recent games on any other map, newest first, whatever their queue: those of the mode
     # being played are picked out for the card (`intel.queue_record_of`).
     games_off_the_rift: tuple[QueueGame, ...] = ()
 

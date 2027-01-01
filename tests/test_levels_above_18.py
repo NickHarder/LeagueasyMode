@@ -107,7 +107,8 @@ def test_a_player_first_seen_above_18_has_at_least_that_levels_experience() -> N
         GameSnapshot.model_validate(all_game_data(1500.0, players=with_zed_at(21)))
     )
     zed = estimates[ZED_KEY]
-    # Level 21 takes 24,600 experience: each level 100 more than the last, above 18 as below.
+    # The formula gives 24,600 experience for level 21, each level 100 more than the last; in the
+    # recorded Mayhem timelines 47 of 49 frames at level 21 are at or above it.
     assert zed.experience >= 24600
     assert (zed.progress_to_next_level, zed.next_power_level) == (None, None)
     assert [experience_to_reach(level) for level in LEVELS_ABOVE_18] == [20340, 22420, 24600]

@@ -167,10 +167,10 @@ class PlayerIntel(BaseModel):
 
 
 class QueueRecord(BaseModel):
-    """What a player's recent games in this game's queue say, in a game off Summoner's Rift.
+    """What a player's recent games in this game's mode say, in a game off Summoner's Rift.
 
     Counted as `PlayerIntel` counts the games on the Rift, from the same match history: in an
-    ARAM: Mayhem, those in ARAM: Mayhem and no other.
+    ARAM: Mayhem, those in ARAM: Mayhem, whichever of its queues each was in, and no other.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -260,7 +260,7 @@ class NextItemEstimate(BaseModel):
     # Its price less the components they hold toward it.
     remaining_gold: int
     # The chance they hold that much now, and when they will at their income so far; None while
-    # their gold is not followed.
+    # their gold is not followed or the items cannot be priced.
     chance_to_afford: float | None
     affordable_at_game_time_seconds: float | None
 
@@ -353,7 +353,8 @@ class PlayerCard(BaseModel):
     # Off the Rift: their recent games in this game's mode. None on the Rift, until the client
     # has answered, and in a game whose queue the client does not say.
     queue_record: QueueRecord | None = None
-    # None while the engine does not follow the game's gold.
+    # None while the engine does not follow the game's gold, and while it cannot price the items:
+    # no item catalog yet, and someone holds an item.
     gold: GoldEstimate | None = None
     # None while the engine does not follow the players' experience.
     level_estimate: LevelEstimate | None = None
@@ -695,7 +696,7 @@ class OverlayPreferences(BaseModel):
     # games (an independent review, 2026-11-04: a win chance no better than a coin flip, likely
     # places right 25% to 38% of the time).
     show_experimental_estimates: bool = False
-    # Off the Rift, as in ARAM, the overview's record is of the queue being played and not of
+    # Off the Rift, as in ARAM, the overview's record is of the mode being played and not of
     # their games on the Rift; off until the owner has seen it.
     show_queue_records: bool = False
     # How many of each team have learned their ultimate, beside the team's name in the overview;

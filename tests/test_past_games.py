@@ -199,7 +199,8 @@ def test_a_game_that_teaches_nothing_of_the_rift_is_left_out(game: JsonValue) ->
 
 @pytest.mark.parametrize("queue_id", [2401, 2403, 2405, 2410, 3240, 3270, 2450, 3280])
 def test_a_past_mayhem_of_any_of_its_queues_teaches_nothing_of_the_rift(queue_id: int) -> None:
-    # A past game is left out by its map, whichever of Mayhem's queues it was in.
+    # A guard, which passed before: a past Mayhem is left out whichever of its queues it was in,
+    # by its queue, which teaches nothing of the Rift, and by its map as well.
     game = past_game(7, queue_id=queue_id, map_id=12)
     assert past_games_in(answers_with(game, timelines={7: game_timeline()})) == []
 

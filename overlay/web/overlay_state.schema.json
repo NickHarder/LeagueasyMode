@@ -1580,7 +1580,7 @@
     },
     "QueueRecord": {
       "additionalProperties": false,
-      "description": "What a player's recent games in this game's queue say, in a game off Summoner's Rift.\n\nCounted as `PlayerIntel` counts the games on the Rift, from the same match history: in an\nARAM: Mayhem, those in ARAM: Mayhem and no other.",
+      "description": "What a player's recent games in this game's mode say, in a game off Summoner's Rift.\n\nCounted as `PlayerIntel` counts the games on the Rift, from the same match history: in an\nARAM: Mayhem, those in ARAM: Mayhem, whichever of its queues each was in, and no other.",
       "properties": {
         "recent_game_count": {
           "title": "Recent Game Count",

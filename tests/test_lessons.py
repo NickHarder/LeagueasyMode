@@ -81,7 +81,8 @@ EVERY_MAYHEM_QUEUE_ID: Final = (2400, 2401, 2403, 2405, 2410, 3240, 3270, 2450, 
 def test_a_mayhem_of_any_of_its_queues_teaches_its_fights_and_not_the_win_chance(
     tmp_path: Path, queue_id: int
 ) -> None:
-    # What a game teaches goes by its map, so no queue of Mayhem's needs naming for it.
+    # A guard, which passed before: no queue of Mayhem's needs naming. None is among the queues
+    # that teach the win chance or the bots' queues, and their map gives no win samples either.
     lesson = lesson_from(recording_with_a_fight(tmp_path, queue_id=queue_id, map_number=12))
     assert len(lesson.fights) == 1
     assert lesson.own_rift_game is None

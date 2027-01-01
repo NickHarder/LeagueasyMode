@@ -184,7 +184,7 @@ export function isPlayerIntel(value) {
         isNumberOrNull(value["ten_minute_gold"]) &&
         typeof value["ten_minute_games"] === "number");
 }
-/** Return whether a value is a player's record in this game's queue as the engine sends it. */
+/** Return whether a value is a player's record in this game's mode as the engine sends it. */
 export function isQueueRecord(value) {
     return (isRecord(value) &&
         typeof value["recent_game_count"] === "number" &&
