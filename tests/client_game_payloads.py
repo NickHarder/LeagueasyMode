@@ -32,6 +32,15 @@ LANES: Final = {
     4: ("BOTTOM", "CARRY"),
     5: ("BOTTOM", "SUPPORT"),
 }
+# What no recorded game's details hold, and every recorded end-of-game stats do, by these names.
+FIELDS_ONLY_THE_END_OF_GAME_STATS_HOLD: Final = (
+    "totalTimeSpentDead",
+    "enemyMissingPings",
+    "allInPings",
+    "detectorWardsPlaced",
+)
+SUMMONERS_RIFT_MAP_ID: Final = 11
+HOWLING_ABYSS_MAP_ID: Final = 12
 
 
 def summary_payload() -> JsonValue:
@@ -118,6 +127,27 @@ def details_payload(
     }
 
 
+def real_shaped_details(*, map_id: int | None = SUMMONERS_RIFT_MAP_ID) -> JsonValue:
+    """Return the ten players' details in the shape every recorded game's have.
+
+    They name the map, and hold none of the fields that only the end-of-game stats hold.
+
+    Args:
+        map_id: The map the game was played on; None for details that name no map.
+    """
+    details = details_payload()
+    assert isinstance(details, dict)
+    participants = details["participants"]
+    assert isinstance(participants, list)
+    for participant in participants:
+        assert isinstance(participant, dict)
+        stats = participant["stats"]
+        assert isinstance(stats, dict)
+        for field_name in FIELDS_ONLY_THE_END_OF_GAME_STATS_HOLD:
+            stats.pop(field_name, None)
+    return {**details, "mapId": map_id} if map_id is not None else details
+
+
 def timeline_payload(*, listed: bool = False) -> JsonValue:
     """Return a frame a minute to 20:00; red side pulls ahead, and Ahri dies alone to LeBlanc.
 
@@ -170,7 +200,11 @@ def timeline_payload(*, listed: bool = False) -> JsonValue:
 
 
 def end_of_game_payload(
-    *, names_given: bool = True, blue_players: int = 5, local_puuid: str = "placeholder-puuid-3"
+    *,
+    names_given: bool = True,
+    blue_players: int = 5,
+    local_puuid: str = "placeholder-puuid-3",
+    more_stats_by_participant_id: dict[int, dict[str, JsonValue]] | None = None,
 ) -> JsonValue:
     """Return the end-of-game stats of the same game, as the client is documented to send them.
 
@@ -178,6 +212,7 @@ def end_of_game_payload(
         names_given: Whether each player's stats name their champion.
         blue_players: How many players the blue team has.
         local_puuid: The PUUID of the player on this machine.
+        more_stats_by_participant_id: Counters a player's stats hold besides, or hold otherwise.
     """
     teams: list[JsonValue] = []
     for team_id, participant_ids in ((100, range(1, blue_players + 1)), (200, range(6, 11))):
@@ -201,6 +236,7 @@ def end_of_game_payload(
                         "VISION_SCORE": 10 + participant_id,
                         "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": 1000 * participant_id,
                         "totalTimeSpentDead": 30 * (11 - participant_id),
+                        **(more_stats_by_participant_id or {}).get(participant_id, {}),
                     },
                 }
             )

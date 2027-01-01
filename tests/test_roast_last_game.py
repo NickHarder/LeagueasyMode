@@ -2,6 +2,7 @@
 
 import asyncio
 import dataclasses
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
@@ -9,10 +10,19 @@ import aiohttp
 from aiohttp import web
 from pydantic import JsonValue
 
-from client_game_payloads import details_payload, summary_payload, timeline_payload
+from client_game_payloads import (
+    CHAMPIONS,
+    HOWLING_ABYSS_MAP_ID,
+    SUMMONERS_RIFT_MAP_ID,
+    details_payload,
+    end_of_game_payload,
+    real_shaped_details,
+    summary_payload,
+    timeline_payload,
+)
 from data_dragon_fixtures import fixture_patch_stats
 from game_payloads import ACTIVE_PLAYER_INDEX, DEFAULT_PLAYERS, all_game_data, champion_kill_event
-from leagueasymode.cli import after_the_game
+from leagueasymode.cli import _keep_quick_roast, after_the_game
 from leagueasymode.data_dragon import PatchStats
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.friends import FriendsList
@@ -21,9 +31,15 @@ from leagueasymode.game_state import GameSnapshot
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.overlay_state import OverlayPreferences
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH
-from leagueasymode.recorder import GAME_DETAILS_PATH_TEMPLATE, TIMELINE_PATH_TEMPLATE
-from leagueasymode.roast.case import CaseOptions
+from leagueasymode.recorder import (
+    END_OF_GAME_STATS_PATH,
+    GAME_DETAILS_PATH_TEMPLATE,
+    TIMELINE_PATH_TEMPLATE,
+)
+from leagueasymode.roast.case import CaseOptions, build_case
 from leagueasymode.roast.case_view import case_view
+from leagueasymode.roast.end_of_game import quick_game_roast
+from leagueasymode.roast.exhibits import Exhibit
 from leagueasymode.roast.last_game import LastGameRoast, last_game_roast, roast_path_beside
 from leagueasymode.roast.rules import LaneRules, RoastRules
 from leagueasymode.scoring import read_recorded_game
@@ -34,6 +50,10 @@ CLIENT_GAME_ID: Final = 9000000202
 # Ahri, the active player of the built games, is their third participant.
 AHRI_ID: Final = 3
 LEBLANC_ID: Final = 8
+# The statistics no recorded details hold: only the end-of-game stats give them.
+ONLY_IN_THE_END_OF_GAME_STATS: Final = frozenset(
+    {"time_dead", "enemy_missing_pings", "all_in_pings", "control_wards"}
+)
 
 
 def snapshot_as(game_name: str, tag_line: str) -> GameSnapshot:
@@ -53,6 +73,47 @@ def client_resources(details: JsonValue) -> dict[str, JsonValue]:
         GAME_DETAILS_PATH_TEMPLATE.format(game_id=CLIENT_GAME_ID): details,
         TIMELINE_PATH_TEMPLATE.format(game_id=CLIENT_GAME_ID): timeline_payload(),
     }
+
+
+def full_case(details: JsonValue, end_of_game_stats: JsonValue | None = None) -> LastGameRoast:
+    """The full case on Ahri's machine, from a recording that may hold the end-of-game stats."""
+    recorded = client_resources(details)
+    if end_of_game_stats is not None:
+        recorded[END_OF_GAME_STATS_PATH] = end_of_game_stats
+    roast = last_game_roast(recorded, snapshot_as("Player 3", "TEST"), lane_rules=LaneRules())
+    assert roast is not None
+    assert roast.defendant_participant_id == AHRI_ID
+    return roast
+
+
+def template_ids(roast: LastGameRoast, *, target: str = "team", spice: int = 1) -> list[str]:
+    """The templates that write the lines of a case about a target."""
+    case = build_case(
+        list(roast.game.players),
+        roast.game.ledger,
+        roast.defendant_participant_id,
+        remade=roast.game.remade,
+        options=CaseOptions(target=target, spice=spice),
+        rules=RoastRules(),
+    )
+    return [line.template_id for line in case.lines]
+
+
+def players_of(end_of_game_stats: JsonValue, team_index: int) -> list[JsonValue]:
+    """One team's players in the end-of-game stats, to change where they are."""
+    assert isinstance(end_of_game_stats, dict)
+    teams = end_of_game_stats["teams"]
+    assert isinstance(teams, list)
+    team = teams[team_index]
+    assert isinstance(team, dict)
+    players = team["players"]
+    assert isinstance(players, list)
+    return players
+
+
+def keys_named(exhibits: Mapping[str, Exhibit], exhibit_name: str) -> list[str]:
+    """The keys of one statistic's exhibits, such as every player's "time_dead/p<id>"."""
+    return sorted(key for key in exhibits if key.split("/")[0] == exhibit_name)
 
 
 async def no_patch_stats(_game_version: str | None) -> PatchStats | None:
@@ -107,6 +168,192 @@ def test_without_details_or_an_answer_there_is_no_case() -> None:
     assert last_game_roast(resources, None, lane_rules=LaneRules()) is None
 
 
+def test_the_full_case_takes_the_time_dead_from_the_end_of_game_stats() -> None:
+    exhibits = full_case(real_shaped_details(), end_of_game_payload()).game.ledger.exhibits
+    assert exhibits["time_dead/p3"].value == 30 * (11 - 3)
+    assert exhibits["time_dead/p3"].display == "4:00"
+    assert exhibits["time_dead/p3"].source.kind == "game"
+    assert exhibits["time_dead/p3"].source.path == "teams[0].players[2].stats.totalTimeSpentDead"
+    assert len(keys_named(exhibits, "time_dead")) == 10
+
+
+def test_a_grey_screen_line_of_the_quick_case_stays_in_the_full_case() -> None:
+    quick = quick_game_roast(end_of_game_payload())
+    assert quick is not None
+    assert "self-grey-screen" in template_ids(quick)
+    full = full_case(real_shaped_details(), end_of_game_payload())
+    assert "self-grey-screen" in template_ids(full)
+
+
+def test_the_carry_index_adds_the_teammates_time_dead_from_the_end_of_game_stats() -> None:
+    exhibits = full_case(real_shaped_details(), end_of_game_payload()).game.ledger.exhibits
+    assert exhibits["teammates_time_dead/p3"].value == 30 * (10 + 9 + 7 + 6)
+    assert "carry_impossibility_index/p3" in exhibits
+
+
+def test_players_are_matched_by_team_and_champion_not_by_their_order() -> None:
+    stats = end_of_game_payload()
+    for team_index in (0, 1):
+        players_of(stats, team_index).reverse()
+    exhibits = full_case(real_shaped_details(), stats).game.ledger.exhibits
+    assert exhibits["time_dead/p3"].value == 30 * (11 - 3)
+    assert exhibits["time_dead/p3"].source.path == "teams[0].players[2].stats.totalTimeSpentDead"
+    assert exhibits["time_dead/p1"].value == 30 * (11 - 1)
+    assert exhibits["time_dead/p1"].source.path == "teams[0].players[4].stats.totalTimeSpentDead"
+    assert exhibits["time_dead/p6"].value == 30 * (11 - 6)
+    assert exhibits["time_dead/p6"].source.path == "teams[1].players[4].stats.totalTimeSpentDead"
+
+
+def test_the_same_champion_on_both_teams_is_matched_within_each_team() -> None:
+    ahri_champion_id = CHAMPIONS[AHRI_ID][0]
+    details = real_shaped_details()
+    assert isinstance(details, dict)
+    participants = details["participants"]
+    assert isinstance(participants, list)
+    sixth_participant = participants[5]
+    assert isinstance(sixth_participant, dict)
+    sixth_participant["championId"] = ahri_champion_id
+    stats = end_of_game_payload()
+    sixth_player = players_of(stats, 1)[0]
+    assert isinstance(sixth_player, dict)
+    sixth_player["championId"] = ahri_champion_id
+    exhibits = full_case(details, stats).game.ledger.exhibits
+    assert exhibits["time_dead/p3"].value == 30 * (11 - 3)
+    assert exhibits["time_dead/p3"].source.path == "teams[0].players[2].stats.totalTimeSpentDead"
+    assert exhibits["time_dead/p6"].value == 30 * (11 - 6)
+    assert exhibits["time_dead/p6"].source.path == "teams[1].players[0].stats.totalTimeSpentDead"
+
+
+def test_a_champion_twice_in_a_team_takes_nothing_from_the_end_of_game_stats() -> None:
+    stats = end_of_game_payload()
+    first_player = players_of(stats, 0)[0]
+    assert isinstance(first_player, dict)
+    # The stats now hold Ahri twice on the blue team and no Jax: which of the two is the details'
+    # Ahri cannot be told, and the details' Jax is not found at all.
+    first_player["championId"] = CHAMPIONS[AHRI_ID][0]
+    exhibits = full_case(real_shaped_details(), stats).game.ledger.exhibits
+    assert keys_named(exhibits, "time_dead") == sorted(
+        f"time_dead/p{participant_id}" for participant_id in (2, 4, 5, 6, 7, 8, 9, 10)
+    )
+
+
+def test_the_pings_come_from_the_end_of_game_stats() -> None:
+    stats = end_of_game_payload(
+        more_stats_by_participant_id={2: {"enemyMissingPings": 12, "allInPings": 6}}
+    )
+    roast = full_case(real_shaped_details(), stats)
+    exhibits = roast.game.ledger.exhibits
+    assert exhibits["enemy_missing_pings/p2"].value == 12
+    assert exhibits["enemy_missing_pings/p2"].source.path == (
+        "teams[0].players[1].stats.enemyMissingPings"
+    )
+    assert exhibits["all_in_pings/p2"].value == 6
+    assert exhibits["all_in_pings/p2"].source.path == "teams[0].players[1].stats.allInPings"
+    assert "question-marks" in template_ids(roast, target="player:2")
+
+
+def test_control_wards_come_from_the_end_of_game_stats_on_summoners_rift() -> None:
+    stats = end_of_game_payload(
+        more_stats_by_participant_id={
+            1: {"detectorWardsPlaced": 0},
+            2: {"detectorWardsPlaced": 3},
+        }
+    )
+    details = real_shaped_details(map_id=SUMMONERS_RIFT_MAP_ID)
+    exhibits = full_case(details, stats).game.ledger.exhibits
+    assert exhibits["control_wards/p1"].value == 0
+    assert exhibits["control_wards/p2"].value == 3
+    assert exhibits["control_wards/p2"].source.path == (
+        "teams[0].players[1].stats.detectorWardsPlaced"
+    )
+    # A player whose stats hold no count gets no exhibit, never a zero.
+    assert keys_named(exhibits, "control_wards") == ["control_wards/p1", "control_wards/p2"]
+
+
+def test_a_map_without_control_wards_gets_no_control_ward_exhibit_or_line() -> None:
+    stats = end_of_game_payload(
+        more_stats_by_participant_id={
+            participant_id: {"detectorWardsPlaced": 0} for participant_id in range(1, 11)
+        }
+    )
+    # On another map than Summoner's Rift, and in details that do not say which map it was.
+    for map_id in (HOWLING_ABYSS_MAP_ID, None):
+        roast = full_case(real_shaped_details(map_id=map_id), stats)
+        assert keys_named(roast.game.ledger.exhibits, "control_wards") == []
+        for spice in (1, 2, 3, 4):
+            for target in ("team", "enemy", "player:1", "player:2"):
+                assert "no-control-wards" not in template_ids(roast, target=target, spice=spice)
+
+
+def test_a_map_without_control_wards_still_gets_the_time_dead_and_the_pings() -> None:
+    stats = end_of_game_payload(
+        more_stats_by_participant_id={
+            2: {"enemyMissingPings": 12, "allInPings": 6, "detectorWardsPlaced": 0}
+        }
+    )
+    details = real_shaped_details(map_id=HOWLING_ABYSS_MAP_ID)
+    exhibits = full_case(details, stats).game.ledger.exhibits
+    assert len(keys_named(exhibits, "time_dead")) == 10
+    assert exhibits["enemy_missing_pings/p2"].value == 12
+    assert exhibits["all_in_pings/p2"].value == 6
+    assert keys_named(exhibits, "control_wards") == []
+
+
+def test_details_alone_give_none_of_the_four_and_never_a_zero() -> None:
+    # A fetched game: its details and timeline, and no end-of-game stats.
+    exhibits = full_case(real_shaped_details()).game.ledger.exhibits
+    assert not {key.split("/")[0] for key in exhibits} & ONLY_IN_THE_END_OF_GAME_STATS
+    assert "carry_impossibility_index/p3" not in exhibits
+    assert "longest_alive/p3" in exhibits
+
+
+def test_the_end_of_game_stats_of_another_game_are_not_used() -> None:
+    details = real_shaped_details()
+    stats = end_of_game_payload()
+    assert isinstance(details, dict)
+    assert isinstance(stats, dict)
+    details_naming_no_game = {name: value for name, value in details.items() if name != "gameId"}
+    stats_of_another_game: dict[str, JsonValue] = {**stats, "gameId": CLIENT_GAME_ID + 1}
+    stats_naming_no_game = {name: value for name, value in stats.items() if name != "gameId"}
+    for details_given, stats_given in (
+        (details, stats_of_another_game),
+        (details, stats_naming_no_game),
+        (details_naming_no_game, stats),
+        (details_naming_no_game, stats_naming_no_game),
+    ):
+        exhibits = full_case(details_given, stats_given).game.ledger.exhibits
+        assert not {key.split("/")[0] for key in exhibits} & ONLY_IN_THE_END_OF_GAME_STATS
+
+
+def test_a_field_the_details_hold_is_cited_from_the_details() -> None:
+    details = details_payload()
+    assert isinstance(details, dict)
+    stats = end_of_game_payload(
+        more_stats_by_participant_id={
+            AHRI_ID: {"totalTimeSpentDead": 999, "detectorWardsPlaced": 9, "enemyMissingPings": 9}
+        }
+    )
+    exhibits = full_case({**details, "mapId": SUMMONERS_RIFT_MAP_ID}, stats).game.ledger.exhibits
+    assert exhibits["time_dead/p3"].value == 30 * (11 - 3)
+    assert exhibits["time_dead/p3"].source.path == "participants[2].stats.totalTimeSpentDead"
+    assert exhibits["control_wards/p3"].value == 0
+    assert exhibits["control_wards/p3"].source.path == "participants[2].stats.detectorWardsPlaced"
+    assert exhibits["enemy_missing_pings/p3"].value == 0
+
+
+def test_only_what_the_details_lack_comes_from_the_end_of_game_stats() -> None:
+    # These details hold the time dead and not the all-in pings; the stats hold both.
+    details = details_payload()
+    assert isinstance(details, dict)
+    stats = end_of_game_payload(
+        more_stats_by_participant_id={AHRI_ID: {"totalTimeSpentDead": 999, "allInPings": 7}}
+    )
+    exhibits = full_case({**details, "mapId": SUMMONERS_RIFT_MAP_ID}, stats).game.ledger.exhibits
+    assert exhibits["time_dead/p3"].source.path == "participants[2].stats.totalTimeSpentDead"
+    assert exhibits["all_in_pings/p3"].value == 7
+    assert exhibits["all_in_pings/p3"].source.path == "teams[0].players[2].stats.allInPings"
+
+
 def test_the_roast_is_kept_beside_the_summary() -> None:
     assert roast_path_beside(Path("history") / "last-game.json") == (
         Path("history") / "last-game-roast.json"
@@ -149,6 +396,41 @@ async def test_after_a_game_its_roast_is_kept_and_a_game_without_one_forgets_it(
         eight_players, no_patch_stats, history_path=history_path, summary_path=summary_path
     )
     assert not roast_path.exists()
+
+
+async def test_after_a_game_the_full_case_kept_holds_the_time_dead_of_the_quick_one(
+    tmp_path: Path,
+) -> None:
+    summary_path = tmp_path / "history" / "last-game.json"
+    summary_path.parent.mkdir()
+    roast_path = roast_path_beside(summary_path)
+    # As `leagueasymode run` does: the quick case when the stats come, the full one after scoring.
+    _keep_quick_roast(end_of_game_payload(), summary_path, frozenset())
+    quick = LastGameRoast.model_validate_json(roast_path.read_text())
+    recording = write_scored_recording(
+        tmp_path,
+        players_at(are_positions_given=True),
+        timeline=timeline_payload(),
+        details=real_shaped_details(),
+        client_answers={
+            CHAMPION_SUMMARY_PATH: summary_payload(),
+            END_OF_GAME_STATS_PATH: end_of_game_payload(),
+        },
+    )
+    await after_the_game(
+        recording,
+        no_patch_stats,
+        history_path=tmp_path / "history" / "accuracy-history.jsonl",
+        summary_path=summary_path,
+    )
+    kept = LastGameRoast.model_validate_json(roast_path.read_text())
+    assert quick.is_quick
+    assert not kept.is_quick
+    assert kept.defendant_participant_id == quick.defendant_participant_id == AHRI_ID
+    time_dead_key = f"time_dead/p{AHRI_ID}"
+    assert kept.game.ledger.exhibits[time_dead_key] == quick.game.ledger.exhibits[time_dead_key]
+    # The kept file still names no one.
+    assert "#" not in roast_path.read_text()
 
 
 async def test_the_case_is_served_for_any_target(tmp_path: Path) -> None:
