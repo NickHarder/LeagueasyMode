@@ -112,18 +112,12 @@ export interface PlayerIntel {
 }
 
 /**
- * What a player's recent games in this game's mode say, off the Rift: in an ARAM: Mayhem, those in
- * ARAM: Mayhem, whichever of its queues, and no other. Counted as `PlayerIntel` counts their games
- * on the Rift.
+ * How many of their recent games in this game's mode a player won, off the Rift: in an ARAM:
+ * Mayhem, of those in ARAM: Mayhem, whichever of its queues, and no other.
  */
 export interface QueueRecord {
   readonly recent_game_count: number;
   readonly recent_win_count: number;
-  readonly streak: number;
-  readonly champion_game_count: number;
-  readonly champion_win_count: number;
-  readonly is_main_champion: boolean;
-  readonly is_one_trick: boolean;
 }
 
 /** A spell the player marked an enemy as having used, and when it is back: an estimate. */
@@ -408,7 +402,6 @@ export interface OverlayPreferences {
   readonly detailed_enemy_rows: boolean;
   readonly details_on_hold: boolean;
   readonly show_experimental_estimates: boolean;
-  readonly show_queue_records: boolean;
   readonly show_ultimate_count: boolean;
 }
 
@@ -430,7 +423,6 @@ export const PREFERENCE_NAMES = [
   "detailed_enemy_rows",
   "details_on_hold",
   "show_experimental_estimates",
-  "show_queue_records",
   "show_ultimate_count",
 ] as const satisfies readonly (keyof OverlayPreferences)[];
 
@@ -685,12 +677,7 @@ export function isQueueRecord(value: unknown): value is QueueRecord {
   return (
     isRecord(value) &&
     typeof value["recent_game_count"] === "number" &&
-    typeof value["recent_win_count"] === "number" &&
-    typeof value["streak"] === "number" &&
-    typeof value["champion_game_count"] === "number" &&
-    typeof value["champion_win_count"] === "number" &&
-    typeof value["is_main_champion"] === "boolean" &&
-    typeof value["is_one_trick"] === "boolean"
+    typeof value["recent_win_count"] === "number"
   );
 }
 

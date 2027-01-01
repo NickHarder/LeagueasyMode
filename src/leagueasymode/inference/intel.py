@@ -116,36 +116,24 @@ def player_intel(
     )
 
 
-def queue_record_of(
-    record: PlayerRecord, champion_id: int, queue_id: int, rules: IntelRules = INTEL_RULES
-) -> QueueRecord:
-    """Return what a player's recent games in one mode off the Rift say.
+def queue_record_of(record: PlayerRecord, queue_id: int) -> QueueRecord:
+    """Return how many of a player's recent games in one mode off the Rift they won.
 
     A mode can have several queues, as ARAM: Mayhem has: a past game counts when its queue is of
     one mode with this game's.
 
     Args:
         record: The player's recent games.
-        champion_id: The client's id of the champion they play this game.
         queue_id: The client's id of this game's queue.
-        rules: The hand-set thresholds.
 
     Returns:
         The record; no games when none of the recent ones was of that mode.
     """
     queue_ids = queues_of_the_same_mode(queue_id)
     games = [game for game in record.games_off_the_rift if game.queue_id in queue_ids]
-    champion_games = [game for game in games if game.champion_id == champion_id]
     return QueueRecord(
         recent_game_count=len(games),
         recent_win_count=sum(1 for game in games if game.is_win),
-        streak=_streak([game.is_win for game in games]),
-        champion_game_count=len(champion_games),
-        champion_win_count=sum(1 for game in champion_games if game.is_win),
-        is_main_champion=_is_main_champion(
-            [game.champion_id for game in games], champion_id, rules
-        ),
-        is_one_trick=_is_one_trick(len(games), len(champion_games), rules),
     )
 
 

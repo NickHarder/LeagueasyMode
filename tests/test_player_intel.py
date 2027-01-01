@@ -746,15 +746,7 @@ def zed_aram_history() -> JsonValue:
     )
 
 
-ZED_MAYHEM_RECORD: Final = QueueRecord(
-    recent_game_count=4,
-    recent_win_count=3,
-    streak=3,
-    champion_game_count=2,
-    champion_win_count=1,
-    is_main_champion=False,
-    is_one_trick=False,
-)
+ZED_MAYHEM_RECORD: Final = QueueRecord(recent_game_count=4, recent_win_count=3)
 
 
 def aram_client(requested_paths: list[str], queue_id: int) -> web.Application:
@@ -778,11 +770,11 @@ def test_games_off_the_rift_are_kept_with_their_queue_newest_first() -> None:
 def test_a_queues_record_counts_the_games_of_that_queue_alone() -> None:
     record = player_record(puuid_of(ZED), None, zed_aram_history(), {})
     assert record is not None
-    assert queue_record_of(record, ZED_ID, ARAM_MAYHEM_QUEUE_ID) == ZED_MAYHEM_RECORD
-    in_aram = queue_record_of(record, ZED_ID, ARAM_QUEUE_ID)
+    assert queue_record_of(record, ARAM_MAYHEM_QUEUE_ID) == ZED_MAYHEM_RECORD
+    in_aram = queue_record_of(record, ARAM_QUEUE_ID)
     assert (in_aram.recent_game_count, in_aram.recent_win_count) == (1, 1)
-    never_played = queue_record_of(record, ZED_ID, 1750)
-    assert (never_played.recent_game_count, never_played.streak) == (0, 0)
+    never_played = queue_record_of(record, 1750)
+    assert (never_played.recent_game_count, never_played.recent_win_count) == (0, 0)
 
 
 # ARAM: Mayhem's other queues by the game's own list: three more matchmade ones, a tournament's
@@ -797,7 +789,7 @@ def test_a_mayhem_of_any_of_its_queues_counts_the_games_of_all_of_them(queue_id:
     # empty, because a past game counted only in the very queue of this game.
     record = player_record(puuid_of(ZED), None, zed_aram_history(), {})
     assert record is not None
-    assert queue_record_of(record, ZED_ID, queue_id) == ZED_MAYHEM_RECORD
+    assert queue_record_of(record, queue_id) == ZED_MAYHEM_RECORD
 
 
 def test_a_mayhems_record_counts_past_games_in_its_other_queues() -> None:
@@ -813,12 +805,8 @@ def test_a_mayhems_record_counts_past_games_in_its_other_queues() -> None:
     )
     record = player_record(puuid_of(ZED), None, history, {})
     assert record is not None
-    in_mayhem = queue_record_of(record, ZED_ID, ARAM_MAYHEM_QUEUE_ID)
-    assert (
-        in_mayhem.recent_game_count,
-        in_mayhem.recent_win_count,
-        in_mayhem.champion_game_count,
-    ) == (3, 2, 2)
+    in_mayhem = queue_record_of(record, ARAM_MAYHEM_QUEUE_ID)
+    assert (in_mayhem.recent_game_count, in_mayhem.recent_win_count) == (3, 2)
 
 
 def test_classic_ish_mayhems_two_queues_share_a_record_of_their_own() -> None:
@@ -834,9 +822,9 @@ def test_classic_ish_mayhems_two_queues_share_a_record_of_their_own() -> None:
     record = player_record(puuid_of(ZED), None, history, {})
     assert record is not None
     for queue_id in CLASSIC_ISH_QUEUE_IDS:
-        in_classic_ish = queue_record_of(record, ZED_ID, queue_id)
+        in_classic_ish = queue_record_of(record, queue_id)
         assert (in_classic_ish.recent_game_count, in_classic_ish.recent_win_count) == (2, 1)
-    assert queue_record_of(record, ZED_ID, ARAM_MAYHEM_QUEUE_ID).recent_game_count == 1
+    assert queue_record_of(record, ARAM_MAYHEM_QUEUE_ID).recent_game_count == 1
 
 
 @pytest.mark.parametrize("queue_id", OTHER_MAYHEM_QUEUE_IDS)

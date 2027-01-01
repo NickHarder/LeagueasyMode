@@ -66,9 +66,9 @@ type PreferenceName = (typeof PREFERENCE_NAMES)[number];
 
 const DESCRIPTIONS: Readonly<Record<PreferenceName, readonly [string, string]>> = {
   show_win_chance: ["Win chance", "Your team's chance to win, and what moves it most, at the top of the enemy strip."],
-  show_fight_chance: ["Fight chance", "The chance your team wins an even fight now, and how much of their damage is physical."],
+  show_fight_chance: ["Fight chance", "The chance your team wins an even fight now, and on the Rift how much of their damage is physical."],
   show_contests: ["Objective contests", "How long your team takes on a monster that is up, and whether the enemy can come."],
-  show_you_panel: ["You panel", "What to build against their damage, how long you have held your gold, and your CS pace."],
+  show_you_panel: ["You panel", "What to build against their damage, how long you have held your gold, and your CS pace. In ARAM and its Mayhem, whether their damage is mostly physical or magic."],
   show_minimap: ["Minimap layer", "Where each enemy likely is, the camps down and their control wards, over League's minimap."],
   show_enemy_estimates: [
     "Enemy estimates",
@@ -87,7 +87,7 @@ const DESCRIPTIONS: Readonly<Record<PreferenceName, readonly [string, string]>> 
   speak_callouts: ["Speak callouts", "Each new callout read aloud in macOS’s voice, as it shows. Off unless turned on."],
   detailed_enemy_rows: [
     "Detailed enemy rows",
-    "Every line on each enemy’s row that there is room for above League’s minimap: rank and record all game, health, armor and magic resist, unspent gold, next item and likely place. In a small window the last-seen and next-item lines are left out first. Off: only what may change a decision now.",
+    "Every line on each enemy’s row that there is room for above League’s minimap: rank and record all game, health, armor and magic resist, unspent gold, next item and likely place. In a small window the last-seen and next-item lines are left out first. In ARAM and its Mayhem, health, armor and magic resist, and next item. Off: only what may change a decision now.",
   ],
   minimap_roamers_only: [
     "Minimap: jungler and roamers only",
@@ -95,15 +95,11 @@ const DESCRIPTIONS: Readonly<Record<PreferenceName, readonly [string, string]>> 
   ],
   details_on_hold: [
     "Details only while Tab or ⌥ is held",
-    "At a glance, one short line an enemy and the newest two callouts; holding Tab or ⌥ Option shows the rest: win and fight chances, gold, the You panel, each enemy’s second line and the spell buttons. Off: always shown.",
+    "At a glance, one short line an enemy and the newest two callouts; holding Tab or ⌥ Option shows the rest: win and fight chances, gold, the You panel, each enemy’s second line and the spell buttons. In ARAM and its Mayhem an enemy’s line waits for the key too, unless a spell you marked on them is running. Off: always shown.",
   ],
   show_experimental_estimates: [
     "Show experimental estimates",
     "The win chance, each enemy’s likely place and the jungler’s likely path. Off until each beats chance on 20 or more recorded Rift games: on the five so far, the win chance beat a coin flip in four, and the likely place was right four times in ten.",
-  ],
-  show_queue_records: [
-    "Records in this mode",
-    "In ARAM and the other modes off Summoner’s Rift, the overview you hold Tab or ⌥ for shows each player’s wins and losses in the mode being played, and their games on this champion in it, from their last 20 games. Off: their games on the Rift, if any. Off unless turned on.",
   ],
   show_ultimate_count: [
     "Count the ultimates learned",

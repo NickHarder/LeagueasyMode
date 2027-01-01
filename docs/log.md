@@ -6,6 +6,18 @@ skill has the format.
 
 ## 2027-01-01
 
+- Off the Rift the overlay says less, and what it says is one count. The owner asked whether it
+  "actually helps us and isn't just noise", was shown six mock-ups drawn from their own recorded
+  games with what 76 of those games say for and against each, and answered "1,2,4,5,6". So: an
+  enemy's row shows at a glance only while a spell marked on them runs; "Alive 3 v 1, next back
+  0:07" stands in place of the pill and the callout that said the same with two times; "Back in
+  0:06, 2 v 5" in the last ten seconds of a death; and with Tab held, no ranks and no item gold,
+  which named the side with more spent gold in 371 of 714 minutes, but each player's wins in the
+  mode. The third, a warning while alive and outnumbered, was not chosen and is not built. The
+  count at your return changes the rule that nothing extra shows while you are dead, for that one
+  count alone. The Rift is as it was.
+- "Records in this mode" is no longer a switch: off the Rift those records always show, and nothing
+  else of a player's past does. A choice kept in an older `preferences.json` stays there, unread.
 - Eight ways the game's or the client's answers might be read wrongly were looked into against the
   48 recorded games before anything was changed. Three were no fault: a player keeps one identity
   through another champion's form and a scoreboard in another order (99,313 answers), a feed that

@@ -167,24 +167,16 @@ class PlayerIntel(BaseModel):
 
 
 class QueueRecord(BaseModel):
-    """What a player's recent games in this game's mode say, in a game off Summoner's Rift.
+    """How many of their recent games in this game's mode a player won, off Summoner's Rift.
 
-    Counted as `PlayerIntel` counts the games on the Rift, from the same match history: in an
-    ARAM: Mayhem, those in ARAM: Mayhem, whichever of its queues each was in, and no other.
+    Counted from the same match history as `PlayerIntel`: in an ARAM: Mayhem, the games in ARAM:
+    Mayhem, whichever of its queues each was in, and no other.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     recent_game_count: int
     recent_win_count: int
-    # Wins in a row from the latest game when positive, losses when negative.
-    streak: int
-    champion_game_count: int
-    champion_win_count: int
-    # Whether this game's champion is the one they played most (in at least three games), and
-    # whether most of many games were on it.
-    is_main_champion: bool
-    is_one_trick: bool
 
 
 class GoldEstimate(BaseModel):
@@ -696,9 +688,6 @@ class OverlayPreferences(BaseModel):
     # games (an independent review, 2026-11-04: a win chance no better than a coin flip, likely
     # places right 25% to 38% of the time).
     show_experimental_estimates: bool = False
-    # Off the Rift, as in ARAM, the overview's record is of the mode being played and not of
-    # their games on the Rift; off until the owner has seen it.
-    show_queue_records: bool = False
     # How many of each team have learned their ultimate, beside the team's name in the overview;
     # off until the owner has seen it.
     show_ultimate_count: bool = False

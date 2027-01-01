@@ -702,12 +702,13 @@ async def test_off_the_rift_its_widgets_and_the_minimap_layer_hide(tmp_path: Pat
     # The fallen inhibitor stays (the owner, 2026-10-29: "no ARAM timers except inhib"); it was
     # asserted hidden before that. Its time was marked "~" until the owner's recorded ARAMs set
     # ARAM's respawn at 4:10, 50 seconds sooner than the Rift's 5:00, now shown without the mark.
+    # It was "Enemy top inhib" until 2027-01-01: ARAM's map has one a side, so no lane is named.
     async with open_overlay(tmp_path, snapshot_count=60, speed=1.0, map_number=12) as page:
         await expect(page.locator("#enemy-strip .enemy-row")).to_have_count(5, timeout=5000)
         await expect(page.locator("#dragon-widget")).to_be_hidden()
         pills = page.locator("#objective-pills .pill")
         await expect(pills).to_have_count(1)
-        await expect(pills.nth(0)).to_have_text(re.compile(r"^Enemy top inhib\s*3:[45]\d$"))
+        await expect(pills.nth(0)).to_have_text(re.compile(r"^Enemy inhib\s*3:[45]\d$"))
         await expect(page.locator("#minimap")).to_be_hidden()
         await keep_screenshot(page, "off-the-rift")
 
@@ -1201,15 +1202,16 @@ async def test_the_overview_keeps_clear_of_leagues_scoreboard_in_the_middle(tmp_
 
 
 async def test_off_the_rift_no_one_has_a_role(tmp_path: Path) -> None:
-    # The owner, 2026-10-29: "when in aram there is no bot jg top etc positions".
+    # The owner, 2026-10-29: "when in aram there is no bot jg top etc positions". Until 2027-01-01
+    # the rows showed at a glance too and the overview had ten of them, each with an empty role;
+    # now they wait for the key, have no place for one, and the overview stays away here, where
+    # no player's games in the mode are known (tests/test_off_rift_page.py has it with them).
     async with open_overlay(
         tmp_path, snapshot_count=60, speed=1.0, map_number=12, hold_details=False
     ) as page:
-        rows = page.locator("#enemy-strip .enemy-row")
-        await expect(rows).to_have_count(5, timeout=5000)
-        await expect(page.locator("#enemy-strip .enemy-role")).to_have_text([""] * 5)
+        await expect(page.locator("#objective-pills .pill")).to_have_count(1, timeout=5000)
+        await expect(page.locator("#enemy-strip")).to_be_hidden()
         await hold_the_details_key(page, is_held=True)
-        overview = page.locator("#overview")
-        await expect(overview.locator(".overview-role")).to_have_text([""] * 10)
-        await expect(overview.locator(".overview-lane")).to_have_count(0)
-        await expect(overview.locator(".overview-tag", has_text="Off-role")).to_have_count(0)
+        await expect(page.locator("#enemy-strip .enemy-row")).to_have_count(5)
+        await expect(page.locator("#enemy-strip .enemy-role")).to_have_count(0)
+        await expect(page.locator("#overview")).to_be_hidden()

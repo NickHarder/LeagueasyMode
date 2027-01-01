@@ -136,6 +136,8 @@ WEB_ASSET_PACKAGE: Final = "leagueasymode.overlay_web"
 WEB_ASSETS: Final = {
     "/": ("index.html", "text/html"),
     "/overlay.js": ("overlay.js", "text/javascript"),
+    "/clock_text.js": ("clock_text.js", "text/javascript"),
+    "/off_rift.js": ("off_rift.js", "text/javascript"),
     "/state.js": ("state.js", "text/javascript"),
     "/layout.js": ("layout.js", "text/javascript"),
     "/speech.js": ("speech.js", "text/javascript"),

@@ -1,0 +1,184 @@
+/**
+ * What the overlay shows off the Rift, in ARAM and its Mayhem, where it differs: one count of who
+ * is alive, each enemy by their number, each player's wins in the mode being played, and what
+ * their damage is (the owner, 2027-01-01, choosing mock-ups 1, 2, 4 and 5 of six). There are no
+ * lanes there, no camps, and no long game between two fights: what is worth a look is who is alive
+ * and who is back when.
+ */
+import { formatCountdown } from "./clock_text.js";
+// A count shows from a gap of this many players. With one more or one fewer the recorded games
+// went much as an even fight.
+const NOTABLE_GAP = 2;
+// A lead opens the count only when the respawns known then leave it standing this long. Over 76
+// recorded games that is 1.5 boxes a game gone again within two seconds, and 3.7 without it.
+const LEAD_LASTS_SECONDS = 3;
+// How long before your return the count you come back to shows. Over the same games, ten seconds
+// ahead, you were at least two behind just after your return 89 times of the 100 it said so; it
+// then showed 1.4 times a game. Twenty ahead it is 85 of 100, and half as often.
+const RETURN_SHOWN_SECONDS = 10;
+// Who is back this soon after you is taken to come back with you. Counted at your own instant, the
+// box was right 82 times in 100: "1 v 5" a moment before an ally stands beside you.
+const BACK_TOGETHER_SECONDS = 1;
+// Arena lists eight teams or more, where "yours against the rest" counts nothing.
+const LARGEST_TEAM = 5;
+const PERCENT = 100;
+const EVEN_SHARE = 0.5;
+/** Return whether a player is dead at a time, going by the respawn known now. */
+function isDownAt(card, atGameTimeSeconds) {
+    const respawnsAtSeconds = card.respawns_at_game_time_seconds;
+    return card.is_dead && (respawnsAtSeconds === null || respawnsAtSeconds > atGameTimeSeconds);
+}
+/** Return how many of a side are alive at a time, going by the respawns known now. */
+function aliveOf(players, side, atGameTimeSeconds) {
+    return players.filter((card) => card.side === side && !isDownAt(card, atGameTimeSeconds)).length;
+}
+/** Return how many more of your team than of theirs are alive at a time. */
+function leadAt(players, atGameTimeSeconds) {
+    return aliveOf(players, "ally", atGameTimeSeconds) - aliveOf(players, "enemy", atGameTimeSeconds);
+}
+/** Return whether the game is between two teams of at most five, as all but Arena are. */
+function isBetweenTwoTeams(players) {
+    return ["ally", "enemy"].every((side) => {
+        const playerCount = players.filter((card) => card.side === side).length;
+        return playerCount > 0 && playerCount <= LARGEST_TEAM;
+    });
+}
+/**
+ * Return the count you come back to, while you are dead and close to it: "Back in 0:06", "2 v 5".
+ * Who is still down by then counts as down, and who is back by then as alive. Null unless at least
+ * two more enemies than allies would be alive.
+ */
+export function returnCount(players, gameTimeSeconds) {
+    const yourReturnSeconds = players.find((card) => card.is_you && card.is_dead)?.respawns_at_game_time_seconds ?? null;
+    if (yourReturnSeconds === null || !isBetweenTwoTeams(players)) {
+        return null;
+    }
+    const remainingSeconds = yourReturnSeconds - gameTimeSeconds;
+    const isClose = remainingSeconds > 0 && remainingSeconds <= RETURN_SHOWN_SECONDS;
+    const countedAtSeconds = yourReturnSeconds + BACK_TOGETHER_SECONDS;
+    if (!isClose || leadAt(players, countedAtSeconds) > -NOTABLE_GAP) {
+        return null;
+    }
+    const allyCount = aliveOf(players, "ally", countedAtSeconds);
+    const enemyCount = aliveOf(players, "enemy", countedAtSeconds);
+    return {
+        kind: "return",
+        beforeText: `Back in ${formatCountdown(remainingSeconds)}`,
+        countText: `${String(allyCount)} v ${String(enemyCount)}`,
+        afterText: "",
+    };
+}
+/**
+ * Return the count while your team is at least two players ahead: "Alive", "3 v 1", "next back
+ * 0:07". Null otherwise; while you are alive and behind nothing shows (the owner did not choose
+ * that mock-up).
+ *
+ * @param isShownAlready Whether the count showed a moment ago. Then it stays until the lead is
+ *   gone; a new one has to last a few seconds.
+ */
+export function leadCount(players, gameTimeSeconds, isShownAlready) {
+    const enemyReturnsSeconds = players
+        .filter((card) => card.side === "enemy" && isDownAt(card, gameTimeSeconds))
+        .flatMap((card) => card.respawns_at_game_time_seconds ?? []);
+    if (enemyReturnsSeconds.length === 0 ||
+        !isBetweenTwoTeams(players) ||
+        leadAt(players, gameTimeSeconds) < NOTABLE_GAP) {
+        return null;
+    }
+    const soonReturnsSeconds = enemyReturnsSeconds.filter((returnSeconds) => returnSeconds < gameTimeSeconds + LEAD_LASTS_SECONDS);
+    const isLasting = soonReturnsSeconds.every((returnSeconds) => leadAt(players, returnSeconds) >= NOTABLE_GAP);
+    if (!isShownAlready && !isLasting) {
+        return null;
+    }
+    const allyCount = aliveOf(players, "ally", gameTimeSeconds);
+    const enemyCount = aliveOf(players, "enemy", gameTimeSeconds);
+    return {
+        kind: "alive",
+        beforeText: "Alive",
+        countText: `${String(allyCount)} v ${String(enemyCount)}`,
+        afterText: `next back ${formatCountdown(Math.min(...enemyReturnsSeconds) - gameTimeSeconds)}`,
+    };
+}
+/** Return what most of their damage is: "71% of their damage is physical"; null while unknown. */
+export function formatTheirDamage(enemyPhysicalShare) {
+    if (enemyPhysicalShare === null) {
+        return null;
+    }
+    const isMostlyPhysical = enemyPhysicalShare >= EVEN_SHARE;
+    const largerShare = isMostlyPhysical ? enemyPhysicalShare : 1 - enemyPhysicalShare;
+    return `${String(Math.round(largerShare * PERCENT))}% of their damage is ${isMostlyPhysical ? "physical" : "magic"}`;
+}
+/** Return an element of a class that says a text. */
+function textElement(className, text) {
+    const element = document.createElement("span");
+    element.className = className;
+    element.textContent = text;
+    return element;
+}
+/**
+ * Return an enemy's row: the number ⌃⌥1 to 5 picks them by, their name, the spells marked on them
+ * and, while the key is held, when they are back.
+ *
+ * @param nameElement Their name, as the Rift's rows have it.
+ * @param markedSpellsElement Their running spells' badges; null without one.
+ * @param isGlance Whether the key is not held.
+ */
+export function numberedRowElement(card, nameElement, markedSpellsElement, gameTimeSeconds, isGlance) {
+    const row = document.createElement("div");
+    row.className = "enemy-row";
+    row.dataset["numbered"] = "true";
+    row.dataset["dead"] = card.is_dead ? "true" : "false";
+    const timesElement = document.createElement("span");
+    timesElement.className = "enemy-times";
+    if (markedSpellsElement !== null) {
+        timesElement.append(markedSpellsElement);
+    }
+    const respawnsAtSeconds = card.respawns_at_game_time_seconds;
+    if (!isGlance && card.is_dead && respawnsAtSeconds !== null) {
+        timesElement.append(textElement("enemy-respawn", formatCountdown(respawnsAtSeconds - gameTimeSeconds)));
+    }
+    row.append(textElement("enemy-number", String(card.enemy_slot ?? "")), nameElement, timesElement);
+    return row;
+}
+/** Return how often a player lately won in this mode, "12 of 21"; empty without a game known. */
+function wonInThisModeText(card) {
+    const record = card.queue_record;
+    return record === null || record.recent_game_count === 0
+        ? ""
+        : `${String(record.recent_win_count)} of ${String(record.recent_game_count)}`;
+}
+/**
+ * Return the overview's teams: each player's name and their recent wins in this mode, with what
+ * the numbers are said once, beside the first team. Empty when no player's games are known, for
+ * the names alone are on League's own scoreboard.
+ */
+export function modeRecordElements(teams) {
+    if (!teams.some((team) => team.cards.some((card) => wonInThisModeText(card) !== ""))) {
+        return [];
+    }
+    return teams.map((team, teamIndex) => {
+        const column = document.createElement("div");
+        column.className = "overview-team";
+        column.dataset["side"] = team.side;
+        const heading = document.createElement("div");
+        heading.className = "overview-heading";
+        heading.append(textElement("overview-team-name", team.headingText));
+        if (teamIndex === 0) {
+            heading.append(textElement("overview-measure", "Won in this mode"));
+        }
+        const rows = team.cards.map((card) => {
+            const row = document.createElement("div");
+            row.className = "overview-row";
+            row.dataset["champion"] = card.champion_name;
+            row.dataset["side"] = card.side;
+            row.append(textElement("overview-champion", overviewName(card)), textElement("overview-mode-record", wonInThisModeText(card)));
+            return row;
+        });
+        column.append(heading, ...rows);
+        return column;
+    });
+}
+/** Return a player's name in the overview: a friend starred, and yourself named so. */
+export function overviewName(card) {
+    return `${card.champion_name}${card.is_friend ? " \u2605" : ""}${card.is_you ? " (you)" : ""}`;
+}

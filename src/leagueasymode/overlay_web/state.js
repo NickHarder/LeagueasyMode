@@ -23,7 +23,6 @@ export const PREFERENCE_NAMES = [
     "detailed_enemy_rows",
     "details_on_hold",
     "show_experimental_estimates",
-    "show_queue_records",
     "show_ultimate_count",
 ];
 /** The widgets the player can move; the minimap layer stays over League's minimap. */
@@ -188,12 +187,7 @@ export function isPlayerIntel(value) {
 export function isQueueRecord(value) {
     return (isRecord(value) &&
         typeof value["recent_game_count"] === "number" &&
-        typeof value["recent_win_count"] === "number" &&
-        typeof value["streak"] === "number" &&
-        typeof value["champion_game_count"] === "number" &&
-        typeof value["champion_win_count"] === "number" &&
-        typeof value["is_main_champion"] === "boolean" &&
-        typeof value["is_one_trick"] === "boolean");
+        typeof value["recent_win_count"] === "number");
 }
 /** Return whether a value is a player's gold as the engine sends it. */
 export function isGoldEstimate(value) {

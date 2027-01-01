@@ -1,0 +1,9 @@
+/** The overlay's times in words, shared by its widgets. */
+const SECONDS_PER_MINUTE = 60;
+/** Return a duration as minutes and seconds, rounded up: 61.2 seconds is "1:02". */
+export function formatCountdown(remainingSeconds) {
+    const wholeSeconds = Math.max(0, Math.ceil(remainingSeconds));
+    const minutes = Math.floor(wholeSeconds / SECONDS_PER_MINUTE);
+    const seconds = wholeSeconds % SECONDS_PER_MINUTE;
+    return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+}
