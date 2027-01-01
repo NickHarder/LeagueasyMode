@@ -306,6 +306,44 @@ def test_an_enemy_on_your_champion_is_not_you() -> None:
     ] == [("exact", True), ("estimate", False)]
 
 
+def test_an_enemy_on_your_champion_listed_above_you_is_not_you() -> None:
+    # You are Zed on Chaos, and Order's first player is on Zed too: theirs is the first line of
+    # the scoreboard with your summoner name, and it is not yours.
+    zed_on_chaos = 7
+    creep_score_by_place = {0: 120, zed_on_chaos: 60}
+    mirror = tuple(
+        dataclasses.replace(
+            seed,
+            champion_name="Zed" if place == 0 else seed.champion_name,
+            creep_score=creep_score_by_place.get(place, seed.creep_score),
+        )
+        for place, seed in enumerate(DEFAULT_PLAYERS)
+    )
+    payload = named_as_the_game_names(
+        all_game_data(600.0, players=mirror, active_player_index=zed_on_chaos)
+    )
+    assert who_is_you(payload) == [zed_on_chaos]
+    assert GameSnapshot.model_validate(payload).ally_team() == "CHAOS"
+    state = compute_overlay_state(
+        payload,
+        patch_stats=fixture_patch_stats(),
+        gold_tracker=GoldTracker(),
+        you_tracker=YouTracker(),
+    )
+    both_zeds = sorted(
+        (card for card in state.players if card.champion_name == "Zed"), key=lambda card: card.side
+    )
+    assert [(card.side, card.is_you) for card in both_zeds] == [("ally", True), ("enemy", False)]
+    # Your exact health and armor are your own: the enemy's are an estimate.
+    assert [card.combat_stats.source for card in both_zeds if card.combat_stats] == [
+        "exact",
+        "estimate",
+    ]
+    # The You panel reads your line of the scoreboard, 60 creeps in 10 minutes, and not theirs.
+    assert state.you is not None
+    assert state.you.creep_score_per_minute == 6.0
+
+
 def test_a_list_in_which_nobody_bears_your_riot_id_finds_you_by_summoner_name() -> None:
     as_the_game_names = named_as_the_game_names(all_game_data(600.0))
     assert isinstance(as_the_game_names, dict)
@@ -331,3 +369,27 @@ def test_a_list_in_which_nobody_bears_your_riot_id_finds_you_by_summoner_name() 
     }
     payloads = (hidden_like_everyone, without_riot_ids)
     assert [who_is_you(payload) for payload in payloads] == [[ACTIVE_PLAYER_INDEX]] * 2
+
+
+def test_the_placeholder_of_a_hidden_player_names_nobody_as_you() -> None:
+    # "#" is what the game gives for the Riot ID of a player it hides, so every hidden line bears
+    # it. Should the game give it for the player on this machine too, it says nothing of who they
+    # are: the summoner name decides, and their team is their own. No recorded answer has it.
+    zed_on_chaos = 7
+    as_the_game_names = named_as_the_game_names(
+        all_game_data(600.0, active_player_index=zed_on_chaos)
+    )
+    assert isinstance(as_the_game_names, dict)
+    active_player = as_the_game_names["activePlayer"]
+    assert isinstance(active_player, dict)
+    only_you_hidden: dict[str, JsonValue] = {
+        **as_the_game_names,
+        "activePlayer": {**active_player, **HIDDEN_RIOT_ID},
+    }
+    everyone_hidden: dict[str, JsonValue] = {
+        **only_you_hidden,
+        "allPlayers": [{**player, **HIDDEN_RIOT_ID} for player in players_of(as_the_game_names)],
+    }
+    for payload in (only_you_hidden, everyone_hidden):
+        assert who_is_you(payload) == [zed_on_chaos]
+        assert GameSnapshot.model_validate(payload).ally_team() == "CHAOS"

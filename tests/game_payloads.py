@@ -257,12 +257,14 @@ HIDDEN_RIOT_ID: Final[dict[str, JsonValue]] = {
 def named_as_the_game_names(
     payload: JsonValue, own_champion_names: tuple[str, ...] | None = None
 ) -> JsonValue:
-    """An answer of `all_game_data`, its players named as the recorded games name them.
+    """An answer of `all_game_data`, its players named as most recorded games name them.
 
-    The game hides every player but the one on this machine behind their champion's name: their
-    `riotId` is "#", and everyone's `summonerName`, the active player's too, is the name of the
-    champion they play. `own_champion_names` says who plays what, in the scoreboard's order, for an
-    answer that shows a player in another form; left out, everyone plays what the answer shows.
+    The game hides every player but the one on this machine, and the friends in their party, behind
+    their champion's name: their `riotId` is "#", and everyone's `summonerName`, the active
+    player's too, is the name of the champion they play (a Practice Tool's bots bear a name of
+    their own). This builds the common case, with nobody else's Riot ID shown. `own_champion_names`
+    says who plays what, in the scoreboard's order, for an answer that shows a player in another
+    form; left out, everyone plays what the answer shows.
     """
     assert isinstance(payload, dict)
     players, active_player = payload["allPlayers"], payload["activePlayer"]

@@ -250,6 +250,18 @@ class ActivePlayer(RiotPayloadModel):
     current_gold: float = Field(default=0.0, alias="currentGold")
     champion_stats: ActiveChampionStats | None = Field(default=None, alias="championStats")
 
+    def names_to_be_found_by(self) -> tuple[str, ...]:
+        """Return the names that can tell this player's line of the scoreboard, the surest first.
+
+        A Riot ID is a game name, "#" and a tag. One without a game name, as the "#" the game gives
+        for a player it hides, is on every hidden line and tells nobody apart, so it is left out.
+
+        Returns:
+            The Riot ID when it holds a game name, then the summoner name.
+        """
+        has_game_name = bool(self.riot_id.partition("#")[0].strip())
+        return (self.riot_id, self.summoner_name) if has_game_name else (self.summoner_name,)
+
 
 # Summoner's Rift, and 0, the number of an answer that names no map.
 RIFT_MAP_NUMBERS: Final = frozenset({0, 11})
@@ -411,9 +423,9 @@ class GameSnapshot(RiotPayloadModel):
         """Return whether a player of the scoreboard is the one on this machine.
 
         The game gives every player the name of their champion as their summoner name, the one on
-        this machine too, so an enemy on your champion has your summoner name. Your Riot ID is on
-        your own line of the scoreboard alone, so it decides wherever a line bears it; the summoner
-        name decides only in an answer in which none does.
+        this machine too, so an enemy on your champion has your summoner name. A Riot ID with a
+        game name is on your own line of the scoreboard alone, so it decides wherever a line bears
+        it; the summoner name decides only in an answer in which none does.
 
         Args:
             player: A player of the scoreboard.
@@ -424,9 +436,10 @@ class GameSnapshot(RiotPayloadModel):
         active_player = self.active_player
         if active_player is None:
             return False
-        if self.player_named(active_player.riot_id) is not None:
-            return player.is_named(active_player.riot_id)
-        return player.is_named(active_player.summoner_name)
+        for active_name in active_player.names_to_be_found_by():
+            if self.player_named(active_name) is not None:
+                return player.is_named(active_name)
+        return False
 
     def ally_team(self) -> str:
         """Return the team of the player on this machine; `ORDER` when spectating.
@@ -436,7 +449,7 @@ class GameSnapshot(RiotPayloadModel):
         """
         active_player = self.active_player
         if active_player is not None:
-            for active_name in (active_player.riot_id, active_player.summoner_name):
+            for active_name in active_player.names_to_be_found_by():
                 active_team = self.team_of(active_name)
                 if active_team is not None:
                     return active_team
