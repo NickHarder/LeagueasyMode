@@ -462,6 +462,10 @@ def read_recorded_game(
 ) -> RecordedGame:
     """Read what the harness needs from a recording, running the trackers through it.
 
+    The recording's item list prices the game from its first answer, whenever the client gave it;
+    live, the engine shows no gold until the list has come. Without a list that can be read, a
+    minute in which someone holds an item keeps no gold estimate, as the engine shows none.
+
     Args:
         recording_path: The recording.
         tuning: The hand-set thresholds, as the engine had them.
@@ -915,8 +919,7 @@ def score_next_items(game: RecordedGame, patch_stats: PatchStats | None) -> Esti
         timeline, the game's details, the item catalog, or a purchase to score.
     """
     timeline = _game_timeline(game)
-    items_payload = game.client_resources.get(ITEMS_PATH)
-    item_catalog = ItemCatalog.from_client_items(items_payload) if items_payload else None
+    item_catalog = _item_catalog_in(game.client_resources)
     if timeline is None or item_catalog is None:
         return None
     scored_pairs = list(_next_item_pairs(game, timeline, item_catalog, patch_stats))

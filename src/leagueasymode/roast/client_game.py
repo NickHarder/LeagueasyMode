@@ -16,10 +16,10 @@ game. So a scoreboard exhibit the details did not give is taken from the same ga
 cites its path there: the details first, the stats only for what is missing, nothing without
 them. The two answers number the players differently, so a participant's stats are those of the
 player with the same team and champion; one found there twice, or not at all, gets nothing from
-them. Control wards are taken only on Summoner's Rift: no other map has them, so a count of none
-says nothing of a player there. A game fetched later has no end-of-game stats, and so none of
-these exhibits. The quick case reads the same stats by itself, before the details come
-(`end_of_game.py`).
+them, and neither do two participants of one team and champion. Control wards are taken only on
+Summoner's Rift: no other map has them, so a count of none says nothing of a player there. A game
+fetched later has no end-of-game stats, and so none of these exhibits. The quick case reads the
+same stats by itself, before the details come (`end_of_game.py`).
 """
 
 from collections import Counter

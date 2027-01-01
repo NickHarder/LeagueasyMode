@@ -125,8 +125,9 @@ def compute_overlay_state(
         payload: The answer, as it came or read already, or None when no game answered. The engine
             gives it read, with every player as themselves (`player_forms.py`) and the game's
             whole feed (`kept_feed.py`).
-        item_catalog: The patch's items, for the item facts; None while unknown, and then no gold
-            is shown once a player holds an item, which only the catalog can price.
+        item_catalog: The patch's items, for the item facts; None while unknown, and then no
+            estimate of gold is shown once a player holds an item, which only the catalog can
+            price. The You panel's gold in hand is the game's own figure and stays.
         patch_stats: The patch's champion and item stats, for the combat stats; None while
             unknown.
         player_records: Each player's record from the League client, for their intel; None
