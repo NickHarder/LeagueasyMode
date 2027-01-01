@@ -1223,3 +1223,74 @@ def test_the_overlay_shows_each_players_gold_and_the_teams() -> None:
         if card.side == "enemy" and card.gold is not None
     )
     assert compute_overlay_state(all_game_data(600.0), CATALOG).team_gold is None
+
+
+# As the scoreboard prices it: what combining its parts costs. Its worth, 3,400, is only in the
+# patch's catalog.
+INFINITY_EDGE_AT_ITS_COMBINE_COST: Final = (3031, "Infinity Edge", 725)
+
+
+@pytest.mark.parametrize("holder", ["Ahri", "Darius"])
+def test_without_the_item_catalog_no_gold_is_shown_once_anyone_holds_an_item(holder: str) -> None:
+    # Ahri is the player on this machine, with 300 gold in hand. Her Infinity Edge at the
+    # scoreboard's price made her gold "exact, 1,025", which is 2,675 short of what she earned;
+    # an enemy's is as wrong in their estimate, and so in the teams' gold.
+    changes: dict[str, SeedChanges] = {holder: {"items": (INFINITY_EDGE_AT_ITS_COMBINE_COST,)}}
+    answer = all_game_data(900.0, players=players_with(**changes), current_gold=300.0)
+    state = compute_overlay_state(answer, None, gold_tracker=GoldTracker())
+    gold_by_champion = {card.champion_name: card.gold for card in state.players}
+    assert gold_by_champion["Ahri"] is None
+    assert list(gold_by_champion.values()) == [None] * len(DEFAULT_PLAYERS)
+    assert state.team_gold is None
+
+
+def test_without_the_item_catalog_the_starting_gold_is_shown_while_nobody_holds_an_item() -> None:
+    # No inventory, so nothing to price: no number here rests on the catalog.
+    state = compute_overlay_state(all_game_data(60.0), None, gold_tracker=GoldTracker())
+    gold_by_champion = {card.champion_name: card.gold for card in state.players}
+    assert len(gold_by_champion) == len(DEFAULT_PLAYERS)
+    assert all(gold is not None for gold in gold_by_champion.values())
+    assert gold_by_champion["Ahri"] == GoldEstimate(
+        source="exact", total_gold=500, unspent_gold=500, band_gold=0, unspent_band_gold=0
+    )
+    assert state.team_gold is not None
+
+
+def test_the_gold_is_shown_at_the_catalogs_prices_once_it_has_come() -> None:
+    tracker = GoldTracker()
+    holding = players_with(Ahri={"items": (INFINITY_EDGE_AT_ITS_COMBINE_COST,)})
+    compute_overlay_state(
+        all_game_data(900.0, players=holding, current_gold=300.0), None, gold_tracker=tracker
+    )
+    state = compute_overlay_state(
+        all_game_data(900.5, players=holding, current_gold=300.0), CATALOG, gold_tracker=tracker
+    )
+    gold_by_champion = {card.champion_name: card.gold for card in state.players}
+    assert len(gold_by_champion) == len(DEFAULT_PLAYERS)
+    assert all(gold is not None for gold in gold_by_champion.values())
+    assert gold_by_champion["Ahri"] == GoldEstimate(
+        source="exact", total_gold=300 + 3400, unspent_gold=300, band_gold=0, unspent_band_gold=0
+    )
+    assert state.team_gold is not None
+
+
+def test_the_gold_is_followed_while_it_is_not_shown() -> None:
+    # Ahri drinks a potion before the catalog comes: 50 gold she earned and spent, which only a
+    # tracker that saw her hold it can know of.
+    tracker = GoldTracker()
+    with_a_potion = players_with(Ahri={"items": (INFINITY_EDGE_AT_ITS_COMBINE_COST, HEALTH_POTION)})
+    potion_drunk = players_with(Ahri={"items": (INFINITY_EDGE_AT_ITS_COMBINE_COST,)})
+    for game_time_seconds, players in ((900.0, with_a_potion), (930.0, potion_drunk)):
+        compute_overlay_state(
+            all_game_data(game_time_seconds, players=players, current_gold=300.0),
+            None,
+            gold_tracker=tracker,
+        )
+    state = compute_overlay_state(
+        all_game_data(930.5, players=potion_drunk, current_gold=300.0),
+        CATALOG,
+        gold_tracker=tracker,
+    )
+    ahri_gold = next(card.gold for card in state.players if card.champion_name == "Ahri")
+    assert ahri_gold is not None
+    assert (ahri_gold.total_gold, ahri_gold.unspent_gold) == (300 + 3400 + 50, 300)

@@ -169,11 +169,19 @@ def compute_overlay_state(
         player_records or {},
         ((player.team, player.champion_alias().lower()) for player in snapshot.players),
     )
-    gold_estimates = (
+    followed_gold = (
         gold_tracker.update(snapshot, item_catalog)
         if gold_tracker is not None and on_the_rift
         else None
     )
+    # Without the patch's catalog an item has only the scoreboard's price, which is what combining
+    # its parts costs and not what it is worth: gold built on it read thousands short, as exact.
+    # The tracker follows every answer all the same, so that the catalog's coming is no shopping
+    # trip; what it estimates is shown once the inventories can be priced.
+    can_price_the_items = item_catalog is not None or not any(
+        player.items for player in snapshot.players
+    )
+    gold_estimates = followed_gold if can_price_the_items else None
     level_estimates = (
         experience_tracker.update(snapshot)
         if experience_tracker is not None and on_the_rift
