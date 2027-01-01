@@ -62,7 +62,8 @@ In `AGENTS.md`, this project's own included: every session reads that file.
 1. **Look at the six fixes of 2027-01-01, then say whether they go into a build** (`docs/log.md`).
    A player reads differently: the roast keeps its grey-screen lines and shows, for the first time
    on a real game, the lines on pings and, on the Rift, on no control wards; F and D on an enemy
-   whose Flash an augment renamed; no gold while the items cannot be priced.
+   whose Flash an augment renamed; no gold while the items cannot be priced. That build's first
+   start reads every saved game once more, about 4 minutes, and trains on them again.
 2. **Say how macOS showed "Open with League"**, if it did: its notice, and the name in System
    Settings, Login Items. It works: on 2026-12-27 it opened the app by itself with the real client.
 3. **Say whether players may be looked up again each game.** A rank and a record stood still from

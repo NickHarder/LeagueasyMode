@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-01T18:29:02Z }
+generated: { by: claude-code/cloud, at: 2027-01-01T18:47:40Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -131,7 +131,11 @@ Then it trains on every line, and the engine uses the numbers from the next game
 changed are kept in `model-weights.json`, as `fit --write` keeps them. Nothing is read or trained
 while a game is on: a game that starts, or a stop, ends the work at once, and it is done again
 later. Reading a recording takes some seconds, so the first round, over all of them, takes some
-minutes. A recording that cannot be read is tried again at the next start. The status page's
+minutes. A recording that cannot be read is tried again at the next start. A line kept by a build
+that read recordings otherwise is passed over and its recording read again (`LESSONS_VERSION`; 2
+since 2027-01-01, when a game first recorded on its loading screen began to teach its first minute
+from its first answer that names the players), so the first start of such a build reads every
+saved game once more. The status page's
 "Models" says which numbers are in use and why. Nothing of this leaves the Mac.[^self-training]
 
 A new number is used only when it did better than the built-in one on 20 new games or more. For the

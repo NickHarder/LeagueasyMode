@@ -21,6 +21,10 @@ skill has the format.
   the wrong side. A minute now starts with its first answer that names the players. The recorder
   took the champions whose details it records from the session's two teams, which left players out
   in 10 of 45 recorded games; it reads the session's picks too, which named all ten in every one.
+- What a recording teaches changed with that for one of the owner's 94 saved games, a Rift game of
+  27 minutes, and for no other. So the kept lessons' version is raised (`LESSONS_VERSION` 2): the
+  first start of a build with this change passes over the lines an older build kept, reads every
+  saved game once more, which took about 4 minutes for 94 games, and trains on what it reads.
 - Without the patch's item catalog the gold read thousands short and was still called exact: the
   scoreboard's price of an item is what combining its parts costs, 29% of what the inventories of
   the 48 recorded games were worth. No gold is shown then once any player holds an item, and the
