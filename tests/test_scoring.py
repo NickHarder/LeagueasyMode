@@ -1409,3 +1409,37 @@ def test_a_recording_with_its_item_list_keeps_the_gold_of_every_minute(tmp_path:
     )
     assert sorted(game.minute_gold_estimates) == list(range(16))
     assert all(game.minute_win_features[minute].team_gold_scale > 0 for minute in (5, 10, 15))
+
+
+def test_a_minute_that_keeps_no_gold_still_starts_with_its_first_answer(tmp_path: Path) -> None:
+    # No item list and an item held, so the minute keeps no gold. It starts with its first answer
+    # all the same: three come within its first two seconds, and Garen gains a level in each.
+    writer = RecordingWriter(tmp_path / "game.jsonl", keyframe_interval_seconds=60.0)
+    writer.write_started(
+        started_at=datetime.datetime(2026, 10, 8, tzinfo=datetime.UTC),
+        recorder_version="test",
+        poll_interval_seconds=0.5,
+    )
+    for path, payload in [
+        (GAMEFLOW_SESSION_PATH, gameflow_session()),
+        (CHAMPION_SUMMARY_PATH, champion_summary()),
+    ]:
+        writer.write_client_resource(received_at_seconds=0.0, path=path, payload=payload)
+    for answer, game_time_seconds in enumerate((60.0, 60.5, 61.0)):
+        players = tuple(
+            dataclasses.replace(
+                seed,
+                level=1 + answer if seed.champion_name == "Garen" else seed.level,
+                items=((1036, "Long Sword", 350),) if seed.champion_name == "Zed" else seed.items,
+            )
+            for seed in DEFAULT_PLAYERS
+        )
+        writer.write_snapshot(
+            received_at_seconds=game_time_seconds,
+            payload=all_game_data(game_time_seconds, players=players),
+        )
+    writer.write_ended(received_at_seconds=100.0, reason="game ended")
+    game = read_recorded_game(writer.close())
+    assert 1 not in game.minute_gold_estimates
+    start = game.minute_win_features[1]
+    assert (start.game_minutes, start.level_lead) == (1.0, 0)

@@ -68,17 +68,22 @@ def snapshot_as(game_name: str, tag_line: str) -> GameSnapshot:
     return GameSnapshot.model_validate(all_game_data(600.0, players=players))
 
 
-def client_resources(details: JsonValue) -> dict[str, JsonValue]:
+def client_resources(details: JsonValue, timeline: JsonValue | None = None) -> dict[str, JsonValue]:
     return {
         CHAMPION_SUMMARY_PATH: summary_payload(),
         GAME_DETAILS_PATH_TEMPLATE.format(game_id=CLIENT_GAME_ID): details,
-        TIMELINE_PATH_TEMPLATE.format(game_id=CLIENT_GAME_ID): timeline_payload(),
+        TIMELINE_PATH_TEMPLATE.format(game_id=CLIENT_GAME_ID): timeline or timeline_payload(),
     }
 
 
-def full_case(details: JsonValue, end_of_game_stats: JsonValue | None = None) -> LastGameRoast:
+def full_case(
+    details: JsonValue,
+    end_of_game_stats: JsonValue | None = None,
+    *,
+    timeline: JsonValue | None = None,
+) -> LastGameRoast:
     """The full case on Ahri's machine, from a recording that may hold the end-of-game stats."""
-    recorded = client_resources(details)
+    recorded = client_resources(details, timeline)
     if end_of_game_stats is not None:
         recorded[END_OF_GAME_STATS_PATH] = end_of_game_stats
     roast = last_game_roast(recorded, snapshot_as("Player 3", "TEST"), lane_rules=LaneRules())
@@ -211,6 +216,34 @@ def test_a_line_the_stats_add_takes_the_place_of_a_later_one_about_the_same_team
     assert [
         template_id for template_id in with_the_stats if template_id in [*about_jax, "grey-screen"]
     ] == ["deaths-receipt", "grey-screen", "low-kill-participation"]
+
+
+def timeline_in_which_ahri_wins_her_lane() -> JsonValue:
+    """The built timeline, with Ahri 400 gold a minute further ahead: her lane is won, the others
+    are lost as they were."""
+    timeline = timeline_payload()
+    assert isinstance(timeline, dict)
+    frames = timeline["frames"]
+    assert isinstance(frames, list)
+    for minute, frame in enumerate(frames):
+        assert isinstance(frame, dict)
+        participant_frames = frame["participantFrames"]
+        assert isinstance(participant_frames, dict)
+        ahris_frame = participant_frames[str(AHRI_ID)]
+        assert isinstance(ahris_frame, dict)
+        gold = ahris_frame["totalGold"]
+        assert isinstance(gold, int)
+        ahris_frame["totalGold"] = gold + 400 * minute
+    return timeline
+
+
+def test_a_full_case_with_the_end_of_game_stats_can_write_the_carry_line() -> None:
+    # The line needs the carry index, and the index every teammate's time dead, which only the
+    # end-of-game stats hold. Ahri won her lane here, so the verdict lets the line be written.
+    details, timeline = real_shaped_details(), timeline_in_which_ahri_wins_her_lane()
+    assert "carry-impossibility" not in template_ids(full_case(details, timeline=timeline))
+    with_the_stats = full_case(details, end_of_game_payload(), timeline=timeline)
+    assert "carry-impossibility" in template_ids(with_the_stats)
 
 
 def test_the_carry_index_adds_the_teammates_time_dead_from_the_end_of_game_stats() -> None:
