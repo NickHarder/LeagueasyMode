@@ -12,6 +12,7 @@ from data_dragon_fixtures import FIXTURE_FILES, fixture_patch_stats
 from game_payloads import (
     ARAM_QUEUE_ID,
     CHAMPION_IDS,
+    CHAOS,
     DEFAULT_PLAYERS,
     GAME_ID,
     RANKED_SOLO_QUEUE_ID,
@@ -20,6 +21,7 @@ from game_payloads import (
     champion_summary,
     gameflow_session,
     jungle_start_timeline,
+    loading_screen_answer,
     match_history,
     past_game_id,
     puuid_of,
@@ -27,7 +29,7 @@ from game_payloads import (
 from leagueasymode.accuracy_history import read_accuracy_history
 from leagueasymode.cli import after_the_game, main
 from leagueasymode.data_dragon import PatchStats, PatchStatsStore
-from leagueasymode.game_summary import GameSummary
+from leagueasymode.game_summary import GameSummary, game_summary
 from leagueasymode.inference.fights import FIGHT_RULES
 from leagueasymode.inference.fitting import logistic
 from leagueasymode.inference.rift_map import RIFT_MAP, MapPoint, RiftMap
@@ -878,6 +880,95 @@ def test_the_win_chance_at_the_start_is_the_blue_sides_lean(tmp_path: Path) -> N
     assert (start.gold_lead, start.level_lead, start.is_blue_side) == (0.0, 0, True)
     assert win_chance(start).ally_chance == pytest.approx(
         logistic(WIN_CHANCE_RULES.blue_side_weight)
+    )
+
+
+# Zed, the enemy's mid laner in the built game: here the player on this machine, on the red side.
+ZED_INDEX: Final = 7
+
+
+def write_recording_of_a_game_won_on_the_red_side(
+    directory: Path, *, starts_on_the_loading_screen: bool
+) -> Path:
+    """A recording of a built Rift game that Zed's player wins on CHAOS, one answer a minute to
+    15:00. The first answer with players comes 0.03 s into the clock, as a real game's does, after
+    the loading screen's answer or with none before it."""
+    directory.mkdir(parents=True, exist_ok=True)
+    writer = RecordingWriter(directory / "game.jsonl", keyframe_interval_seconds=60.0)
+    writer.write_started(
+        started_at=datetime.datetime(2026, 10, 8, tzinfo=datetime.UTC),
+        recorder_version="test",
+        poll_interval_seconds=0.5,
+    )
+    for path, payload in [
+        (GAMEFLOW_SESSION_PATH, gameflow_session()),
+        (CHAMPION_SUMMARY_PATH, champion_summary()),
+    ]:
+        writer.write_client_resource(received_at_seconds=0.0, path=path, payload=payload)
+    if starts_on_the_loading_screen:
+        writer.write_snapshot(
+            received_at_seconds=0.0,
+            payload=loading_screen_answer(map_number=11, game_mode="CLASSIC"),
+        )
+    for minute in range(16):
+        writer.write_snapshot(
+            received_at_seconds=minute * 60.0 + 0.5,
+            payload=all_game_data(
+                minute * 60.0 + (0.03 if minute == 0 else 0.0), active_player_index=ZED_INDEX
+            ),
+        )
+    writer.write_client_resource(
+        received_at_seconds=1000.0,
+        path=GAME_DETAILS_PATH_TEMPLATE.format(game_id=GAME_ID),
+        payload=game_details(
+            {seed.champion_name: seed.position for seed in DEFAULT_PLAYERS}, winning_team_id=200
+        ),
+    )
+    writer.write_client_resource(
+        received_at_seconds=1000.0,
+        path=TIMELINE_PATH_TEMPLATE.format(game_id=GAME_ID),
+        payload=game_timeline(),
+    )
+    writer.write_ended(received_at_seconds=1000.0, reason="game ended")
+    return writer.close()
+
+
+def test_a_minutes_start_is_not_read_from_the_loading_screens_answer(tmp_path: Path) -> None:
+    # The loading screen's answer names nobody, so it does not say which side is yours: read as
+    # minute 0's start, it put a player on CHAOS on the blue side with nobody alive.
+    game = read_recorded_game(
+        write_recording_of_a_game_won_on_the_red_side(tmp_path, starts_on_the_loading_screen=True)
+    )
+    start = game.minute_win_features[0]
+    assert game.minute_snapshots[0].ally_team() == CHAOS
+    assert (start.is_blue_side, start.ally_alive, start.enemy_alive) == (False, 5, 5)
+    assert win_chance(start).ally_chance == pytest.approx(
+        logistic(-WIN_CHANCE_RULES.blue_side_weight)
+    )
+    assert len(game.minute_gold_estimates[0]) == len(DEFAULT_PLAYERS)
+
+
+def test_a_game_first_recorded_on_its_loading_screen_scores_and_teaches_as_one_that_was_not(
+    tmp_path: Path,
+) -> None:
+    from_the_loading_screen = read_recorded_game(
+        write_recording_of_a_game_won_on_the_red_side(
+            tmp_path / "loading", starts_on_the_loading_screen=True
+        )
+    )
+    from_the_first_players = read_recorded_game(
+        write_recording_of_a_game_won_on_the_red_side(
+            tmp_path / "players", starts_on_the_loading_screen=False
+        )
+    )
+    first_features, result = win_samples(from_the_loading_screen)[0]
+    # Zed's team won, and the first sample training reads says so from its own side.
+    assert result == 1.0
+    assert first_features.values() == win_samples(from_the_first_players)[0][0].values()
+    assert score_win_chance(from_the_loading_screen) == score_win_chance(from_the_first_players)
+    assert (
+        game_summary("game", from_the_loading_screen, []).win_chance
+        == game_summary("game", from_the_first_players, []).win_chance
     )
 
 

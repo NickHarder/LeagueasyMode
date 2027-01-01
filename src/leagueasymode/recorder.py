@@ -733,8 +733,8 @@ def _champion_ids_in_game(
 
     The game names a champion by its alias inside `rawChampionName`; the client's champion summary
     pairs each alias with an id. A first answer from the loading screen has no players yet (the
-    owner's ARAM of 2026-10-29 18:07, audit DQ-02), so the gameflow session's teams, which give
-    each champion's id, add any the scoreboard does not name.
+    owner's ARAM of 2026-10-29 18:07, audit DQ-02), so the gameflow session's teams and picks,
+    which give each champion's id, add any the scoreboard does not name.
 
     Args:
         champion_summary: The answer of `champion-summary.json`, or None.
@@ -773,28 +773,33 @@ def _champion_ids_in_game(
 
 
 def _session_champion_ids(session: JsonValue | None) -> list[int]:
-    """Return the ids of the champions the gameflow session's two teams play.
+    """Return the ids of the champions the gameflow session names: its two teams', then its picks'.
+
+    The session's teams leave players out (in 10 of 45 recorded games), and its list of picks
+    named every champion in all 45; so the picks add whoever the teams lack.
 
     Args:
         session: The gameflow session, or None.
 
     Returns:
-        The ids, team one then team two, without repeats; none for an id of 0 or less (not yet
-        picked).
+        The ids, team one, team two, then any pick neither names, without repeats; none for an id
+        of 0 or less (not yet picked).
     """
     game_data = session.get("gameData") if isinstance(session, dict) else None
     if not isinstance(game_data, dict):
         return []
-    team_ids = [
+    listed_ids = [
         player.get("championId")
-        for team_key in ("teamOne", "teamTwo")
-        for team in [game_data.get(team_key)]
-        if isinstance(team, list)
-        for player in team
+        for list_key in ("teamOne", "teamTwo", "playerChampionSelections")
+        for players in [game_data.get(list_key)]
+        if isinstance(players, list)
+        for player in players
         if isinstance(player, dict)
     ]
     champion_ids = [
-        champion_id for champion_id in team_ids if isinstance(champion_id, int) and champion_id > 0
+        champion_id
+        for champion_id in listed_ids
+        if isinstance(champion_id, int) and champion_id > 0
     ]
     return [
         champion_id

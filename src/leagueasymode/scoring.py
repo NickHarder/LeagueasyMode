@@ -504,7 +504,9 @@ def read_recorded_game(
         is_minute_start = game_time_seconds - game_minute * SECONDS_PER_MINUTE <= (
             FRAME_ALIGNMENT_SECONDS
         )
-        if is_minute_start and game_minute not in gold_estimates_by_minute:
+        # The loading screen's answer names nobody, so it does not say which side is yours: a
+        # minute starts with the first answer that has players.
+        if is_minute_start and snapshot.players and game_minute not in gold_estimates_by_minute:
             gold_estimates_by_minute[game_minute] = gold_estimates
             level_estimates_by_minute[game_minute] = level_estimates
             position_estimates_by_minute[game_minute] = _position_estimates(
