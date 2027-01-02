@@ -57,6 +57,16 @@ export interface LaneStructures {
 }
 
 /**
+ * What still stands of one side's base on the Howling Abyss, ARAM's map, and what the other team can
+ * hit next. Exact.
+ */
+export interface HowlingAbyssBase {
+  readonly side: Side;
+  readonly next_building: "outer_turret" | "inhibitor_turret" | "inhibitor" | "nexus_turret" | "nexus";
+  readonly nexus_turrets_standing: number;
+}
+
+/**
  * A player's combat stats: exact for the player on this machine, from the game; for the others an
  * estimate from the champion's base stats, level and items, without runes, passives or buffs.
  */
@@ -487,6 +497,7 @@ export interface OverlayState {
   readonly buffs: readonly BuffTimer[];
   readonly inhibitors: readonly InhibitorTimer[];
   readonly structures: readonly LaneStructures[];
+  readonly howling_abyss_bases: readonly HowlingAbyssBase[];
   readonly players: readonly PlayerCard[];
   readonly numbers_window: NumbersWindow | null;
   readonly team_item_gold: TeamItemGold | null;
@@ -508,6 +519,13 @@ export interface OverlayState {
 const DRAGON_OBJECTIVES: ReadonlySet<string> = new Set(["dragon", "elder_dragon"]);
 const DRAGON_STATUSES: ReadonlySet<string> = new Set(["not_spawned", "respawning", "alive"]);
 const SIDES: ReadonlySet<string> = new Set(["ally", "enemy"]);
+const HOWLING_ABYSS_BUILDINGS: ReadonlySet<string> = new Set([
+  "outer_turret",
+  "inhibitor_turret",
+  "inhibitor",
+  "nexus_turret",
+  "nexus",
+]);
 const EPIC_OBJECTIVES: ReadonlySet<string> = new Set(["baron", "rift_herald", "voidgrubs"]);
 const OBJECTIVE_STATUSES: ReadonlySet<string> = new Set(["not_spawned", "respawning", "alive", "gone"]);
 const BUFFS: ReadonlySet<string> = new Set(["baron", "elder"]);
@@ -617,6 +635,15 @@ function isLaneStructures(value: unknown): value is LaneStructures {
     isOneOf(value["lane"], LANES) &&
     typeof value["turrets_down"] === "number" &&
     typeof value["is_inhibitor_exposed"] === "boolean"
+  );
+}
+
+function isHowlingAbyssBase(value: unknown): value is HowlingAbyssBase {
+  return (
+    isRecord(value) &&
+    isOneOf(value["side"], SIDES) &&
+    isOneOf(value["next_building"], HOWLING_ABYSS_BUILDINGS) &&
+    typeof value["nexus_turrets_standing"] === "number"
   );
 }
 
@@ -1082,6 +1109,7 @@ const STATE_FIELD_CHECKS: readonly (readonly [string, (value: unknown) => string
   ["buffs", listOf(isBuffTimer)],
   ["inhibitors", listOf(isInhibitorTimer)],
   ["structures", listOf(isLaneStructures)],
+  ["howling_abyss_bases", listOf(isHowlingAbyssBase)],
   ["players", listOf(isPlayerCard)],
   ["numbers_window", oneOrNull(isNumbersWindow)],
   ["team_item_gold", oneOrNull(isTeamItemGold)],

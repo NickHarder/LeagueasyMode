@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-02T05:29:41Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T06:26:18Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -108,6 +108,8 @@ sources:
     resource: ../../src/leagueasymode/jungle_starts.py
   - id: structures
     resource: ../../src/leagueasymode/inference/structures.py
+  - id: howling-abyss
+    resource: ../../src/leagueasymode/inference/howling_abyss.py
 ---
 
 # The path of one answer
@@ -202,6 +204,7 @@ game API ─▶ GameApiClient ─▶ GameSnapshot ─▶ estimators ─▶ Overl
 | Win chance (estimator 12, phase 5.1) | estimate | a logistic model from your side: the log-odds of a win add 8.6 per unit of the gold lead over what a team has earned on average (at least 12,500, so that an early kill is not a won game), 0.52 per level of lead per player, 0.11 per turret (theirs down less yours, from the feed), 0.27 per inhibitor down, 0.36 per dragon, 0.35 for the soul, 0.49 for a Baron buff running and 0.17 for an Elder's (minus the same for theirs), 0.24 per player alive of lead at 30:00 (less before, up to 0.36 after 45:00), and 0.14 less for the blue side. A gold lead of 2 to 3k at 15:00, with the levels that go with it, is given 75 in 100, and 77 in 100 such games were won; one of 4 to 6k 90, against 87. Seasons 7 to 10 had much the same. The gold lead is the team gold estimate, with its band; the item gold lead stands in while it is unknown. The chance is averaged over the gold lead's band (the probit approximation), so an unsure lead counts for less. The weights are trained since 2026-12-27 on 19,239 minutes of 693 Rift games: five as the engine read them live, the others read from their timelines, nearly all of them past games of the players met (`past_games.py`); each game counted once however long it ran. On the games left out of each fit they score a mean Brier of 0.180, where the first guesses scored 0.186 and a coin scores 0.250. The fit is pulled toward the first guesses, lightly enough that the gold's weight comes out the same from a guess of 5 as from one of 20. The Elder's and the soul's are the least sure, on few games: a team that takes one leads in gold and levels already, and on top of those the Elder shows little. The blue side's is weak too: blue won 46 in 100 of these games, which could still be chance. On the five full Rift games recorded, all lost, they score a little worse, 0.222 against 0.211 minute by minute, which five lost games cannot decide. On 2026-12-22 a first fit had been left out for that reason alone (0.213 against 0.206, game by game); the owner chose the trained ones on 2026-12-27. They beat the coin in four of the five; the fifth was a lead of 6,700 at 12:00, lost. The kill lead alone scores 0.225. What it reads of turrets, inhibitors, dragons and Barons is exact in all 131 minutes past 0:00, and the gold lead is no longer what holds it back: with the timeline's own the hand-set weights scored 0.206 (0.441 on the fifth). A fit on the five themselves learns only that they were lost (0.72 on the one played on the red side, left out). The strip's header shows "Win ~64% · gold +2.1k, Baron": the two things moving it most, from your side[^win-chance] |
 | Inhibitors down | exact | back 5:00 after they fall (4:10 in ARAM), or when the feed says they respawned, or are about to (`InhibRespawningSoon`), which corrects the timer; `Inhib_TOrder_L2_P1_…` is Order's top inhibitor (`structure_names.py`) |
 | Structures (phase 8.5) | exact | each side's outer, inner and inhibitor turrets down per lane, from the feed's turret names (`Turret_TChaos_L0_P1_…`: Chaos's bottom inhibitor turret; lane 0 bot, 1 mid, 2 top; place 3 outer, 2 inner, 1 inhibitor, 4 and 5 nexus, read against the match timelines of the owner's games, `structure_names.py`). Until 2026-10-30 the code read only the names open-source readers give (`Turret_T2_R_01_A`, `Barracks_T2_R1`), which never came in a real game, so no turret or inhibitor was ever read: no turrets per lane, no inhibitor timer, no turret gold, no turret clue, no turret lead in the win chance, and whether each inhibitor is open: its turret down and it standing. The nexus turrets are left out, since the feed does not say whether they come back. The strip shows "Enemy turrets bot 3, inhib open" and "Your turrets mid 1"; an inhibitor opening is called out once a game ("Enemy bot inhibitor is open")[^structures] |
+| The two bases of the Howling Abyss | exact | what stands of each side's base in ARAM and its Mayhem, and what the other team can hit next (`howling_abyss_bases`), from the feed's turret and inhibitor names: the outer turret (place 3), the inhibitor's (place 2), the inhibitor, and while that is down the two nexus turrets (places 4 and 5) and then the nexus. A building that fell says the turrets before it are down; the inhibitor, which comes back, is down only by its own fall. In the owner's 38 recorded games of ARAM: Mayhem each of the 251 buildings that fell was the one named just before, and no turret fell twice. The list is empty once the feed may have missed a fall: after a reconnect, which starts the feed over (the last minute of one of those games), judged by the feed as the game sent it and not by the one kept through the reconnect; and on any other map. The page shows it in two boxes. An inhibitor's has that side's two nexus turrets beside the time ("Enemy inhib 3:15 ♜♜"), dark once down; with both gone it reads "Nexus open 1:21", or "Your nexus open". The count of who is alive names the enemy's next building ("Alive 5 v 2, next back 0:24, inhib turret") while your team is at least three ahead, you are alive, and the next of them is back in ten seconds or more; it then stays until you are no longer three ahead, for gone at the last ten seconds it would have shown for under two seconds 28 times of 119 in those games. So it shows 3.0 times a game, 17 seconds at the median, and under two seconds 11 times of 113. A death of yours hides it and it comes back with you, if the lead held. Either names a fact and gives no order, since Riot refuses apps that "dictate player decisions"[^howling-abyss] |
 
 The win chance's weights and the fights' steepness are trained again on recorded games: after each
 game by `leagueasymode run` itself, or by hand with `leagueasymode fit`
@@ -225,7 +228,8 @@ reach their next power level once it is within 1:30 ("6 in ~0:35"), their last t
 after it ("at Dragon 0:40 ago"), where they likely are once unseen for 0:10 ("likely bot lane 60%
 · unseen 0:25"), and their likely next item ("next Infinity Edge ·
 2.1k left · 40% now", with "?" when less likely than not, in the enemy color from 75%).
-That is the Rift. Off it the top holds the count of who is alive and the inhibitors down, and the
+That is the Rift. Off it the top holds the count of who is alive, with the enemy's next building
+beside a big lead, and the inhibitors down, with the nexus turrets that stand; and the
 right an enemy's number, name, marked spells and, while the key is held, their respawn, in the game's
 own order and without a role.
 
@@ -692,6 +696,7 @@ Chromium against a replay (Chromium from `uv run playwright install chromium`, o
 [^deaths-page]: `overlay/web/src/deaths_section.ts`
 [^jungle-starts]: `src/leagueasymode/jungle_starts.py`
 [^structures]: `src/leagueasymode/inference/structures.py`
+[^howling-abyss]: `src/leagueasymode/inference/howling_abyss.py`, and `off_rift.ts` in the page
 [^player-forms]: `src/leagueasymode/player_forms.py`
 [^kept-feed]: `src/leagueasymode/kept_feed.py`
 [^game-trends]: `src/leagueasymode/game_trends.py`

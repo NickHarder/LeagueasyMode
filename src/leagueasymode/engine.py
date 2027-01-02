@@ -14,7 +14,7 @@ from leagueasymode.data_dragon import PatchStats
 from leagueasymode.engine_status import StatusBoard
 from leagueasymode.friends import FriendsList
 from leagueasymode.game_api import GameApiClient
-from leagueasymode.game_state import GameSnapshot
+from leagueasymode.game_state import EventList, GameSnapshot
 from leagueasymode.inference.backs import BackTracker
 from leagueasymode.inference.callouts import CalloutTracker
 from leagueasymode.inference.clues import ClueTracker
@@ -31,6 +31,7 @@ from leagueasymode.inference.gold import (
     player_key,
     team_gold,
 )
+from leagueasymode.inference.howling_abyss import howling_abyss_bases
 from leagueasymode.inference.jungle_path import JunglePathTracker
 from leagueasymode.inference.objectives import (
     buff_timers,
@@ -102,6 +103,7 @@ def compute_overlay_state(
     payload: JsonValue | GameSnapshot | None,
     item_catalog: ItemCatalog | None = None,
     *,
+    feed_as_sent: EventList | None = None,
     patch_stats: PatchStats | None = None,
     player_records: PlayerRecords | None = None,
     cooldown_timers: list[CooldownTimer] | None = None,
@@ -129,6 +131,8 @@ def compute_overlay_state(
         item_catalog: The patch's items, for the item facts; None while unknown, and then no
             estimate of gold is shown once a player holds an item, which only the catalog can
             price. The You panel's gold in hand is the game's own figure and stays.
+        feed_as_sent: The answer's own feed, where the payload's has entries from before a
+            reconnect put back; None when it is the same.
         patch_stats: The patch's champion and item stats, for the combat stats; None while
             unknown.
         player_records: Each player's record from the League client, for their intel; None
@@ -249,6 +253,7 @@ def compute_overlay_state(
         buffs=buffs,
         inhibitors=inhibitors,
         structures=lane_structures(snapshot) if on_the_rift else [],
+        howling_abyss_bases=howling_abyss_bases(snapshot, feed_as_sent),
         players=cards,
         numbers_window=numbers_window(snapshot),
         team_item_gold=teams_item_gold,
@@ -789,6 +794,7 @@ class OverlayEngine:
         computed_state = compute_overlay_state(
             snapshot if snapshot is not None else payload,
             self._item_catalog,
+            feed_as_sent=answer.event_list if answer is not None else None,
             patch_stats=self._patch_stats,
             player_records=self._player_records,
             cooldown_timers=self._cooldown_timers,

@@ -169,7 +169,7 @@ IS_WIDE_FONT_LOADED: Final = """() => document.fonts.load('600 12px "-apple-syst
 
 @contextlib.asynccontextmanager
 async def open_pushed_page(
-    tmp_path: Path, width: int, height: int
+    tmp_path: Path, width: int, height: int, *, device_scale_factor: float = 1
 ) -> AsyncIterator[tuple[Page, OverlayEngine]]:
     layout_path = tmp_path / "layout.json"
     async with aiohttp.ClientSession() as session:
@@ -181,7 +181,7 @@ async def open_pushed_page(
         application = create_overlay_application(engine, layout_path=layout_path)
         async with (
             serve(application) as overlay_url,
-            open_page(width=width, height=height) as page,
+            open_page(width=width, height=height, device_scale_factor=device_scale_factor) as page,
         ):
             await page.add_init_script(PUSHED_EVENTS)
             await page.goto(overlay_url + "/")

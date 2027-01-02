@@ -86,6 +86,23 @@ class LaneStructures(BaseModel):
     is_inhibitor_exposed: bool
 
 
+class HowlingAbyssBase(BaseModel):
+    """What still stands of one side's base on the Howling Abyss, ARAM's map of a single lane.
+
+    Exact: it restates the feed. The buildings fall in one order, each open to attack once the one
+    before it is down: the outer turret, the inhibitor's turret, the inhibitor, and while that is
+    down the two nexus turrets and then the nexus. The inhibitor comes back, and the nexus and its
+    turrets are then out of reach again; its turrets stay down.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    side: Literal["ally", "enemy"]
+    # What the other team can hit next.
+    next_building: Literal["outer_turret", "inhibitor_turret", "inhibitor", "nexus_turret", "nexus"]
+    nexus_turrets_standing: int = Field(ge=0, le=2)
+
+
 class CombatStats(BaseModel):
     """A player's combat stats.
 
@@ -777,6 +794,9 @@ class OverlayState(BaseModel):
     inhibitors: list[InhibitorTimer] = Field(default_factory=list)
     # Only the lanes that have lost a turret, the player's side first, top to bot.
     structures: list[LaneStructures] = Field(default_factory=list)
+    # On the Howling Abyss only, the player's side first. Empty while the feed may have missed a
+    # building's fall, after a reconnect.
+    howling_abyss_bases: list[HowlingAbyssBase] = Field(default_factory=list)
     players: list[PlayerCard] = Field(default_factory=list)
     numbers_window: NumbersWindow | None = None
     team_item_gold: TeamItemGold | None = None

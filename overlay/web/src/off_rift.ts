@@ -3,11 +3,12 @@
  * is alive, each enemy by their number, each player's wins in the mode being played, and what
  * their damage is (the owner, 2027-01-01, choosing mock-ups 1, 2, 4 and 5 of six). There are no
  * lanes there, no camps, and no long game between two fights: what is worth a look is who is alive
- * and who is back when.
+ * and who is back when. And, since 2027-01-02, what stands of the two bases: the enemy's next
+ * building beside a big lead, and the nexus turrets beside an inhibitor's time.
  */
 
 import { formatCountdown } from "./clock_text.js";
-import type { PlayerCard } from "./state.js";
+import type { HowlingAbyssBase, PlayerCard } from "./state.js";
 
 // A count shows from a gap of this many players. With one more or one fewer the owner's games
 // went much as an even fight.
@@ -22,6 +23,12 @@ const RETURN_SHOWN_SECONDS = 10;
 // Who is back this soon after you is taken to come back with you. Counted at your own instant, the
 // box was right 52 times of 71: "1 v 5" a moment before an ally stands beside you.
 const BACK_TOGETHER_SECONDS = 1;
+// The enemy's next building is named from this lead, and from this long until the next of them is
+// back: about three times a game in the owner's 38 recorded games of ARAM: Mayhem. What such a
+// moment was worth in their games is in docs/log.md, 2027-01-02.
+const BUILDING_LEAD = 3;
+const BUILDING_SECONDS = 10;
+const NEXUS_TURRET_COUNT = 2;
 // Arena lists eight teams or more, where "yours against the rest" counts nothing.
 const LARGEST_TEAM = 5;
 const PERCENT = 100;
@@ -127,6 +134,107 @@ export function leadCount(
     countText: `${String(allyCount)} v ${String(enemyCount)}`,
     afterText: `next back ${formatCountdown(Math.min(...enemyReturnsSeconds) - gameTimeSeconds)}`,
   };
+}
+
+/** A building as the strip names it: the words, and which of the two marks stands before them. */
+export interface NamedBuilding {
+  readonly nameText: string;
+  readonly mark: "turret" | "crystal";
+}
+
+/** Return how a building is named, short as the pills beside it are: "inhib turret". */
+function namedBuilding(base: HowlingAbyssBase): NamedBuilding {
+  switch (base.next_building) {
+    case "outer_turret":
+      return { nameText: "outer turret", mark: "turret" };
+    case "inhibitor_turret":
+      return { nameText: "inhib turret", mark: "turret" };
+    case "inhibitor":
+      return { nameText: "inhib", mark: "crystal" };
+    case "nexus_turret":
+      return { nameText: base.nexus_turrets_standing > 1 ? "nexus turrets" : "nexus turret", mark: "turret" };
+    case "nexus":
+      return { nameText: "nexus", mark: "crystal" };
+  }
+}
+
+/** Return whether you are dead. */
+function isYouDownAt(players: readonly PlayerCard[], gameTimeSeconds: number): boolean {
+  return players.some((card) => card.is_you && isDownAt(card, gameTimeSeconds));
+}
+
+/**
+ * Return whether the enemy's next building is named: from your team at least three players ahead,
+ * you alive, and ten seconds or more until the next of their dead is back.
+ *
+ * @param isNamedAlready Whether it was a moment ago. Then it stays so until the lead is under
+ *   three, also through a death of yours, while which it does not show (`buildingToHit`).
+ */
+export function isNextBuildingNamed(
+  players: readonly PlayerCard[],
+  gameTimeSeconds: number,
+  isNamedAlready: boolean,
+): boolean {
+  if (leadAt(players, gameTimeSeconds) < BUILDING_LEAD) {
+    return false;
+  }
+  const theirDead = players.filter(
+    (card) => card.side === "enemy" && isDownAt(card, gameTimeSeconds),
+  );
+  // With none of them dead, as in a custom game of five against two, there is nothing to name yet.
+  const isNextBackLater =
+    theirDead.length > 0 &&
+    theirDead.every(
+      (card) =>
+        (card.respawns_at_game_time_seconds ?? 0) >= gameTimeSeconds + BUILDING_SECONDS,
+    );
+  return isNamedAlready || (isNextBackLater && !isYouDownAt(players, gameTimeSeconds));
+}
+
+/**
+ * Return the enemy's next building; null while you are dead and can hit nothing, and when what
+ * stands is not known. It names the building and gives no order: Riot refuses apps that "dictate
+ * player decisions".
+ */
+export function buildingToHit(
+  players: readonly PlayerCard[],
+  bases: readonly HowlingAbyssBase[],
+  gameTimeSeconds: number,
+): NamedBuilding | null {
+  const enemyBase = bases.find((base) => base.side === "enemy");
+  return enemyBase === undefined || isYouDownAt(players, gameTimeSeconds)
+    ? null
+    : namedBuilding(enemyBase);
+}
+
+/** Return the mark of a building: a turret, or the crystal of an inhibitor or a nexus. */
+function buildingMark(mark: NamedBuilding["mark"]): HTMLElement {
+  const element = document.createElement("span");
+  element.className = "building-mark";
+  element.dataset["building"] = mark;
+  return element;
+}
+
+/** Return the part of the count's box that names the enemy's next building. */
+export function nextBuildingElement(building: NamedBuilding): HTMLElement {
+  const element = document.createElement("span");
+  element.className = "pill-next";
+  element.append(buildingMark(building.mark), building.nameText);
+  return element;
+}
+
+/** Return the two nexus turrets beside an inhibitor's time, those that fell dark and last. */
+export function nexusTurretsElement(standingCount: number): HTMLElement {
+  const element = document.createElement("span");
+  element.className = "nexus-turrets";
+  element.role = "img";
+  element.ariaLabel = `${standingCount} of ${NEXUS_TURRET_COUNT} nexus turrets standing`;
+  for (let place = 0; place < NEXUS_TURRET_COUNT; place += 1) {
+    const mark = buildingMark("turret");
+    mark.dataset["standing"] = place < standingCount ? "true" : "false";
+    element.append(mark);
+  }
+  return element;
 }
 
 /** Return what most of their damage is: "71% of their damage is physical"; null while unknown. */

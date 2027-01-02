@@ -39,6 +39,13 @@ export const MIN_OVERLAY_OPACITY = 0.4;
 const DRAGON_OBJECTIVES = new Set(["dragon", "elder_dragon"]);
 const DRAGON_STATUSES = new Set(["not_spawned", "respawning", "alive"]);
 const SIDES = new Set(["ally", "enemy"]);
+const HOWLING_ABYSS_BUILDINGS = new Set([
+    "outer_turret",
+    "inhibitor_turret",
+    "inhibitor",
+    "nexus_turret",
+    "nexus",
+]);
 const EPIC_OBJECTIVES = new Set(["baron", "rift_herald", "voidgrubs"]);
 const OBJECTIVE_STATUSES = new Set(["not_spawned", "respawning", "alive", "gone"]);
 const BUFFS = new Set(["baron", "elder"]);
@@ -130,6 +137,12 @@ function isLaneStructures(value) {
         isOneOf(value["lane"], LANES) &&
         typeof value["turrets_down"] === "number" &&
         typeof value["is_inhibitor_exposed"] === "boolean");
+}
+function isHowlingAbyssBase(value) {
+    return (isRecord(value) &&
+        isOneOf(value["side"], SIDES) &&
+        isOneOf(value["next_building"], HOWLING_ABYSS_BUILDINGS) &&
+        typeof value["nexus_turrets_standing"] === "number");
 }
 const COMBAT_STAT_NAMES = [
     "health",
@@ -492,6 +505,7 @@ const STATE_FIELD_CHECKS = [
     ["buffs", listOf(isBuffTimer)],
     ["inhibitors", listOf(isInhibitorTimer)],
     ["structures", listOf(isLaneStructures)],
+    ["howling_abyss_bases", listOf(isHowlingAbyssBase)],
     ["players", listOf(isPlayerCard)],
     ["numbers_window", oneOrNull(isNumbersWindow)],
     ["team_item_gold", oneOrNull(isTeamItemGold)],
