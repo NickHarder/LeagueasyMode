@@ -65,13 +65,13 @@ export function leadsElement(leads: readonly SummaryLead[] | null): HTMLElement 
   return section;
 }
 
-/** Add to the card how often you stayed too long in the games before: "Your 11 games before: twice." */
+/** Add to the card how often you stayed too long in the games before this one. */
 export function tellEarlierOverstays(section: HTMLElement, overstayCounts: readonly number[]): void {
   const total = overstayCounts.reduce((sum, count) => sum + count, 0);
-  const totalText = total === 0 ? "never" : total === 1 ? "once" : `${timesText(total)} in all`;
+  const stayedText = total === 0 ? "never stayed too long" : `stayed too long ${timesText(total)}`;
   section
     .querySelector(".leads-told")
-    ?.append(` Your ${String(overstayCounts.length)} games before: ${totalText}.`);
+    ?.append(` In your ${String(overstayCounts.length)} games before you ${stayedText}.`);
 }
 
 /** Return a number in words up to ten, and in digits past it. */
@@ -109,7 +109,8 @@ function leadsText(leads: readonly SummaryLead[]): string {
       : leads.length === BOTH
         ? "both"
         : `all ${numberText(leads.length)}`;
-  return `${start} and took buildings with ${whichText}.`;
+  const buildingCount = leads.reduce((sum, lead) => sum + lead.buildings.length, 0);
+  return `${start} and took ${buildingCount === 1 ? "a building" : "buildings"} with ${whichText}.`;
 }
 
 /** Return after which leads you stayed too long, and what came of it; empty after none. */

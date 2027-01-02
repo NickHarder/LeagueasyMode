@@ -17,7 +17,7 @@ from typing import Final
 import pytest
 from playwright.async_api import Page, expect
 
-from leagueasymode.overlay_state import OverlayState
+from leagueasymode.overlay_state import InhibitorTimer, OverlayState
 from pushed_states import (
     NextBuilding,
     aram_state_with_dead,
@@ -33,9 +33,15 @@ pytestmark = pytest.mark.browser
 SAID_AT_EACH_MOMENT: Final = """async (moments) => {
     const { NO_LEAD, followLead, leadCall, leadCallElement } = await import('/big_lead.js');
     let lead = NO_LEAD;
-    return moments.map(({ players, howling_abyss_bases: bases, game_time_seconds: seconds }) => {
-        lead = followLead(lead, players, bases, seconds);
-        const call = leadCall(lead, players, bases, seconds);
+    return moments.map((state) => {
+        const moment = {
+            players: state.players,
+            bases: state.howling_abyss_bases,
+            inhibitors: state.inhibitors,
+            gameTimeSeconds: state.game_time_seconds,
+        };
+        lead = followLead(lead, moment);
+        const call = leadCall(lead, moment);
         return call === null ? null : leadCallElement(call).textContent;
     });
 }"""
@@ -60,6 +66,7 @@ def moment(
     *,
     enemy_next: NextBuilding = "outer_turret",
     nexus_turrets: int = 2,
+    inhibitor_back_at: float | None = None,
 ) -> OverlayState:
     """One moment of a game: those whose return is over are alive again."""
     still_down_by_side = [
@@ -71,7 +78,21 @@ def moment(
         enemies_back_at=still_down_by_side[1],
         game_time_seconds=game_time_seconds,
     )
-    return with_bases(state, enemy_next, nexus_turrets)
+    inhibitors = (
+        []
+        if inhibitor_back_at is None
+        else [
+            InhibitorTimer(
+                side="enemy",
+                lane="mid",
+                respawns_at_game_time_seconds=inhibitor_back_at,
+                is_rule_verified=True,
+            )
+        ]
+    )
+    return with_bases(state, enemy_next, nexus_turrets).model_copy(
+        update={"inhibitors": inhibitors}
+    )
 
 
 def without_enemies(state: OverlayState, *slots: int) -> OverlayState:
@@ -213,6 +234,40 @@ async def test_once_the_building_falls_the_next_one_needs_its_own_seconds(tmp_pa
         ) == ["Time for inhib turret", "Time for inhib", "nexus turrets"]
 
 
+async def test_each_of_the_two_nexus_turrets_needs_its_own_seconds(tmp_path: Path) -> None:
+    # In six of six recorded games "Time for nexus turrets" went on for the second one, with too
+    # little time left for it.
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        for second_falls_to, text in ((366.0, "Time for nexus turret"), (366.1, "nexus turret")):
+            assert await said_at(
+                page,
+                moment(360.0, ACE, enemy_next="nexus_turret"),
+                moment(second_falls_to, ACE, enemy_next="nexus_turret", nexus_turrets=1),
+            ) == ["Time for nexus turrets", text]
+
+
+@pytest.mark.parametrize(
+    ("enemy_next", "nexus_turrets", "seconds_needed", "name"),
+    [("nexus_turret", 2, 15.0, "nexus turrets"), ("nexus", 0, 5.0, "nexus")],
+)
+async def test_behind_the_inhibitor_there_is_time_only_while_it_is_down(
+    tmp_path: Path, enemy_next: NextBuilding, nexus_turrets: int, seconds_needed: float, name: str
+) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        for inhibitor_back_in, text in (
+            (seconds_needed, f"Time for {name}"),
+            (seconds_needed - 0.1, name),
+        ):
+            state = moment(
+                360.0,
+                ACE,
+                enemy_next=enemy_next,
+                nexus_turrets=nexus_turrets,
+                inhibitor_back_at=360.0 + inhibitor_back_in,
+            )
+            assert await said_at(page, state) == [text]
+
+
 async def test_time_is_up_from_five_seconds_before_even_to_six_after(tmp_path: Path) -> None:
     async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
         moments = [
@@ -251,6 +306,57 @@ async def test_time_is_up_at_once_when_your_team_loses_the_lead_to_deaths(tmp_pa
             moment(370.0, THREE_DOWN, three_fell),
             moment(370.1, THREE_DOWN, three_fell),
         ) == ["outer turret", TIMES_UP, TIMES_UP, None]
+
+
+async def test_once_both_teams_are_even_six_seconds_are_left_whatever_comes_after(
+    tmp_path: Path,
+) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        # Said at 376 for an even at 380, and then three of yours die: even at 377 already.
+        three_fell = {0: 410.0, 1: 411.0, 3: 412.0}
+        assert await said_at(
+            page,
+            moment(360.0, THREE_DOWN),
+            moment(376.0, THREE_DOWN),
+            moment(377.0, THREE_DOWN, three_fell),
+            moment(383.0, THREE_DOWN, three_fell),
+            moment(383.1, THREE_DOWN, three_fell),
+        ) == ["outer turret", TIMES_UP, TIMES_UP, TIMES_UP, None]
+        # Even at 380; one of yours is back at 385.5, which is a lead of one until 393.
+        enemies_back_at, allies_back_at = {**THREE_DOWN, 3: 393.0}, {0: 385.5}
+        assert await said_at(
+            page,
+            *(
+                moment(seconds, enemies_back_at, allies_back_at)
+                for seconds in (360.0, 376.0, 385.6, 386.0, 386.1, 392.0)
+            ),
+        ) == ["outer turret", TIMES_UP, TIMES_UP, TIMES_UP, None, None]
+
+
+@pytest.mark.parametrize(
+    ("last_moment", "last_text"),
+    [
+        pytest.param(moment(360.0, THREE_DOWN), "outer turret", id="in a big lead"),
+        pytest.param(
+            moment(377.0, THREE_DOWN, enemy_next="nexus", nexus_turrets=0),
+            "nexus",
+            id="at the last",
+        ),
+    ],
+)
+async def test_a_lead_a_game_ended_in_is_none_of_the_next_games(
+    tmp_path: Path, last_moment: OverlayState, last_text: str
+) -> None:
+    # The app keeps the page from one game to the next, and most games end in such a lead.
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        await push_state(page, moment(360.0, THREE_DOWN))
+        await push_state(page, last_moment)
+        await expect(page.locator(".pill-next")).to_have_text(last_text)
+        await push_state(page, last_moment.model_copy(update={"is_game_running": False}))
+        assert await pill_texts(page) == []
+        for seconds in (1.0, 5.0, 60.0):
+            await push_state(page, moment(seconds, {}))
+            assert await pill_texts(page) == []
 
 
 async def test_time_is_up_is_taken_back_when_you_die_or_more_of_them_do(tmp_path: Path) -> None:
@@ -351,6 +457,30 @@ async def test_a_lead_over_a_smaller_team_never_runs_out(tmp_path: Path) -> None
         assert await pill_texts(page) == [
             ["alive", "Alive 5 v 0 next back 0:15 Time for outer turret"]
         ]
+
+
+@pytest.mark.parametrize(
+    ("absent_enemies", "allies_back_at", "text"),
+    [
+        pytest.param((4,), {}, "outer turret", id="five against four"),
+        # And while you are dead, which the box keeps a lead for otherwise.
+        pytest.param((3, 4), {2: 400.0}, "Time for outer turret", id="five against three"),
+    ],
+)
+async def test_a_lead_over_a_smaller_team_is_over_once_they_are_all_back(
+    tmp_path: Path, absent_enemies: tuple[int, ...], allies_back_at: dict[int, float], text: str
+) -> None:
+    # Much later both sides lose some, and the box said that the time was up for a lead of minutes
+    # ago.
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        moments = [
+            moment(360.0, THREE_DOWN),
+            moment(381.0, THREE_DOWN, allies_back_at),
+            moment(500.0, {1: 504.0}, {0: 520.0, 1: 520.0}),
+        ]
+        assert await said_at(
+            page, *(without_enemies(state, *absent_enemies) for state in moments)
+        ) == [text, None, None]
 
 
 async def test_the_box_says_how_long_the_lead_lasts_and_what_there_is_time_for(

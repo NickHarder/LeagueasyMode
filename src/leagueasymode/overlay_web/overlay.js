@@ -347,11 +347,12 @@ export function contestPill(contest) {
  * Return the pill that counts who is alive, off the Rift: what you come back to while you are
  * dead, or else your team's lead, with what there is to say of a big one; null with neither.
  */
-function aliveCountPill(players, bases, gameTimeSeconds) {
+function aliveCountPill(moment) {
+    const { players, gameTimeSeconds } = moment;
     const lead = leadCount(players, gameTimeSeconds, isLeadCountShown);
     isLeadCountShown = lead !== null;
-    followedLead = followLead(followedLead, players, bases, gameTimeSeconds);
-    const call = leadCall(followedLead, players, bases, gameTimeSeconds);
+    followedLead = followLead(followedLead, moment);
+    const call = leadCall(followedLead, moment);
     // "Time's up" is there until just after the lead is gone, and keeps the count with it.
     const countWithCall = call?.kind === "times_up" ? aliveCount(players, gameTimeSeconds) : null;
     const count = returnCount(players, gameTimeSeconds) ?? lead ?? countWithCall;
@@ -371,7 +372,12 @@ function aliveCountPill(players, bases, gameTimeSeconds) {
 /** Return the pill of a numbers advantage on the Rift, or of who is alive off it. */
 function standingPill(state, gameTimeSeconds) {
     if (!state.is_summoners_rift) {
-        return aliveCountPill(state.players, state.howling_abyss_bases, gameTimeSeconds);
+        return aliveCountPill({
+            players: state.players,
+            bases: state.howling_abyss_bases,
+            inhibitors: state.inhibitors,
+            gameTimeSeconds,
+        });
     }
     return state.numbers_window === null ? null : numbersPill(state.numbers_window, gameTimeSeconds);
 }
@@ -426,6 +432,9 @@ function renderObjectivePills(nowMilliseconds) {
     const gameTimeSeconds = received === null ? null : currentGameTimeSeconds(received, nowMilliseconds);
     if (received === null || !received.state.is_game_running || gameTimeSeconds === null) {
         pillRow.replaceChildren();
+        // The page outlives the game: a lead it ended in is none of the next one's.
+        followedLead = NO_LEAD;
+        isLeadCountShown = false;
         return;
     }
     const pills = stripPills(received.state, gameTimeSeconds);

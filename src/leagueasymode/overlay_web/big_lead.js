@@ -6,7 +6,7 @@
  * highlights an important one.
  *
  * The moments are those measured over the owner's 76 games of ARAM: Mayhem in Riot's match history.
- * After "Time for" a building fell or the game ended within 30 seconds 108 times of 145; after
+ * After "Time for" a building fell or the game ended within 30 seconds 108 times of 144; after
  * "Time's up" your team lost more players than it killed in the next 25 seconds 83 times of 131,
  * against 35 in 100 at an ordinary moment with as many alive. docs/log.md has the rest.
  */
@@ -38,21 +38,31 @@ const TAKEN_BACK_SECONDS = 3;
 export const NO_LEAD = {
     isBuildingNamed: false,
     isOpen: false,
-    timelyBuilding: null,
+    timelyBase: null,
     timesUpEvenAtSeconds: null,
 };
 /**
- * Return whether there is time for a building: two or more of you, at least three ahead for the
+ * Return whether there is time for the next building of a base: at least three ahead for the
  * inhibitor and all of them dead for any other, and the seconds it takes until the third is back.
+ * The nexus and its turrets can be hit only while the inhibitor is down, so until that is back too.
  */
-function isTimeFor(building, players, gameTimeSeconds) {
-    const enemyReturnsSeconds = laterReturnsOf(players, "enemy", gameTimeSeconds);
-    const thirdReturnSeconds = enemyReturnsSeconds[DEFENDER_COUNT - 1];
-    const enemyCount = aliveOf(players, "enemy", gameTimeSeconds);
-    const isOpenToYou = enemyCount === 0 || (building === "inhibitor" && leadAt(players, gameTimeSeconds) >= BIG_LEAD);
+function isTimeFor(base, { players, inhibitors, gameTimeSeconds }) {
+    const building = base.next_building;
+    const thirdReturnSeconds = laterReturnsOf(players, "enemy", gameTimeSeconds)[DEFENDER_COUNT - 1];
+    const isBehindTheInhibitor = building === "nexus_turret" || building === "nexus";
+    const closesAtSeconds = isBehindTheInhibitor
+        ? inhibitors.find((timer) => timer.side === "enemy")?.respawns_at_game_time_seconds
+        : undefined;
+    const isOpenToYou = aliveOf(players, "enemy", gameTimeSeconds) === 0 ||
+        (building === "inhibitor" && leadAt(players, gameTimeSeconds) >= BIG_LEAD);
     return (isOpenToYou &&
         thirdReturnSeconds !== undefined &&
-        thirdReturnSeconds - gameTimeSeconds >= SECONDS_NEEDED[building]);
+        Math.min(thirdReturnSeconds, closesAtSeconds ?? Infinity) - gameTimeSeconds >= SECONDS_NEEDED[building]);
+}
+/** Return whether the next building is the one it was: of the two nexus turrets, each is its own. */
+function isSameBuilding(before, base) {
+    return (before?.next_building === base.next_building &&
+        before.nexus_turrets_standing === base.nexus_turrets_standing);
 }
 /**
  * Return whether the enemy is at the last of their base: the nexus, or the one turret left before
@@ -72,47 +82,44 @@ function timesUpEvenAt(before, evenSeconds, gameTimeSeconds) {
     if (evenInSeconds > TIMES_UP_BEFORE_SECONDS + TAKEN_BACK_SECONDS) {
         return null;
     }
-    // Even already, the moment it came at counts on; until then the last respawn known does.
-    const evenAt = evenInSeconds > 0 ? evenSeconds : shownEvenAtSeconds;
+    // Once both teams were even the lead is over, and that moment stays, whoever dies or comes back
+    // after it; until then it is as the respawns known now have it.
+    const evenAt = shownEvenAtSeconds <= gameTimeSeconds ? shownEvenAtSeconds : evenSeconds;
     return evenAt !== null && gameTimeSeconds - evenAt <= TIMES_UP_AFTER_SECONDS ? evenAt : null;
 }
-/**
- * Follow a lead by one moment.
- *
- * @param before What the box said a moment ago.
- * @param bases What stands of each base on ARAM's map; empty while not known, and then the lead
- *   says nothing but its count.
- */
-export function followLead(before, players, bases, gameTimeSeconds) {
+/** Follow a lead by one moment, from what the box said the moment before. */
+export function followLead(before, moment) {
+    const { players, bases, gameTimeSeconds } = moment;
     const isBuildingNamed = isNextBuildingNamed(players, gameTimeSeconds, before.isBuildingNamed);
     const enemyBase = bases.find((base) => base.side === "enemy");
+    // Against a smaller team, as in a custom game, you are ahead with everyone back: no big lead is.
+    const isOneOfThemDown = laterReturnsOf(players, "enemy", gameTimeSeconds).length > 0;
     if (enemyBase === undefined || !isBetweenTwoTeams(players) || isYouDownAt(players, gameTimeSeconds)) {
         // A lead that holds while you are dead is still yours to read of when you are back.
-        const isOpen = before.isOpen && leadAt(players, gameTimeSeconds) > 0;
-        return { isBuildingNamed, isOpen, timelyBuilding: null, timesUpEvenAtSeconds: null };
+        const isOpen = before.isOpen && isOneOfThemDown && leadAt(players, gameTimeSeconds) > 0;
+        return { isBuildingNamed, isOpen, timelyBase: null, timesUpEvenAtSeconds: null };
     }
     const evenSeconds = evenAtSeconds(players, gameTimeSeconds);
-    const building = enemyBase.next_building;
     const isTimeLeft = (evenSeconds ?? Infinity) - gameTimeSeconds > TIMES_UP_BEFORE_SECONDS;
     const timesUpEvenAtSeconds = timesUpEvenAt(before, evenSeconds, gameTimeSeconds);
     const canPush = aliveOf(players, "ally", gameTimeSeconds) >= PUSHING_COUNT;
     const isTimely = isTimeLeft &&
         timesUpEvenAtSeconds === null &&
-        ((before.timelyBuilding === building && leadAt(players, gameTimeSeconds) >= SHOWN_LEAD) ||
-            (canPush && isTimeFor(building, players, gameTimeSeconds)));
+        ((isSameBuilding(before.timelyBase, enemyBase) && leadAt(players, gameTimeSeconds) >= SHOWN_LEAD) ||
+            (canPush && isTimeFor(enemyBase, moment)));
     // Asked anew rather than of a name that stays: a lead opens where the name would come up now. Not
     // where there is only time for a building: after the end of 17 such leads more of yours than of
     // theirs died 8 times, and fewer 5 times, which says too little to add them.
     const isNewlyNamed = canPush && isNextBuildingNamed(players, gameTimeSeconds, false);
     return {
         isBuildingNamed,
-        isOpen: isTimeLeft && (before.isOpen || isNewlyNamed),
-        timelyBuilding: isTimely ? building : null,
+        isOpen: isTimeLeft && isOneOfThemDown && (before.isOpen || isNewlyNamed),
+        timelyBase: isTimely ? enemyBase : null,
         timesUpEvenAtSeconds,
     };
 }
 /** Return what the box says of the lead now; null when it says nothing of it. */
-export function leadCall(lead, players, bases, gameTimeSeconds) {
+export function leadCall(lead, { players, bases, gameTimeSeconds }) {
     const building = buildingToHit(players, bases, gameTimeSeconds);
     const enemyBase = bases.find((base) => base.side === "enemy");
     if (building === null || enemyBase === undefined) {
@@ -121,7 +128,7 @@ export function leadCall(lead, players, bases, gameTimeSeconds) {
     if (lead.timesUpEvenAtSeconds !== null && !isAtTheLast(enemyBase)) {
         return { kind: "times_up" };
     }
-    if (lead.timelyBuilding !== null) {
+    if (lead.timelyBase !== null) {
         return { kind: "time_for", building };
     }
     return lead.isBuildingNamed ? { kind: "name", building } : null;

@@ -9,6 +9,7 @@ import pytest
 from pydantic import JsonValue
 
 from game_payloads import (
+    DEFAULT_PLAYERS,
     game_start_event,
     inhibitor_killed_event,
     turret_killed_event,
@@ -32,6 +33,14 @@ def our_turret(event_time: float, place: int) -> FeedEntry:
 
 def their_inhibitor(event_time: float) -> FeedEntry:
     return inhibitor_killed_event(902, event_time, "Inhib_TChaos_L1_P1_2432143522_0", "Jinx")
+
+
+def feed_of(answer: dict[str, JsonValue]) -> list[FeedEntry]:
+    events = answer["events"]
+    assert isinstance(events, dict)
+    entries = events["Events"]
+    assert isinstance(entries, list)
+    return [entry for entry in entries if isinstance(entry, dict)]
 
 
 def followed(answers: Sequence[JsonValue]) -> list[BigLead] | None:
@@ -81,12 +90,102 @@ def test_it_takes_three_ahead_for_ten_seconds(downtimes: dict[str, Downtimes]) -
     assert leads_in(downtimes) == []
 
 
+def test_the_feeds_start_comes_a_moment_into_the_game() -> None:
+    # As real feeds have it: what stands is not known from the events of second zero.
+    answers = answers_until(100.0, THREE_DOWN)
+    for answer in answers:
+        assert isinstance(answer, dict)
+        answer["events"] = {
+            "Events": [
+                {**event, "EventTime": 0.09} if event["EventName"] == "GameStart" else event
+                for event in feed_of(answer)
+            ]
+        }
+    leads = followed(answers)
+    assert leads is not None
+    assert [lead.opened_at_seconds for lead in leads] == [22.0]
+
+
 def test_a_lead_goes_on_through_more_of_their_deaths() -> None:
     # Caitlyn falls before they are even again: one lead, and not two.
     more = {**THREE_DOWN, "Caitlyn": [(40.0, 70.0)], "Lux": [(41.0, 71.0)]}
     (lead,) = leads_in(more, their_inhibitor(60.0))
     assert lead.opened_at_seconds == 22.0
     assert [fallen.building for fallen in lead.buildings] == ["inhibitor"]
+
+
+@pytest.mark.parametrize(
+    ("third_back_at", "events", "opened_at"),
+    [
+        pytest.param(44.0, (), [24.0], id="twenty seconds for the outer turret"),
+        pytest.param(43.9, (), [], id="not as much"),
+        pytest.param(
+            39.0,
+            (
+                their_turret(1.0, 3),
+                their_turret(2.0, 2),
+                their_inhibitor(3.0),
+            ),
+            [24.0],
+            id="fifteen for a nexus turret",
+        ),
+    ],
+)
+def test_time_for_a_building_opens_a_lead_too(
+    third_back_at: float, events: tuple[FeedEntry, ...], opened_at: list[float]
+) -> None:
+    # The next of them is back within ten seconds all along, so that the box names nothing else.
+    ace: dict[str, Downtimes] = {
+        "Darius": [(20.0, 31.5)],
+        "Vi": [(21.0, 34.5)],
+        "Zed": [(22.0, third_back_at)],
+        "Caitlyn": [(23.0, third_back_at + 0.1)],
+        "Lux": [(24.0, third_back_at + 0.2)],
+    }
+    assert [lead.opened_at_seconds for lead in leads_in(ace, *events)] == opened_at
+    # The box says "Time's up" after none of these, and so none has you staying too long.
+    overstayed = {
+        "Ahri": [(third_back_at - 4.0, 80.0)],
+        "Garen": [(third_back_at - 3.0, 80.0)],
+    }
+    assert all(lead.overstay is None for lead in leads_in({**ace, **overstayed}, *events))
+
+
+def test_with_some_of_them_up_there_is_time_for_the_inhibitor_alone() -> None:
+    back_soon: dict[str, Downtimes] = {
+        "Darius": [(20.0, 29.0)],
+        "Vi": [(21.0, 30.0)],
+        "Zed": [(22.0, 31.0)],
+    }
+    assert leads_in(back_soon) == []
+    # From the fall of the turret before it on.
+    (lead,) = leads_in(
+        back_soon, their_turret(10.0, 3), their_turret(24.0, 2), their_inhibitor(29.5)
+    )
+    assert (lead.opened_at_seconds, lead.ally_count, lead.enemy_count) == (24.0, 5, 2)
+    assert [fallen.building for fallen in lead.buildings] == ["inhibitor"]
+
+
+@pytest.mark.parametrize(("inhibitor_fell_at", "opened_at"), [(17.0, 252.0), (16.9, 258.0)])
+def test_there_is_time_for_a_nexus_turret_only_while_the_inhibitor_is_down(
+    inhibitor_fell_at: float, opened_at: float
+) -> None:
+    # It is back 4:10 after its fall: 15 seconds after the last of them fell, or a little less.
+    # From 258 on the lead is a big one by itself: 17 seconds until the next of them is back.
+    (lead,) = leads_in(
+        {
+            "Darius": [(248.0, 257.0)],
+            "Vi": [(249.0, 258.0)],
+            "Zed": [(250.0, 275.0)],
+            "Caitlyn": [(251.0, 276.0)],
+            "Lux": [(252.0, 277.0)],
+        },
+        their_turret(10.0, 3),
+        their_turret(11.0, 2),
+        their_inhibitor(inhibitor_fell_at),
+        end_seconds=300.0,
+    )
+    assert lead.opened_at_seconds == opened_at
 
 
 def test_what_falls_within_fifteen_seconds_of_times_up_still_came_of_the_lead() -> None:
@@ -184,6 +283,52 @@ def test_a_lead_you_were_dead_for_is_your_teams_and_no_overstay_of_yours() -> No
     assert (lead.ally_count, lead.enemy_count) == (4, 1)
     assert [fallen.building for fallen in lead.buildings] == ["outer_turret"]
     assert lead.overstay is None
+
+
+def test_the_lead_you_died_in_goes_on_until_you_are_back() -> None:
+    # Two more of them fall while you are down, so that your team stays ahead all along.
+    down = {
+        **THREE_DOWN,
+        "Ahri": [(30.0, 58.0)],
+        "Caitlyn": [(48.0, 78.0)],
+        "Lux": [(49.0, 79.0)],
+    }
+    (lead,) = leads_in(down, their_turret(70.0, 3))
+    assert lead.opened_at_seconds == 22.0
+    assert [fallen.building for fallen in lead.buildings] == ["outer_turret"]
+    # Back with four seconds left of it, you read at once that the time is up.
+    (stayed,) = leads_in({**THREE_DOWN, "Ahri": [(30.0, 48.0), (55.0, 75.0)]})
+    assert stayed.overstay is not None
+    assert (stayed.overstay.began_at_seconds, stayed.overstay.dead_count) == (48.0, 1)
+
+
+@pytest.mark.parametrize(("fell_at", "building_count"), [(65.9, 1), (66.1, 0)])
+def test_the_lead_you_died_in_is_over_once_your_team_is_not_ahead(
+    fell_at: float, building_count: int
+) -> None:
+    # Four against four from 0:51.
+    (lead,) = leads_in({**THREE_DOWN, "Ahri": [(30.0, 80.0)]}, their_turret(fell_at, 3))
+    assert len(lead.buildings) == building_count
+
+
+def test_against_a_smaller_team_a_lead_is_over_once_they_are_all_back() -> None:
+    four_of_them = tuple(seed for seed in DEFAULT_PLAYERS if seed.champion_name != "Lux")
+    leads = followed(
+        answers_until(
+            300.0,
+            {
+                "Darius": [(20.0, 50.0)],
+                "Vi": [(21.0, 51.0), (200.0, 230.0)],
+                "Zed": [(201.0, 231.0)],
+            },
+            players=four_of_them,
+            other_events=(their_turret(120.0, 3), their_turret(210.0, 2)),
+        )
+    )
+    assert leads is not None
+    assert [
+        (lead.opened_at_seconds, len(lead.buildings), lead.is_until_the_end) for lead in leads
+    ] == [(21.0, 0, False), (201.0, 1, False)]
 
 
 def test_a_lead_the_game_ends_in_says_so() -> None:

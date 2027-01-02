@@ -233,13 +233,14 @@ async function tellEarlierGames(recordingName, fetchJson, tell) {
 }
 /**
  * Return whether a recording still to be read may hold one of the games to show: while they are
- * too few, any; then one that began after the oldest of them. They are read newest first.
+ * too few, any; then the oldest of them, which a build that counts more reads once more, or one that
+ * began after it. They are read newest first.
  */
 function isOneStillToBeRead(games, trends) {
     const newestUnreadName = trends.newest_unread_recording_name;
     const oldestGame = games[0];
     return (newestUnreadName !== null &&
-        (games.length <= MOST_EARLIER_GAMES || oldestGame === undefined || newestUnreadName > oldestGame.recording_name));
+        (games.length <= MOST_EARLIER_GAMES || oldestGame === undefined || newestUnreadName >= oldestGame.recording_name));
 }
 /** Return the last game and the games of its mode before it, oldest first; none without it. */
 function gamesUpTo(recordingName, trends) {

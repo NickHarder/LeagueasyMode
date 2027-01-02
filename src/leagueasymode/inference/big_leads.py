@@ -1,11 +1,13 @@
 """Your team's big leads over one game of ARAM: what each took, and when you stayed too long.
 
 For the post-game window and the trends, read from the same answers as your deaths (`deaths.py`) and
-by the rules of the overlay's box (`overlay/web/src/big_lead.ts`): a lead opens with three more of
-your team than of theirs alive and ten seconds or more until the next of theirs is back, and its
-time is up five seconds before both teams are even by the respawns known then.
+by the rules of the overlay's box (`overlay/web/src/big_lead.ts`): a lead opens where the box would
+name a building to a player alive. That is with three more of your team than of theirs alive and ten
+seconds or more until the next of theirs is back, or where there is "Time for" it. Its time is up
+five seconds before both teams are even by the respawns known then.
 
-You stayed too long when the box said that the time was up while you were alive, they then came
+You stayed too long when the box said that the time was up while you were alive, which it says only
+after a lead of the first kind, they then came
 back, and within twenty seconds you were dead and your team had lost more players than it killed,
 with no building of theirs fallen for it. Where you stood nobody can tell, for no answer of the
 game says it, so a death that had another reason counts too. By this rule it happened 32 times in
@@ -22,19 +24,32 @@ from typing import Final
 from leagueasymode.game_state import EventList, GameSnapshot
 from leagueasymode.inference.deaths import DeathFollower, Downtime
 from leagueasymode.inference.gold import OTHER_TEAM, TURRET_KILLED_EVENT, PlayerKey, player_key
-from leagueasymode.inference.howling_abyss import NextBuilding, howling_abyss_bases
-from leagueasymode.inference.objectives import INHIBITOR_KILLED_EVENT
+from leagueasymode.inference.howling_abyss import (
+    GAME_START_EVENT,
+    NextBuilding,
+    howling_abyss_bases,
+)
+from leagueasymode.inference.objectives import INHIBITOR_KILLED_EVENT, inhibitor_timers
 from leagueasymode.inference.structure_names import (
     TurretTier,
     read_inhibitor_name,
     read_turret_name,
 )
+from leagueasymode.overlay_state import HowlingAbyssBase
 
 # The box's own numbers, in `big_lead.ts` and `off_rift.ts`; what each is from is said there.
 BIG_LEAD: Final = 3
 NEXT_BACK_SECONDS: Final = 10.0
 PUSHING_COUNT: Final = 2
 TIMES_UP_BEFORE_EVEN_SECONDS: Final = 5.0
+DEFENDER_COUNT: Final = 3
+SECONDS_NEEDED: Final[dict[NextBuilding, float]] = {
+    "outer_turret": 20.0,
+    "inhibitor_turret": 20.0,
+    "inhibitor": 5.0,
+    "nexus_turret": 15.0,
+    "nexus": 5.0,
+}
 # A building that falls this soon after the time was up is still the lead's, and the time past it
 # was worth it. Of those that fell in the 30 seconds after, in the 76 games, nine in ten did.
 STILL_THE_LEADS_SECONDS: Final = 15.0
@@ -92,21 +107,25 @@ class BigLead:
 
 @dataclass(frozen=True)
 class _Stretch:
-    """A time in which nobody died and nobody came back, by what was known at its start."""
+    """A time in which nobody died or came back and their base stood as it did, as of its start."""
 
     start_seconds: float
     end_seconds: float
     ally_count: int
     enemy_count: int
     is_you_alive: bool
-    # When the next of theirs is back; None with none of them dead.
-    next_back_seconds: float | None
+    # When each of theirs who was dead is back, the next one first.
+    enemies_back_seconds: tuple[float, ...]
     # When your team is no longer ahead; None when it still is with everyone back.
     even_at_seconds: float | None
+    # What your team can hit next, and until when: the nexus and its turrets stand open only while
+    # the inhibitor is down. None for no end.
+    next_building: NextBuilding
+    closes_at_seconds: float | None
 
     @property
-    def opens_a_lead(self) -> bool:
-        """Whether the box would name a building, were you alive.
+    def is_building_named(self) -> bool:
+        """Whether the box would name a building for a big lead, were you alive.
 
         Returns:
             True three or more ahead, with time left and a second player to push with.
@@ -114,9 +133,31 @@ class _Stretch:
         return (
             self.ally_count - self.enemy_count >= BIG_LEAD
             and self.ally_count >= PUSHING_COUNT
-            and self.next_back_seconds is not None
-            and self.next_back_seconds - self.start_seconds >= NEXT_BACK_SECONDS
+            and bool(self.enemies_back_seconds)
+            and self.enemies_back_seconds[0] - self.start_seconds >= NEXT_BACK_SECONDS
         )
+
+    @property
+    def is_time_for_a_building(self) -> bool:
+        """Whether the box would say "Time for" the next building, were you alive.
+
+        Returns:
+            True when it can fall before three of them are back, or before it can be hit no more:
+            the inhibitor from three ahead, any other building only with all of them dead.
+        """
+        is_open_to_you = self.enemy_count == 0 or (
+            self.next_building == "inhibitor" and self.ally_count - self.enemy_count >= BIG_LEAD
+        )
+        if (
+            not is_open_to_you
+            or self.ally_count < PUSHING_COUNT
+            or len(self.enemies_back_seconds) < DEFENDER_COUNT
+            or self.times_up_seconds == self.start_seconds
+        ):
+            return False
+        third_back_seconds = self.enemies_back_seconds[DEFENDER_COUNT - 1]
+        until_seconds = min(third_back_seconds, self.closes_at_seconds or third_back_seconds)
+        return until_seconds - self.start_seconds >= SECONDS_NEEDED[self.next_building]
 
     @property
     def times_up_seconds(self) -> float | None:
@@ -131,6 +172,23 @@ class _Stretch:
             self.start_seconds, self.even_at_seconds - TIMES_UP_BEFORE_EVEN_SECONDS
         )
         return times_up_seconds if times_up_seconds < self.end_seconds else None
+
+    @property
+    def lead_over_seconds(self) -> float | None:
+        """When an open lead is over, if that is within this stretch.
+
+        While you are dead the box says nothing of its time, and keeps the lead for when you are
+        back. Against a smaller team, as in a custom game, it is over once they are all back.
+
+        Returns:
+            When its time is up; while you are dead, the start of a stretch in which your team is
+            not ahead; and of any in which none of theirs is down.
+        """
+        if not self.enemies_back_seconds:
+            return self.start_seconds
+        if self.is_you_alive:
+            return self.times_up_seconds
+        return self.start_seconds if self.ally_count <= self.enemy_count else None
 
 
 def big_leads(follower: DeathFollower) -> list[BigLead] | None:
@@ -153,9 +211,7 @@ def big_leads(follower: DeathFollower) -> list[BigLead] | None:
     )
     if your_key is None:
         return None
-    stretches_by_lead = _stretches_by_lead(
-        _stretches(downtimes_by_player, your_key, snapshot.game_data.game_time_seconds)
-    )
+    stretches_by_lead = _stretches_by_lead(_stretches(downtimes_by_player, your_key, snapshot))
     openings_seconds = [stretches[0].start_seconds for stretches in stretches_by_lead]
     return [
         _big_lead(stretches, next_opened_seconds, snapshot, downtimes_by_player, your_key)
@@ -168,33 +224,49 @@ def big_leads(follower: DeathFollower) -> list[BigLead] | None:
 def _stretches(
     downtimes_by_player: Mapping[PlayerKey, Sequence[Downtime]],
     your_key: PlayerKey,
-    game_end_seconds: float,
+    snapshot: GameSnapshot,
 ) -> list[_Stretch]:
-    """Return the game cut where someone died or came back.
+    """Return the game cut where someone died or came back and where their base changed.
 
     Args:
         downtimes_by_player: When each player was down.
         your_key: The player on this machine.
-        game_end_seconds: When the game ended.
+        snapshot: The game's last answer, whose feed holds the whole game.
 
     Returns:
         The stretches, oldest first.
     """
+    game_end_seconds = snapshot.game_data.game_time_seconds
+    falls_seconds = [
+        fallen.fell_at_seconds for fallen in _fallen_buildings(snapshot, OTHER_TEAM[your_key[0]])
+    ]
+    inhibitor_returns_seconds = [
+        closes_at_seconds
+        for fell_at_seconds in falls_seconds
+        if (closes_at_seconds := _inhibitor_back_seconds(_snapshot_at(snapshot, fell_at_seconds)))
+        is not None
+    ]
     changes = sorted(
         {
             0.0,
             game_end_seconds,
             *(
                 change
-                for downtimes in downtimes_by_player.values()
-                for downtime in downtimes
-                for change in (downtime.died_at_seconds, downtime.back_at_seconds)
+                for change in itertools.chain(
+                    falls_seconds,
+                    inhibitor_returns_seconds,
+                    *(
+                        (downtime.died_at_seconds, downtime.back_at_seconds)
+                        for downtimes in downtimes_by_player.values()
+                        for downtime in downtimes
+                    ),
+                )
                 if 0.0 < change < game_end_seconds
             ),
         }
     )
     return [
-        _stretch(downtimes_by_player, your_key, start_seconds, end_seconds)
+        _stretch(downtimes_by_player, your_key, _snapshot_at(snapshot, start_seconds), end_seconds)
         for start_seconds, end_seconds in itertools.pairwise(changes)
     ]
 
@@ -202,20 +274,21 @@ def _stretches(
 def _stretch(
     downtimes_by_player: Mapping[PlayerKey, Sequence[Downtime]],
     your_key: PlayerKey,
-    start_seconds: float,
+    snapshot: GameSnapshot,
     end_seconds: float,
 ) -> _Stretch:
-    """Return who was alive from one change on, and what their respawns said of the time ahead.
+    """Return who was alive from one change on, and what the respawns said of the time ahead.
 
     Args:
         downtimes_by_player: When each player was down.
         your_key: The player on this machine.
-        start_seconds: When the stretch began.
+        snapshot: The game as the stretch began.
         end_seconds: When the next change came.
 
     Returns:
         The stretch.
     """
+    start_seconds = snapshot.game_data.game_time_seconds
     your_team = your_key[0]
     back_at_by_player = {
         key: downtime.back_at_seconds
@@ -245,9 +318,8 @@ def _stretch(
         ally_count=ally_count,
         enemy_count=enemy_count,
         is_you_alive=your_key not in back_at_by_player,
-        next_back_seconds=min(
-            (back_at for key, back_at in back_at_by_player.items() if key[0] != your_team),
-            default=None,
+        enemies_back_seconds=tuple(
+            sorted(back_at for key, back_at in back_at_by_player.items() if key[0] != your_team)
         ),
         even_at_seconds=next(
             (
@@ -257,28 +329,30 @@ def _stretch(
             ),
             None,
         ),
+        next_building=_their_base(snapshot).next_building,
+        closes_at_seconds=_inhibitor_back_seconds(snapshot),
     )
 
 
 def _stretches_by_lead(stretches: Sequence[_Stretch]) -> list[list[_Stretch]]:
-    """Return the stretches of each big lead, from the one it opens in to where its time is up.
+    """Return the stretches of each big lead, from the one it opens in to the one it is over in.
 
     Args:
         stretches: The game's.
 
     Returns:
-        The stretches of each lead, oldest first; the last lead's go on to the game's end when its
-        time was not up by then.
+        The stretches of each lead, oldest first; the last lead's go on to the game's end when it
+        was not over by then.
     """
     leads: list[list[_Stretch]] = []
     is_open = False
     for stretch in stretches:
         if is_open:
             leads[-1].append(stretch)
-        elif stretch.opens_a_lead:
+        elif stretch.is_building_named or stretch.is_time_for_a_building:
             leads.append([stretch])
             is_open = True
-        is_open = is_open and stretch.times_up_seconds is None
+        is_open = is_open and stretch.lead_over_seconds is None
     return leads
 
 
@@ -303,9 +377,11 @@ def _big_lead(
     """
     game_end_seconds = snapshot.game_data.game_time_seconds
     opening, last = stretches[0], stretches[-1]
-    times_up_seconds = last.times_up_seconds
+    lead_over_seconds = last.lead_over_seconds
     over_seconds = (
-        game_end_seconds if times_up_seconds is None else times_up_seconds + STILL_THE_LEADS_SECONDS
+        game_end_seconds
+        if lead_over_seconds is None
+        else lead_over_seconds + STILL_THE_LEADS_SECONDS
     )
     belongs_until_seconds = min(over_seconds, next_opened_seconds or over_seconds)
     return BigLead(
@@ -318,10 +394,10 @@ def _big_lead(
             if opening.start_seconds < fallen.fell_at_seconds <= belongs_until_seconds
         ),
         overstay=(
-            _overstay(last, times_up_seconds, snapshot, downtimes_by_player, your_key)
-            # The box says that the time is up only after it named a building to you.
-            if times_up_seconds is not None
-            and any(stretch.opens_a_lead and stretch.is_you_alive for stretch in stretches)
+            _overstay(last, lead_over_seconds, snapshot, downtimes_by_player, your_key)
+            # The box says that the time is up only after a lead it named a building to you for.
+            if lead_over_seconds is not None
+            and any(stretch.is_building_named and stretch.is_you_alive for stretch in stretches)
             else None
         ),
         is_until_the_end=next_opened_seconds is None and game_end_seconds <= over_seconds,
@@ -435,24 +511,64 @@ def _is_at_their_last(snapshot: GameSnapshot, game_time_seconds: float) -> bool:
     Returns:
         True at the last nexus turret and at the nexus.
     """
+    base = _their_base(_snapshot_at(snapshot, game_time_seconds))
+    return base.next_building == "nexus" or (
+        base.next_building == "nexus_turret" and base.nexus_turrets_standing <= 1
+    )
+
+
+def _their_base(snapshot: GameSnapshot) -> HowlingAbyssBase:
+    """Return what stood of the enemy's base.
+
+    Args:
+        snapshot: The game at a moment, of a game whose bases are known.
+
+    Returns:
+        The base.
+    """
+    return next(base for base in howling_abyss_bases(snapshot) if base.side == "enemy")
+
+
+def _inhibitor_back_seconds(snapshot: GameSnapshot) -> float | None:
+    """Return when the enemy's inhibitor is back.
+
+    Args:
+        snapshot: The game at a moment.
+
+    Returns:
+        The game time; None while it stands.
+    """
+    return next(
+        (
+            timer.respawns_at_game_time_seconds
+            for timer in inhibitor_timers(snapshot)
+            if timer.side == "enemy"
+        ),
+        None,
+    )
+
+
+def _snapshot_at(snapshot: GameSnapshot, game_time_seconds: float) -> GameSnapshot:
+    """Return the game as its feed had it at a moment.
+
+    Args:
+        snapshot: The game's last answer, whose feed holds the whole game.
+        game_time_seconds: The moment.
+
+    Returns:
+        That answer with the moment's time and the events until then, and the feed's start, which
+        comes a moment into the game and without which nothing says what stands.
+    """
     earlier_events = [
         event
         for event in snapshot.event_list.events
-        if event.event_time_seconds <= game_time_seconds
+        if event.event_time_seconds <= game_time_seconds or event.event_name == GAME_START_EVENT
     ]
-    snapshot_then = snapshot.model_copy(
+    return snapshot.model_copy(
         update={
             "game_data": snapshot.game_data.model_copy(
                 update={"game_time_seconds": game_time_seconds}
             ),
             "event_list": EventList(Events=earlier_events),
         }
-    )
-    return any(
-        base.side == "enemy"
-        and (
-            base.next_building == "nexus"
-            or (base.next_building == "nexus_turret" and base.nexus_turrets_standing <= 1)
-        )
-        for base in howling_abyss_bases(snapshot_then)
     )
