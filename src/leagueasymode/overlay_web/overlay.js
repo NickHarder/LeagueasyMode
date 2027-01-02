@@ -18,6 +18,7 @@ import { listenForMarks, markButtonsElement, reportClickRegions } from "./markin
 import { formatTheirDamage, leadCount, modeRecordElements, numberedRowElement, overviewName, returnCount, } from "./off_rift.js";
 import { updateRoastCard } from "./roast_card.js";
 import { speak } from "./speech.js";
+import { spellPictureElement } from "./spell_pictures.js";
 const EVENTS_PATH = "/events";
 // The stream's event that says the engine is there while it has no new state to send.
 const SIGN_OF_LIFE_EVENT = "alive";
@@ -756,14 +757,30 @@ function runningCooldownsOf(card, cooldowns, gameTimeSeconds) {
     return cooldowns.filter((timer) => timer.champion_name === card.champion_name && timer.ready_at_game_time_seconds > gameTimeSeconds);
 }
 /** Return the badges of an enemy's marked spells, or null when none runs. */
-function cooldownsElement(runningCooldowns, gameTimeSeconds) {
+function cooldownsElement(card, runningCooldowns, gameTimeSeconds) {
     if (runningCooldowns.length === 0) {
         return null;
     }
     const element = document.createElement("span");
     element.className = "enemy-cooldowns";
-    element.replaceChildren(...runningCooldowns.map((timer) => cooldownBadgeElement(timer, gameTimeSeconds)));
+    element.replaceChildren(...runningCooldowns.map((timer, index) => {
+        // A spell marked twice has two badges, each with a picture of its own.
+        const marksBefore = runningCooldowns.slice(0, index).filter((earlier) => earlier.spell === timer.spell);
+        return cooldownBadgeElement(timer, badgePlace(card, timer.spell, marksBefore.length), gameTimeSeconds);
+    }));
     return element;
+}
+/** Return the place of a badge, by which its picture is kept: whose row, which spell, which mark of it. */
+function badgePlace(card, spell, markIndex) {
+    return `badge:${String(card.enemy_slot)}:${spell}:${String(markIndex)}`;
+}
+/** Ask for the pictures of every spell that may be marked, so that a mark has its picture at once. */
+function loadTheSpellPictures(enemyCards) {
+    for (const card of enemyCards) {
+        const [flash, summonerSpell] = card.marked_spells;
+        spellPictureElement(badgePlace(card, "flash", 0), flash?.picture_id ?? null, flash?.name ?? "");
+        spellPictureElement(badgePlace(card, "summoner", 0), summonerSpell?.picture_id ?? null, summonerSpell?.name ?? "");
+    }
 }
 /**
  * Return an enemy's own line on the Rift: role, champion and R, level, item gold, the death timer
@@ -813,7 +830,7 @@ function riftRowElement(card, nameElement, markedSpellsElement, gameTimeSeconds,
  */
 function enemyRowElement(card, gameTimeSeconds, cooldowns, junglePaths, hasMarkButtons, isDetailed, isGlance, isOnTheRift) {
     const ownLineElement = isOnTheRift ? riftRowElement : numberedRowElement;
-    const row = ownLineElement(card, enemyNameElement(card), cooldownsElement(runningCooldownsOf(card, cooldowns, gameTimeSeconds), gameTimeSeconds), gameTimeSeconds, isGlance);
+    const row = ownLineElement(card, enemyNameElement(card), cooldownsElement(card, runningCooldownsOf(card, cooldowns, gameTimeSeconds), gameTimeSeconds), gameTimeSeconds, isGlance);
     // At a glance the row ends here: who, their R, their level, a respawn and the marked spells.
     if (isGlance) {
         return row;
@@ -899,12 +916,17 @@ function enemyRowElement(card, gameTimeSeconds, cooldowns, junglePaths, hasMarkB
     }
     return row;
 }
-/** Return the badge of one marked spell: its label and the time until it is back, "F 4:12". */
-function cooldownBadgeElement(timer, gameTimeSeconds) {
+/**
+ * Return the badge of one marked spell: its picture and the time until it is back. An ultimate, and
+ * a spell whose picture is not there, has its label instead: "R 1:05".
+ */
+function cooldownBadgeElement(timer, place, gameTimeSeconds) {
     const badge = document.createElement("span");
     badge.className = "cooldown-badge";
     badge.dataset["spell"] = timer.spell;
-    badge.textContent = `${timer.label} ${formatCountdown(timer.ready_at_game_time_seconds - gameTimeSeconds)}`;
+    const picture = spellPictureElement(place, timer.picture_id, timer.spell_name);
+    const timeText = formatCountdown(timer.ready_at_game_time_seconds - gameTimeSeconds);
+    badge.append(...(picture === null ? [`${timer.label} ${timeText}`] : [picture, timeText]));
     return badge;
 }
 /**
@@ -1082,6 +1104,7 @@ function renderEnemyStrip(nowMilliseconds) {
     }
     const areEstimatesShown = received.state.preferences.show_enemy_estimates;
     const enemyCards = teamCards(received.state, "enemy").map((card) => areEstimatesShown ? card : withoutEstimates(card));
+    loadTheSpellPictures(enemyCards);
     const isGlance = !areDetailsShown(received.state);
     const isOnTheRift = received.state.is_summoners_rift;
     // At a glance off the Rift, only who has a marked spell running: League's own Tab has the names

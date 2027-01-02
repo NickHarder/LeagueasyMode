@@ -106,12 +106,19 @@ class DataDragonChampions(RiotPayloadModel):
     data: dict[str, DataDragonChampion]
 
 
+class DataDragonImage(RiotPayloadModel):
+    """Where Data Dragon has the picture of something."""
+
+    file_name: str = Field(default="", alias="full")
+
+
 class DataDragonSummonerSpell(RiotPayloadModel):
     """One summoner spell of Data Dragon's `summoner.json`."""
 
     spell_id: str = Field(alias="id")
     name: str = ""
     cooldown: list[float] = Field(default_factory=list)
+    image: DataDragonImage = Field(default_factory=DataDragonImage)
 
 
 class DataDragonSummonerSpells(RiotPayloadModel):

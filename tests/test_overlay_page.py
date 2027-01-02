@@ -942,7 +942,10 @@ async def test_a_marked_flash_shows_on_the_enemys_row_and_counts_down(tmp_path: 
         zed_cooldowns = page.locator("#enemy-strip .enemy-row", has_text="Zed").locator(
             ".enemy-cooldowns"
         )
-        await expect(zed_cooldowns).to_have_text(re.compile(r"^F 4:5\d$|^F 5:00$"), timeout=5000)
+        # Flash's own picture and the time, no longer the letter F, a key it may not be on. The
+        # engine fetched it from the stand-in Data Dragon as the game started.
+        await expect(zed_cooldowns.get_by_role("img", name="Flash")).to_have_count(1, timeout=5000)
+        await expect(zed_cooldowns).to_have_text(re.compile(r"^4:5\d$|^5:00$"), timeout=5000)
         await keep_screenshot(page, "marked-cooldown")
 
 
@@ -978,7 +981,12 @@ async def test_a_click_on_an_enemys_spell_button_marks_it(tmp_path: Path) -> Non
         await page.set_viewport_size({"width": 1280, "height": 900})
         zed_row = page.locator("#enemy-strip .enemy-row", has_text="Zed")
         zed_buttons = zed_row.locator(".mark-button")
-        await expect(zed_buttons).to_have_text(["Flash", "Ignite", "R"], timeout=5000)
+        # A spell's button shows its picture, no longer its name, and an ultimate's an R.
+        await expect(zed_buttons.locator("img")).to_have_count(2, timeout=5000)
+        for index, spell_name in enumerate(("Flash", "Ignite")):
+            picture = zed_buttons.nth(index).get_by_role("img", name=spell_name)
+            await expect(picture).to_have_count(1)
+        await expect(zed_buttons).to_have_text(["", "", "R"])
         # The page tells the app where each button is, so that it takes those clicks only.
         regions = await page.evaluate("window.reportedClickRegions.at(-1)")
         assert len(regions) == await page.locator(".mark-button").count()
@@ -995,7 +1003,7 @@ async def test_a_click_on_an_enemys_spell_button_marks_it(tmp_path: Path) -> Non
             await asyncio.sleep(0.3)
             if await zed_cooldowns.count() > 0:
                 break
-        await expect(zed_cooldowns).to_have_text(re.compile(r"^F 4:5\d$|^F 5:00$"), timeout=5000)
+        await expect(zed_cooldowns).to_have_text(re.compile(r"^4:5\d$|^5:00$"), timeout=5000)
         await keep_screenshot(page, "click-to-mark")
 
 

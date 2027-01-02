@@ -126,6 +126,9 @@ export interface CooldownTimer {
   readonly champion_name: string;
   readonly spell: "flash" | "summoner" | "ultimate";
   readonly spell_name: string;
+  /** Which of `/spell-pictures/` it has; null for an ultimate. */
+  readonly picture_id: string | null;
+  /** What stands for it without a picture. */
   readonly label: string;
   readonly marked_at_game_time_seconds: number;
   readonly ready_at_game_time_seconds: number;
@@ -201,6 +204,13 @@ export interface PositionEstimate {
   readonly reach_bot_seconds: number;
 }
 
+/** One of an enemy's summoner spells, as the button that marks it shows it. */
+export interface SpellToMark {
+  readonly name: string;
+  /** Which of `/spell-pictures/` it has; null without one. */
+  readonly picture_id: string | null;
+}
+
 /** One player as the scoreboard shows them: side, role, level, and when they are back. */
 export interface PlayerCard {
   readonly champion_name: string;
@@ -233,7 +243,7 @@ export interface PlayerCard {
   /** For an enemy: their place in the enemy strip, from 1, as a mark counts it. */
   readonly enemy_slot: number | null;
   /** For an enemy: the spells a "flash" and a "summoner" mark name, in that order. */
-  readonly marked_spell_names: readonly string[];
+  readonly marked_spells: readonly SpellToMark[];
   /** Their ultimate's rank from their level: 0 before it is learned; null while not known. */
   readonly ultimate_rank: number | null;
   /** Whether their level gives them their ultimate; not whether it is ready, which is not known. */
@@ -768,6 +778,16 @@ export function isPositionEstimate(value: unknown): value is PositionEstimate {
   );
 }
 
+/** Return whether a value names a picture, or none. */
+function isPictureId(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+/** Return whether a value is a spell to mark as the engine sends it. */
+function isSpellToMark(value: unknown): value is SpellToMark {
+  return isRecord(value) && typeof value["name"] === "string" && isPictureId(value["picture_id"]);
+}
+
 /** Return whether a value is a player's card as the engine sends it. */
 export function isPlayerCard(value: unknown): value is PlayerCard {
   return (
@@ -796,7 +816,7 @@ export function isPlayerCard(value: unknown): value is PlayerCard {
     isNumberOrNull(value["seen_seconds_ago"]) &&
     typeof value["is_seen"] === "boolean" &&
     isNumberOrNull(value["enemy_slot"]) &&
-    isArrayOf(value["marked_spell_names"], (name: unknown): name is string => typeof name === "string") &&
+    isArrayOf(value["marked_spells"], isSpellToMark) &&
     isNumberOrNull(value["ultimate_rank"]) &&
     typeof value["has_learned_ultimate"] === "boolean" &&
     typeof value["is_roaming"] === "boolean"
@@ -852,6 +872,7 @@ export function isCooldownTimer(value: unknown): value is CooldownTimer {
     typeof value["champion_name"] === "string" &&
     isOneOf(value["spell"], MARKED_SPELLS) &&
     typeof value["spell_name"] === "string" &&
+    isPictureId(value["picture_id"]) &&
     typeof value["label"] === "string" &&
     typeof value["marked_at_game_time_seconds"] === "number" &&
     typeof value["ready_at_game_time_seconds"] === "number"

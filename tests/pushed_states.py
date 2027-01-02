@@ -50,6 +50,7 @@ from leagueasymode.overlay_state import (
     QueueRecord,
     RankedStanding,
     RegionChance,
+    SpellToMark,
     TeamGold,
     TeamItemGold,
     WardEstimate,
@@ -95,6 +96,14 @@ ENEMY_CHAMPIONS: Final = (
     "Renata Glasc",
 )
 OTHER_SUMMONER_SPELLS: Final = ("Teleport", "Smite", "Ignite", "Heal", "Exhaust")
+SPELL_PICTURE_IDS: Final = {
+    "Flash": "SummonerFlash",
+    "Teleport": "SummonerTeleport",
+    "Smite": "SummonerSmite",
+    "Ignite": "SummonerDot",
+    "Heal": "SummonerHeal",
+    "Exhaust": "SummonerExhaust",
+}
 SHOWN_CALLOUTS: Final[tuple[tuple[CalloutKind, str], ...]] = (
     ("numbers_window", "2 enemies down for 0:24: you outnumber them"),
     ("suggestion", "Baron up, 2 enemies down for 0:24: take it"),
@@ -204,6 +213,14 @@ async def hold_details(page: Page, *, is_held: bool) -> None:
     await page.evaluate(f"window.leagueasymodeSetDetailsHeld({'true' if is_held else 'false'})")
 
 
+def spells_to_mark(slot: int) -> list[SpellToMark]:
+    """An enemy's Flash and their other spell, each with its picture."""
+    return [
+        SpellToMark(name=name, picture_id=SPELL_PICTURE_IDS[name])
+        for name in ("Flash", OTHER_SUMMONER_SPELLS[slot])
+    ]
+
+
 def quiet_state(
     game_time_seconds: float,
     preferences: OverlayPreferences | None = None,
@@ -236,7 +253,7 @@ def quiet_state(
                     respawns_at_game_time_seconds=None,
                     item_gold=6200,
                     enemy_slot=slot + 1,
-                    marked_spell_names=["Flash", OTHER_SUMMONER_SPELLS[slot]],
+                    marked_spells=spells_to_mark(slot),
                     ultimate_rank=2,
                     has_learned_ultimate=True,
                 )
@@ -360,7 +377,7 @@ def aram_card(slot: int, side: Literal["ally", "enemy"]) -> PlayerCard:
         ),
         queue_record=QueueRecord(recent_game_count=game_count, recent_win_count=win_count),
         enemy_slot=slot + 1 if side == "enemy" else None,
-        marked_spell_names=["Flash", OTHER_SUMMONER_SPELLS[slot]] if side == "enemy" else [],
+        marked_spells=spells_to_mark(slot) if side == "enemy" else [],
     )
 
 
@@ -510,7 +527,7 @@ def busiest_enemy_card(slot: int, game_time_seconds: float) -> PlayerCard:
             reach_bot_seconds=10,
         ),
         enemy_slot=slot + 1,
-        marked_spell_names=["Flash", OTHER_SUMMONER_SPELLS[slot]],
+        marked_spells=spells_to_mark(slot),
         ultimate_rank=3,
         has_learned_ultimate=True,
         is_roaming=True,
@@ -585,6 +602,7 @@ def worst_case_state(game_time_seconds: float = 1800.0) -> OverlayState:
                 spell=spell,
                 spell_name=label,
                 label=label,
+                picture_id=SPELL_PICTURE_IDS.get("Flash" if spell == "flash" else label),
                 marked_at_game_time_seconds=game_time_seconds - 5,
                 ready_at_game_time_seconds=game_time_seconds + 200,
             )

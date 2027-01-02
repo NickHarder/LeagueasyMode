@@ -93,6 +93,7 @@ NOT_RUNNING: Final = OverlayState(is_game_running=False)
 
 # Returns the stats of the game's patch, given the game's version (None when unknown).
 type PatchStatsLoader = Callable[[str | None], Awaitable[PatchStats | None]]
+type SpellPicturesLoader = Callable[[PatchStats], Awaitable[Mapping[str, bytes]]]
 
 logger = logging.getLogger(__name__)
 
@@ -466,6 +467,7 @@ class OverlayEngine:
         load_patch_stats: PatchStatsLoader | None = None,
         intel_pause_seconds: float = DEFAULT_PAUSE_SECONDS,
         *,
+        load_spell_pictures: SpellPicturesLoader | None = None,
         intel_retry_seconds: float = DEFAULT_RETRY_SECONDS,
         minimap_layout: MinimapLayout | None = None,
         model_weights: ModelWeights | None = None,
@@ -487,6 +489,8 @@ class OverlayEngine:
             load_patch_stats: Returns the stats of the game's patch, for the combat stats; None to
                 go without them.
             intel_pause_seconds: The pause after each question about a player.
+            load_spell_pictures: Returns a patch's pictures of the summoner spells, by the spell's
+                id; None to go without them.
             intel_retry_seconds: The wait before the client is asked about the players again,
                 when it gave no record of any.
             minimap_layout: Where League draws its minimap, from its settings; None while
@@ -510,6 +514,7 @@ class OverlayEngine:
         self.poll_interval_seconds: Final = poll_interval_seconds
         self.connect_to_client: Final = connect_to_client
         self.load_patch_stats: Final = load_patch_stats
+        self.load_spell_pictures: Final = load_spell_pictures
         self.intel_pause_seconds: Final = intel_pause_seconds
         self.intel_retry_seconds: Final = intel_retry_seconds
         self.minimap_layout: Final = minimap_layout
@@ -521,6 +526,7 @@ class OverlayEngine:
         self.status: Final = status or StatusBoard()
         self._item_catalog: ItemCatalog | None = None
         self._patch_stats: PatchStats | None = None
+        self._spell_pictures: Mapping[str, bytes] = {}
         self._player_records: PlayerRecords | None = None
         # Every player looked up in this game, by PUUID, so that none is asked about twice in it.
         self._record_cache: Final[dict[str, PlayerRecord]] = {}
@@ -564,6 +570,17 @@ class OverlayEngine:
     def patch_stats(self) -> PatchStats | None:
         """The patch's champion and item stats, once loaded."""
         return self._patch_stats
+
+    def spell_picture(self, picture_id: str) -> bytes | None:
+        """Return the picture of a summoner spell.
+
+        Args:
+            picture_id: The spell's id, as the overlay's state names its picture.
+
+        Returns:
+            The picture, a PNG; None while it is not on hand.
+        """
+        return self._spell_pictures.get(picture_id)
 
     @property
     def preferences(self) -> OverlayPreferences:
@@ -958,6 +975,20 @@ class OverlayEngine:
             f"Patch {patch_stats.version}: {patch_stats.champion_count} champions, "
             f"{len(patch_stats.items_by_id)} items{growth_text}",
         )
+        await self._load_safely(lambda: self._load_the_spell_pictures(patch_stats))
+
+    async def _load_the_spell_pictures(self, patch_stats: PatchStats) -> None:
+        """Load the patch's pictures of the summoner spells, beside those of the last patch.
+
+        A spell whose new picture cannot be had keeps its last one.
+
+        Args:
+            patch_stats: The patch.
+        """
+        if self.load_spell_pictures is None:
+            return
+        spell_pictures = await self.load_spell_pictures(patch_stats)
+        self._spell_pictures = {**self._spell_pictures, **spell_pictures}
 
     async def _ask_the_client_until_it_answers(
         self, client: LeagueClient | None, *, has_items: bool

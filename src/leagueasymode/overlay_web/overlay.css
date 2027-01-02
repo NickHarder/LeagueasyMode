@@ -271,11 +271,41 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
 }
 
 .cooldown-badge {
+  display: flex;
+  align-items: baseline;
   padding: 0 4px;
   border-radius: 4px;
   background: rgb(255 122 107 / 0.22);
   color: var(--widget-enemy);
   font-size: 10px;
+}
+
+/* A summoner spell's own picture (spell_pictures.ts), a little taller than the line it stands in,
+   which it makes no higher. */
+.spell-picture {
+  display: block;
+  align-self: center;
+  width: 1.5em;
+  height: 1.5em;
+  margin: -0.15em 0;
+  border-radius: 3px;
+}
+
+/* At the badge's very edge, the time beside it. */
+.cooldown-badge .spell-picture {
+  margin-right: 4px;
+  margin-left: -4px;
+}
+
+/* Room on both sides, for a press in a fight. */
+.mark-button .spell-picture {
+  margin-right: 5px;
+  margin-left: 5px;
+}
+
+/* A picture cannot be struck through as a word can. */
+.mark-button[data-refused="true"] .spell-picture {
+  opacity: 0.35;
 }
 
 .cooldown-badge[data-spell="ultimate"] {

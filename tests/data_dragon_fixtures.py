@@ -1,6 +1,9 @@
 """Riot's Data Dragon files for tests: hand-written, in Data Dragon's shape (see the README)."""
 
 import json
+import struct
+import zlib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
@@ -15,6 +18,20 @@ FIXTURE_FILES: Final = PatchFiles(
     summoners=(FIXTURES / "summoner.json").read_bytes(),
 )
 FIXTURE_VERSIONS: Final = ["16.19.1", "16.18.1", "16.17.1"]
+
+
+def picture_of(red: int, green: int, blue: int, *, side_pixels: int = 64) -> bytes:
+    """A PNG of one plain color, as large as Data Dragon's pictures of the spells."""
+    row = b"\x00" + bytes((red, green, blue)) * side_pixels
+    header = struct.pack(">IIBBBBB", side_pixels, side_pixels, 8, 2, 0, 0, 0)
+    chunks = ((b"IHDR", header), (b"IDAT", zlib.compress(row * side_pixels)), (b"IEND", b""))
+    return b"\x89PNG\r\n\x1a\n" + b"".join(
+        struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+        for name, data in chunks
+    )
+
+
+SPELL_PICTURE: Final = picture_of(240, 200, 60)
 
 
 def champions_without_growth() -> bytes:
@@ -36,10 +53,15 @@ def fixture_patch_stats() -> PatchStats:
 
 
 def fake_data_dragon(
-    requested_paths: list[str], versions: list[str], *, growth_missing_since: str | None = None
+    requested_paths: list[str],
+    versions: list[str],
+    *,
+    growth_missing_since: str | None = None,
+    pictures: Mapping[str, bytes] | None = None,
 ) -> web.Application:
     """A stand-in Data Dragon; from `growth_missing_since` on, its champions have no attack
-    damage growth, as Riot's have had since 16.5.1."""
+    damage growth, as Riot's have had since 16.5.1. Of the spells it has these pictures by file
+    name, or when none are given one for every spell."""
     application = web.Application()
 
     def champions_of(version: str) -> bytes:
@@ -69,6 +91,18 @@ def fake_data_dragon(
             body=file_bytes[request.match_info["file_name"]], content_type="application/json"
         )
 
+    async def picture_route(request: web.Request) -> web.Response:
+        requested_paths.append(request.path)
+        file_name = request.match_info["file_name"]
+        picture = SPELL_PICTURE if pictures is None else pictures.get(file_name)
+        # Riot's answers 403 for a file it does not have.
+        return (
+            web.Response(status=403)
+            if picture is None or request.match_info["version"] not in versions
+            else web.Response(body=picture, content_type="image/png")
+        )
+
+    application.router.add_get("/cdn/{version}/img/spell/{file_name}", picture_route)
     application.router.add_get("/api/versions.json", versions_route)
     application.router.add_get("/cdn/{version}/data/en_US/{file_name}", file_route)
     return application

@@ -9,7 +9,7 @@ import os
 import signal
 import sys
 from collections import Counter
-from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -60,7 +60,7 @@ from leagueasymode.data_dragon import (
     load_patch_stats,
 )
 from leagueasymode.doctor import examine_recordings
-from leagueasymode.engine import OverlayEngine, PatchStatsLoader
+from leagueasymode.engine import OverlayEngine, PatchStatsLoader, SpellPicturesLoader
 from leagueasymode.engine_status import StatusBoard
 from leagueasymode.finished_games import recordings_in
 from leagueasymode.friends import load_friends
@@ -161,6 +161,7 @@ from leagueasymode.self_training import (
     TrainingFiles,
     numbers_text,
 )
+from leagueasymode.spell_pictures import SpellPictureStore, load_spell_pictures
 from leagueasymode.tuning import (
     Tuning,
     load_tuning,
@@ -336,6 +337,7 @@ async def run_overlay(
             _client_connector(session, settings, shared_answers),
             _patch_stats_loader(session, settings),
             settings.player_lookup_pause_seconds,
+            load_spell_pictures=_spell_pictures_loader(session, settings),
             minimap_layout=minimap_layout,
             model_weights=model_weights,
             preferences=await asyncio.to_thread(load_preferences, preferences_path),
@@ -950,21 +952,55 @@ def _patch_stats_loader(session: aiohttp.ClientSession, settings: Settings) -> P
         A function returning the stats of the game's patch, given the game's version.
     """
     store = PatchStatsStore(settings.patch_data_directory or default_patch_data_directory())
-    base_url = settings.data_dragon_base_url
-    client = (
-        DataDragonClient(
-            session,
-            base_url,
-            tls_context=create_system_tls_context() if base_url.startswith("https") else None,
-        )
-        if settings.download_patch_stats
-        else None
-    )
+    client = _data_dragon_client(session, settings)
 
     async def load(game_version: str | None) -> PatchStats | None:
         return await load_patch_stats(client, store, game_version)
 
     return load
+
+
+def _spell_pictures_loader(
+    session: aiohttp.ClientSession, settings: Settings
+) -> SpellPicturesLoader:
+    """Return what loads a patch's pictures of the summoner spells, as its stats are loaded.
+
+    Args:
+        session: The HTTP session.
+        settings: Whether to download, from where, and where patches are kept.
+
+    Returns:
+        A function returning the pictures of a patch, by the spell's id.
+    """
+    store = SpellPictureStore(settings.patch_data_directory or default_patch_data_directory())
+    client = _data_dragon_client(session, settings)
+
+    async def load(patch_stats: PatchStats) -> Mapping[str, bytes]:
+        return await load_spell_pictures(client, store, patch_stats)
+
+    return load
+
+
+def _data_dragon_client(
+    session: aiohttp.ClientSession, settings: Settings
+) -> DataDragonClient | None:
+    """Return what asks Data Dragon for a patch's files.
+
+    Args:
+        session: The HTTP session.
+        settings: Whether to download, and from where.
+
+    Returns:
+        The client; None when downloads are off.
+    """
+    if not settings.download_patch_stats:
+        return None
+    base_url = settings.data_dragon_base_url
+    return DataDragonClient(
+        session,
+        base_url,
+        tls_context=create_system_tls_context() if base_url.startswith("https") else None,
+    )
 
 
 def _score(recording_path: Path, settings: Settings, *, should_keep: bool) -> int:

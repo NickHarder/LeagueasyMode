@@ -253,6 +253,14 @@ export function isPositionEstimate(value) {
         typeof value["reach_mid_seconds"] === "number" &&
         typeof value["reach_bot_seconds"] === "number");
 }
+/** Return whether a value names a picture, or none. */
+function isPictureId(value) {
+    return value === null || typeof value === "string";
+}
+/** Return whether a value is a spell to mark as the engine sends it. */
+function isSpellToMark(value) {
+    return isRecord(value) && typeof value["name"] === "string" && isPictureId(value["picture_id"]);
+}
 /** Return whether a value is a player's card as the engine sends it. */
 export function isPlayerCard(value) {
     return (isRecord(value) &&
@@ -280,7 +288,7 @@ export function isPlayerCard(value) {
         isNumberOrNull(value["seen_seconds_ago"]) &&
         typeof value["is_seen"] === "boolean" &&
         isNumberOrNull(value["enemy_slot"]) &&
-        isArrayOf(value["marked_spell_names"], (name) => typeof name === "string") &&
+        isArrayOf(value["marked_spells"], isSpellToMark) &&
         isNumberOrNull(value["ultimate_rank"]) &&
         typeof value["has_learned_ultimate"] === "boolean" &&
         typeof value["is_roaming"] === "boolean");
@@ -321,6 +329,7 @@ export function isCooldownTimer(value) {
         typeof value["champion_name"] === "string" &&
         isOneOf(value["spell"], MARKED_SPELLS) &&
         typeof value["spell_name"] === "string" &&
+        isPictureId(value["picture_id"]) &&
         typeof value["label"] === "string" &&
         typeof value["marked_at_game_time_seconds"] === "number" &&
         typeof value["ready_at_game_time_seconds"] === "number");

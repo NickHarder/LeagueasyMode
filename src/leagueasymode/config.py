@@ -248,8 +248,9 @@ class Settings(BaseSettings):
     # client and on Riot: each player is asked about twice per game, one request at a time.
     # Zero asks without a pause; below zero or not finite is refused.
     player_lookup_pause_seconds: float = Field(default=0.25, ge=0, allow_inf_nan=False)
-    # Whether the engine may fetch a patch's champion and item stats from Riot's Data Dragon, once
-    # a patch, the one request it makes beyond this machine; off, only patches on disk are used.
+    # Whether the engine may fetch a patch's champion and item stats and its pictures of the
+    # summoner spells from Riot's Data Dragon, once a patch: all it asks beyond this machine; off,
+    # only patches on disk are used.
     download_patch_stats: bool = True
     # Data Dragon's address, or a stand-in's.
     data_dragon_base_url: str = DEFAULT_DATA_DRAGON_BASE_URL

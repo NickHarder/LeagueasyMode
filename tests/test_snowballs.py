@@ -84,9 +84,9 @@ async def test_a_snowball_can_be_marked_while_its_name_is_blank() -> None:
     zed_card = next(
         card
         for card in engine.current_state.players
-        if card.champion_name == "Zed" and card.marked_spell_names
+        if card.champion_name == "Zed" and card.marked_spells
     )
-    assert zed_card.marked_spell_names == ["Flash", "Mark"]
+    assert [spell.name for spell in zed_card.marked_spells] == ["Flash", "Mark"]
     timer = engine.mark_cooldown(ZED_SLOT, "summoner")
     assert timer is not None
     assert (timer.champion_name, timer.spell_name, timer.label) == ("Zed", "Mark", "MAR")

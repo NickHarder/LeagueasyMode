@@ -13,7 +13,16 @@
    "description": "",
    "modes": [
     "CLASSIC"
-   ]
+   ],
+   "image": {
+    "full": "SummonerFlash.png",
+    "sprite": "spell0.png",
+    "group": "spell",
+    "x": 0,
+    "y": 0,
+    "w": 48,
+    "h": 48
+   }
   },
   "SummonerDot": {
    "id": "SummonerDot",
@@ -26,7 +35,16 @@
    "description": "",
    "modes": [
     "CLASSIC"
-   ]
+   ],
+   "image": {
+    "full": "SummonerDot.png",
+    "sprite": "spell0.png",
+    "group": "spell",
+    "x": 0,
+    "y": 0,
+    "w": 48,
+    "h": 48
+   }
   },
   "SummonerTeleport": {
    "id": "SummonerTeleport",
@@ -39,7 +57,16 @@
    "description": "",
    "modes": [
     "CLASSIC"
-   ]
+   ],
+   "image": {
+    "full": "SummonerTeleport.png",
+    "sprite": "spell0.png",
+    "group": "spell",
+    "x": 0,
+    "y": 0,
+    "w": 48,
+    "h": 48
+   }
   },
   "SummonerSmite": {
    "id": "SummonerSmite",
@@ -52,7 +79,16 @@
    "description": "",
    "modes": [
     "CLASSIC"
-   ]
+   ],
+   "image": {
+    "full": "SummonerSmite.png",
+    "sprite": "spell0.png",
+    "group": "spell",
+    "x": 0,
+    "y": 0,
+    "w": 48,
+    "h": 48
+   }
   },
   "SummonerHeal": {
    "id": "SummonerHeal",
@@ -65,7 +101,16 @@
    "description": "",
    "modes": [
     "CLASSIC"
-   ]
+   ],
+   "image": {
+    "full": "SummonerHeal.png",
+    "sprite": "spell0.png",
+    "group": "spell",
+    "x": 0,
+    "y": 0,
+    "w": 48,
+    "h": 48
+   }
   },
   "SummonerExhaust": {
    "id": "SummonerExhaust",
@@ -78,7 +123,16 @@
    "description": "",
    "modes": [
     "CLASSIC"
-   ]
+   ],
+   "image": {
+    "full": "SummonerExhaust.png",
+    "sprite": "spell0.png",
+    "group": "spell",
+    "x": 0,
+    "y": 0,
+    "w": 48,
+    "h": 48
+   }
   },
   "SummonerBarrier": {
    "id": "SummonerBarrier",
@@ -91,7 +145,16 @@
    "description": "",
    "modes": [
     "CLASSIC"
-   ]
+   ],
+   "image": {
+    "full": "SummonerBarrier.png",
+    "sprite": "spell0.png",
+    "group": "spell",
+    "x": 0,
+    "y": 0,
+    "w": 48,
+    "h": 48
+   }
   },
   "SummonerBoost": {
    "id": "SummonerBoost",
@@ -104,7 +167,16 @@
    "description": "",
    "modes": [
     "CLASSIC"
-   ]
+   ],
+   "image": {
+    "full": "SummonerBoost.png",
+    "sprite": "spell0.png",
+    "group": "spell",
+    "x": 0,
+    "y": 0,
+    "w": 48,
+    "h": 48
+   }
   },
   "SummonerHaste": {
    "id": "SummonerHaste",
@@ -117,7 +189,16 @@
    "description": "",
    "modes": [
     "CLASSIC"
-   ]
+   ],
+   "image": {
+    "full": "SummonerHaste.png",
+    "sprite": "spell0.png",
+    "group": "spell",
+    "x": 0,
+    "y": 0,
+    "w": 48,
+    "h": 48
+   }
   },
   "SummonerSnowball": {
    "id": "SummonerSnowball",
@@ -130,7 +211,16 @@
    "description": "",
    "modes": [
     "ARAM"
-   ]
+   ],
+   "image": {
+    "full": "SummonerSnowball.png",
+    "sprite": "spell0.png",
+    "group": "spell",
+    "x": 0,
+    "y": 0,
+    "w": 48,
+    "h": 48
+   }
   }
  }
 }

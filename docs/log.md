@@ -4,6 +4,14 @@ What changed in this project and why, newest first. A commit shows the differenc
 gives the reason. The `handoff` skill adds to it at every checkpoint, and the `write-okf-concept`
 skill has the format.
 
+## 2027-01-02
+
+- A marked summoner spell shows League's own picture and the time left, where it showed a letter.
+  The owner asked: "Instead of F shouldn't it show a symbol since flash isn't always f". The
+  pictures come from Riot's Data Dragon with the rest of the patch, once a patch, and the letters
+  stand until they are there. The buttons of "Click to mark spells" show them too. An ultimate stays
+  an R: each champion's picture is their own, and no one would know 170 of them at a glance.
+
 ## 2027-01-01
 
 - Off the Rift the overlay says less, and what it says is one count. The owner asked whether it

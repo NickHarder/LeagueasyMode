@@ -37,6 +37,7 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 | Structures | Turrets and inhibitors read by the names real games send; ARAM's inhibitors respawn 4:10 (32 of 32 seen) | `src/leagueasymode/inference/structure_names.py`; `tests/test_other_maps.py` |
 | Overlay | Quiet at a glance; details and the Tab overview only while Tab or Option is held; grey and dim when the engine has gone; no widget over another or outside the window in the busiest state | `tests/test_overlay_page.py`, `tests/test_pushed_states_page.py` |
 | Off the Rift | Nothing at a glance but the count of who is alive (two or more ahead, or behind at your return), an inhibitor down and the spells you marked; held, the numbers that mark, respawns and each player's wins in the mode | `tests/test_off_rift_page.py` |
+| Marked spells | A summoner spell's own picture and the time left, on both maps and on the buttons of "Click to mark spells"; the letters while the picture is not there | `tests/test_spell_pictures.py`, `tests/test_spell_pictures_page.py` |
 | After a game off the Rift | The window opens with the time dead, the deaths while outnumbered and the 11 games before; the same verdict as League's own timeline for 382 of 390 deaths | `tests/test_deaths.py`, `tests/test_summary_deaths_page.py` |
 | New, off by default | "Count the ultimates learned" in Settings; and a trends page over every recorded game, linked from "Last game…" | `tests/test_pushed_states_page.py`, `tests/test_trends_page.py` |
 | Recording and sending | Each game recorded and sent to the private repository; a leftover name no longer withholds a game; the server address, the spectator key and any JWT are blanked; two engines never write one recording, and none outlives the app | `tests/test_sender.py`, `tests/test_anonymize.py`, `tests/test_parent_watch.py`, `tests/test_recording_ownership.py` |
@@ -135,8 +136,11 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
 
 - The numbers of "Fight now" and the win chance are the trained ones (the owner, 2026-12-27), though
   the win chance is a little worse on the five Rift games recorded, all lost: `docs/log.md`.
+- A marked summoner spell shows League's own picture, not a letter (the owner, 2027-01-02: "Instead
+  of F shouldn't it show a symbol"); an ultimate stays an R.
 - An overlay on the Mac, not a second screen; League's local APIs, plus each patch's champion and
-  item stats from Riot's Data Dragon, fetched once a patch and kept on disk (the owner, 2026-10-08:
+  item stats and its pictures of the summoner spells from Riot's Data Dragon, fetched once a patch and
+  kept on disk (the owner, 2026-10-08:
   "pull the info from an API and then store it and refresh on patches / updates"). The plan, and
   the owner's messages of 2026-10-08.
 - This season's spawn times: Voidgrubs 8:00, Herald 15:00, Baron 20:00 (the owner, 2026-10-08).

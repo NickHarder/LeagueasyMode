@@ -226,6 +226,18 @@
           "title": "Spell Name",
           "type": "string"
         },
+        "picture_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Picture Id"
+        },
         "label": {
           "title": "Label",
           "type": "string"
@@ -1264,11 +1276,11 @@
           "default": null,
           "title": "Enemy Slot"
         },
-        "marked_spell_names": {
+        "marked_spells": {
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/SpellToMark"
           },
-          "title": "Marked Spell Names",
+          "title": "Marked Spells",
           "type": "array"
         },
         "ultimate_rank": {
@@ -1670,6 +1682,33 @@
         "y_position"
       ],
       "title": "RegionChance",
+      "type": "object"
+    },
+    "SpellToMark": {
+      "additionalProperties": false,
+      "description": "One of an enemy's summoner spells, as the button that marks it shows it.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "picture_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Picture Id"
+        }
+      },
+      "required": [
+        "name",
+        "picture_id"
+      ],
+      "title": "SpellToMark",
       "type": "object"
     },
     "TeamGold": {

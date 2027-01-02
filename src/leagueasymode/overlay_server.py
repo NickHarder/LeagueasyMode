@@ -141,6 +141,7 @@ WEB_ASSETS: Final = {
     "/state.js": ("state.js", "text/javascript"),
     "/layout.js": ("layout.js", "text/javascript"),
     "/speech.js": ("speech.js", "text/javascript"),
+    "/spell_pictures.js": ("spell_pictures.js", "text/javascript"),
     "/marking.js": ("marking.js", "text/javascript"),
     "/roast_card.js": ("roast_card.js", "text/javascript"),
     "/overlay.css": ("overlay.css", "text/css"),
@@ -270,6 +271,7 @@ def create_overlay_application(
     _add_the_last_games_case(application, engine, summary_path)
     application.router.add_get("/history", history)
     _add_trends(application, engine, trends_keeper)
+    _add_spell_pictures(application, engine)
     application.router.add_get("/state", state)
     application.router.add_get("/events", events)
     application.router.add_post("/marks", mark)
@@ -278,6 +280,29 @@ def create_overlay_application(
     _add_game_sending(application, send_games)
     _add_problem_reports(application, make_report)
     return application
+
+
+def _add_spell_pictures(application: web.Application, engine: OverlayEngine) -> None:
+    """Serve the summoner spells' pictures (`/spell-pictures/SummonerFlash.png`) the engine has.
+
+    From memory, so that no request names a file.
+
+    Args:
+        application: The overlay's application.
+        engine: The engine, which loads each patch's pictures.
+    """
+
+    async def spell_picture(request: web.Request) -> web.Response:
+        picture = engine.spell_picture(request.match_info["picture_id"])
+        if picture is None:
+            return web.json_response({"message": "no such picture yet"}, status=404)
+        return web.Response(
+            body=picture,
+            content_type="image/png",
+            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+        )
+
+    application.router.add_get("/spell-pictures/{picture_id:[A-Za-z0-9_]+}.png", spell_picture)
 
 
 def _add_problem_reports(

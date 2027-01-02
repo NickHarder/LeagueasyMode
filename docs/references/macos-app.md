@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check, how it opens at login or with League's client, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-02T00:32:28Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T05:13:14Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -94,7 +94,8 @@ again (`MarkHotKeys`). The app posts the mark to the engine's `/marks`, which st
 on that enemy's row.[^cooldown-marking]
 
 **Or with a click.** With "Click to mark spells" on in Settings (off unless turned on), each
-living enemy's row has three buttons, their Flash, their other summoner spell and R, and a press
+living enemy's row has three buttons, their Flash and their other summoner spell by their pictures
+(their names while a picture is not there) and R, and a press
 on one posts the same mark, naming the enemy by the same place in the strip, which the engine
 puts on each card (`enemy_slot`). The page tells the app where the buttons are
 (`ClickRegions`); the panel looks where the pointer is 30 times a second, takes the mouse only
@@ -463,7 +464,7 @@ The question it answers: does macOS let the overlay draw over League cleanly?
    - what the menu's "League:" line says, and in windowed mode whether the overlay fits the
      game's picture, its top edge level with the picture's;
    - whether ⌃⌥⌘L hides and shows it;
-   - whether a mark (⌃⌥3 then ⌃⌥F) puts "F 5:00" on the mid laner's row, and whether League
+   - whether a mark (⌃⌥3 then ⌃⌥F) puts Flash's picture and "5:00" on the mid laner's row, and whether League
      ignores the keys.
 4. After the game, and a few minutes on the client's end-of-game screen while the timeline
    comes, open "Status…" from the menu, choose "Copy report" and paste the report into a

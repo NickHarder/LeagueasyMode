@@ -315,6 +315,16 @@ class PositionEstimate(BaseModel):
     reach_bot_seconds: float
 
 
+class SpellToMark(BaseModel):
+    """One of an enemy's summoner spells, as the button that marks it shows it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    # Which picture it has, served at `/spell-pictures/<picture_id>.png`; None without one.
+    picture_id: str | None
+
+
 class PlayerCard(BaseModel):
     """One player as the scoreboard shows them: side, role, level, and when they are back."""
 
@@ -369,7 +379,7 @@ class PlayerCard(BaseModel):
     enemy_slot: int | None = None
     # For an enemy: the spells a "flash" and a "summoner" mark name, in that order; empty for an
     # ally. An enemy without Flash has their first spell marked as "flash".
-    marked_spell_names: list[str] = Field(default_factory=list)
+    marked_spells: list[SpellToMark] = Field(default_factory=list)
     # The rank of their ultimate from their level: 0 before it is learned; None while the patch's
     # files are unknown, or for an ultimate that ranks like a basic ability.
     ultimate_rank: int | None = None
@@ -427,8 +437,11 @@ class CooldownTimer(BaseModel):
     cooldown_id: str
     champion_name: str
     spell: Literal["flash", "summoner", "ultimate"]
-    # The spell's name ("Flash", "Teleport", or "ultimate"), and the widget's short label for it.
+    # The spell's name ("Flash", "Teleport", or "ultimate"); which picture it has, served at
+    # `/spell-pictures/<picture_id>.png`, None for an ultimate; and the widget's short label for
+    # it, shown without a picture.
     spell_name: str
+    picture_id: str | None = None
     label: str
     marked_at_game_time_seconds: float
     ready_at_game_time_seconds: float

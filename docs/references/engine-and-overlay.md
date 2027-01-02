@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-02T00:32:28Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T05:13:14Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -20,6 +20,10 @@ sources:
     resource: ../../src/leagueasymode/inference/roles.py
   - id: data-dragon
     resource: ../../src/leagueasymode/data_dragon.py
+  - id: spell-pictures
+    resource: ../../src/leagueasymode/spell_pictures.py
+  - id: spell-pictures-page
+    resource: ../../overlay/web/src/spell_pictures.ts
   - id: combat-stats
     resource: ../../src/leagueasymode/inference/combat_stats.py
   - id: player-intel
@@ -213,7 +217,7 @@ and estimated gold lead ("Gold −1.8k ±0.6k") under the win chance ("Win ~64% 
 down, and each enemy
 in role order with their role (in
 italics when worked out, with "?" when only a guess), champion, level, item gold and death timer,
-and under each the spells marked ("F 4:12", "R 1:05"), their record ("P4 · 3–2 W3 · 3 on champ ·
+and under each the spells marked (a summoner spell's picture and "4:12", an ultimate's "R 1:05"), their record ("P4 · 3–2 W3 · 3 on champ ·
 off-role (MID)"), their health, armor and magic resist beside the gold they hold ("1.3k HP ·
 59 AR · 39 MR", "1.4k ±0.3k unspent"; a band under 50 gold is left out), when they
 reach their next power level once it is within 1:30 ("6 in ~0:35"), their last trip to base for
@@ -239,8 +243,8 @@ and `summoner.json`, public files that need
 no key and no account. When a game starts, the engine asks the client for the game's version
 (`/lol-patch/v1/game-version`) and reads that patch's files from disk
 (`~/Library/Application Support/LeagueasyMode/patch-data/<version>/`); only a patch not yet there
-is fetched, so the overlay reaches the internet once a patch, and only for those three files and
-Data Dragon's list of versions. A version that is not a patch number never names a file. Without
+is fetched, so the overlay reaches the internet once a patch, and only for those three files,
+Data Dragon's list of versions and the pictures below. A version that is not a patch number never names a file. Without
 the client, Data Dragon's newest patch is used; without Data Dragon, the newest patch on disk
 stands in; `LEAGUEASYMODE_DOWNLOAD_PATCH_STATS=False` keeps the engine to what is on disk. HTTPS to
 Data Dragon trusts the Mac's own certificate store. The engine loads the patch's data again at
@@ -251,6 +255,19 @@ takes each champion's from the newest older patch that has it (16.4.1), found by
 older patches' `champion.json` (eight requests once a patch) and kept beside the patch as
 `attack-damage-growth-<version>.json`. A champion newer than that patch keeps 0. The status page
 says when the growth is borrowed.[^data-dragon]
+
+A marked summoner spell shows League's own picture of it, not a letter: an F would name a key, and
+Flash is on whichever key its owner likes (the owner, 2027-01-02). `summoner.json` names a picture
+for each spell (`/cdn/<version>/img/spell/SummonerFlash.png`, 64 by 64 pixels, 7 kB at most on
+16.24.1, 34 in all). Once the patch's stats are loaded the engine fetches those it does not have
+yet, of every spell there is, so that the requests name the patch and not the spells this game's
+players have, keeps them in `patch-data/<version>/spell-pictures/`, and serves them from memory at
+`/spell-pictures/<id>.png`.[^spell-pictures] Only a plain file name ending in `.png` is asked for or
+written, and only a PNG of up to 100 kB is kept. After three that do not come the rest wait for the
+next game. A spell the game renamed has the picture of the spell it was, and the Flash an augment
+renames has Flash's. While a picture is not there (a patch's first seconds, no connection, an
+augment's own spell) the letters stand in its place, "F 4:12", and the page asks again after
+three seconds, then twice as long each time, up to a minute.[^spell-pictures-page] An ultimate stays "R".
 
 # Players' records
 
@@ -639,6 +656,8 @@ Chromium against a replay (Chromium from `uv run playwright install chromium`, o
 [^replay]: `src/leagueasymode/replay.py`
 [^patch-data]: `src/leagueasymode/patch_data.py`
 [^data-dragon]: `src/leagueasymode/data_dragon.py`
+[^spell-pictures]: `src/leagueasymode/spell_pictures.py`
+[^spell-pictures-page]: `overlay/web/src/spell_pictures.ts`
 [^combat-stats]: `src/leagueasymode/inference/combat_stats.py`
 [^player-intel]: `src/leagueasymode/player_intel.py`
 [^intel]: `src/leagueasymode/inference/intel.py`

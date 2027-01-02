@@ -27,7 +27,8 @@ from leagueasymode.inference.snowballs import (
     SNOWBALL_SPELL_ID,
     SnowballTracker,
 )
-from leagueasymode.overlay_state import CooldownTimer
+from leagueasymode.overlay_state import CooldownTimer, SpellToMark
+from leagueasymode.spell_pictures import picture_id_of
 
 type MarkedSpell = Literal["flash", "summoner", "ultimate"]
 
@@ -50,7 +51,8 @@ USUAL_FIRST_ULTIMATE_LEVEL: Final = ULTIMATE_POINT_LEVELS[0]
 CHAMPIONS_WITHOUT_AN_ULTIMATE: Final = frozenset({"udyr"})
 ULTIMATE_LABEL: Final = "R"
 ULTIMATE_NAME: Final = "ultimate"
-# The widget's short label for each summoner spell; any other is its name's first three letters.
+# The widget's short label for each summoner spell, shown while its picture is not on hand; any
+# other is its name's first three letters.
 SUMMONER_SPELL_LABELS: Final = {
     "SummonerFlash": "F",
     "SummonerTeleport": "TP",
@@ -164,6 +166,7 @@ def marked_cooldown(
         label=SUMMONER_SPELL_LABELS.get(
             summoner_spell.base_spell_id(), summoner_spell.display_name[:3].upper()
         ),
+        picture_id=picture_id_of(summoner_spell, patch_stats),
         marked_at_game_time_seconds=marked_at_seconds,
         ready_at_game_time_seconds=marked_at_seconds
         + (dashed_cooldown_seconds if is_dash_of_this_mark else cooldown_seconds),
@@ -238,6 +241,7 @@ def _ultimate_timer(
         spell="ultimate",
         spell_name=ULTIMATE_NAME,
         label=ULTIMATE_LABEL,
+        picture_id=None,
         marked_at_game_time_seconds=marked_at_seconds,
         ready_at_game_time_seconds=marked_at_seconds
         + _hasted(base_cooldown_seconds, ability_haste),
@@ -301,18 +305,24 @@ def has_learned_ultimate(raw_champion_name: str, level: int) -> bool:
     return level >= FIRST_ULTIMATE_LEVELS.get(alias, USUAL_FIRST_ULTIMATE_LEVEL)
 
 
-def marked_spell_names(enemy: ScoreboardPlayer) -> list[str]:
+def spells_to_mark(enemy: ScoreboardPlayer, patch_stats: PatchStats | None) -> list[SpellToMark]:
     """Return the spells a "flash" and a "summoner" mark name for an enemy, in that order.
 
     Args:
         enemy: The enemy.
+        patch_stats: The patch, whose files name the spells' pictures; None while unknown.
 
     Returns:
-        The two spells' names.
+        The two spells.
     """
     return [
-        _summoner_spell_marked(enemy, is_flash=True).display_name,
-        _summoner_spell_marked(enemy, is_flash=False).display_name,
+        SpellToMark(
+            name=summoner_spell.display_name, picture_id=picture_id_of(summoner_spell, patch_stats)
+        )
+        for summoner_spell in (
+            _summoner_spell_marked(enemy, is_flash=True),
+            _summoner_spell_marked(enemy, is_flash=False),
+        )
     ]
 
 

@@ -13,8 +13,8 @@ from leagueasymode.inference.combat_stats import combat_stats_of, move_speed_of
 from leagueasymode.inference.cooldowns import (
     enemies_in_strip_order,
     has_learned_ultimate,
-    marked_spell_names,
     player_ultimate_rank,
+    spells_to_mark,
 )
 from leagueasymode.inference.gold import GOLD_RULES, GoldRules, PlayerKey, player_key
 from leagueasymode.inference.intel import (
@@ -165,7 +165,7 @@ def player_cards(
             enemy_slot=enemy_slots.get(player_key(player)),
             ultimate_rank=player_ultimate_rank(player, patch_stats),
             has_learned_ultimate=has_learned_ultimate(player.raw_champion_name, player.level),
-            marked_spell_names=(marked_spell_names(player) if player.team != ally_team else []),
+            marked_spells=(spells_to_mark(player, patch_stats) if player.team != ally_team else []),
             location=_location(
                 snapshot,
                 player,
