@@ -22,7 +22,6 @@ from browser_pages import APP_VOICE_STAND_IN
 from leagueasymode.overlay_state import (
     Callout,
     CooldownTimer,
-    DefenseValue,
     FightEstimate,
     InhibitorTimer,
     NumbersWindow,
@@ -693,15 +692,10 @@ async def test_off_the_rift_the_you_panel_says_what_their_damage_is(
 ) -> None:
     async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
         you = YouPanel(
-            defenses=[
-                DefenseValue(stat="armor", effective_health_per_hundred_gold=120.0),
-                DefenseValue(stat="health", effective_health_per_hundred_gold=100.0),
-            ],
             enemy_physical_share=enemy_physical_share,
             unspent_gold=900,
             holding_gold_seconds=None,
             creep_score_per_minute=4.0,
-            usual_creep_score_per_minute=None,
         )
         await push_state(page, aram_state().model_copy(update={"you": you}))
         panel = page.locator("#you-panel")

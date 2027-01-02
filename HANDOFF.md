@@ -3,7 +3,7 @@
 If you are picking this work up, human or model: read this file top to bottom first. The `handoff` skill
 refreshes it; it describes the current state.
 
-Last updated: 2027-01-02, on `claude/exciting-wozniak-a1u8l8`, on top of `8a22105`. The whole-project review
+Last updated: 2027-01-02, on `claude/exciting-wozniak-a1u8l8`, on top of `f030003`. The whole-project review
 and the work on it were merged into `main` on 2026-12-22 (`eeb66cb`, build 270). The second round
 followed that day (`5578086`, pull request 129, build 274, which the owner has installed): "Open with League",
 older missed games asked for by number, what ARAM: Mayhem's recordings showed to be wrong, and the
@@ -18,7 +18,9 @@ post-game window there, which the owner had chosen from mock-ups (`2d2eb33`, pul
 to hit: "Build both, then merge when green" (`8a22105`, pull request 134, build 284). Then, also
 chosen from drawings: how long a big lead lasts and when its time is up, in the same box, and a card
 after the game on what the big leads took: "Build the fact wording with the card, then merge when
-green" (`docs/log.md`, 2027-01-01 and 01-02).
+green" (`f030003`, pull request 135, build 288). Then five ideas for ranked and Mayhem, drawn on real
+moments: "Do 1-5 remove noise add signal". Built, and on this branch only until the owner says to
+merge it (`docs/log.md`, 2027-01-01 and 01-02).
 
 ## Where things stand
 
@@ -30,17 +32,18 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 2658 tests (345 more in Chromium, run 2027-01-02), secrets; about 3 minutes | `make gate` (run 2027-01-02); `uv run pytest -m browser` |
+| Gate | Green: lint, 2661 tests (388 more in Chromium, run 2027-01-02), secrets; about 3 minutes | `make gate` (run 2027-01-02); `uv run pytest -m browser` |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
 | Real game data | 48 games in the recordings repository, the newest of 2026-12-27 (a Practice Tool game; the newest real one is of 2026-11-15): 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 3 Practice Tool; and 46 fetched games beside them. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
 | Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |
 | Tests on real games | Two trimmed, anonymized games, every other answer replayed, scores pinned (both made again from sound copies on 2026-12-22, without the server's region); every standard Rift game in the recordings repository, where it is beside the clone or named by `LEAGUEASYMODE_RECORDED_GAMES_DIRECTORY` | `tests/test_real_recordings.py`, `tests/test_fixture_scores.py` |
 | Accuracy | On five sound Rift games (3 standard, 2 Swiftplay) gold is 135 to 279 off and experience 141 to 452, both better than their baselines in every game; the gold band holds the truth 77 to 87% (80% is meant), the experience band 72 to 85%. The likely places beat theirs over all ten players but not for enemies out of sight, and the win chance (Brier 0.043 to 0.464) beats a coin in four of the five. The own exact gold, the leftover after a trip and Swiftplay's raise of the prices come from these same five games. CI's thresholds are empty until 20 Rift games. The next item, trips to base and control wards cannot be scored: the client's timeline holds no purchase and no ward | `uv run leagueasymode score <recording>`; `tests/accuracy_thresholds.json` |
-| ARAM: Mayhem | What is shown was held against 38 sound games: scoreboard, respawns, inhibitors, records and the last game's window are right. "Fight now" beats a coin there, by a little (0.222 against 0.250, on 37 games). The damage mix and other players' armor are not checked | `docs/log.md`, 2026-12-22 and 12-27; `tests/test_snowballs.py`, `tests/test_cooldowns.py` |
+| ARAM: Mayhem | What is shown was held against 38 sound games: scoreboard, respawns, inhibitors, records and the last game's window are right. "Fight now" does not beat a coin there, as this file said until 2027-01-02: that was the chance for the players who turned out to be in a fight (0.222), and what showed was the chance with everyone alive, 0.293 on 656 fights against a coin's 0.250. It is hidden since. "92% of their damage is magic" is 4.5 points off on average on 36 games and names the larger kind in 30, where the old line named it in 15. Other players' armor is not checked | `docs/log.md`, 2026-12-22, 12-27 and 2027-01-02; `tests/test_their_damage.py`, `tests/test_snowballs.py`, `tests/test_cooldowns.py` |
 | Trained models | How steep "Fight now" is (707 fights of 42 recorded games) and the win chance's weights (693 Rift games, nearly all past games the recordings hold), since 2026-12-27. The recordings and the patch's files are needed to train again: Data Dragon is reachable from the owner's cloud environment since that day. Since the same day the app trains both again after each game, on the Mac, and uses new numbers only when they did better on 20 new games or more | `uv run leagueasymode fit <recordings>`; `src/leagueasymode/self_training.py`, `src/leagueasymode/lessons.py`, `src/leagueasymode/past_games.py` |
-| Experimental estimates | Win chance (in game and post-game), likely places, jungle path, estimated control wards: hidden unless "Show experimental estimates" is on | `tests/test_unproven_estimates.py` |
+| Experimental estimates | Win chance (in game and post-game), likely places, jungle path, estimated control wards and, since 2027-01-02, the chance of a fight now, the objective contests, the camps' times and "went back": hidden unless "Show experimental estimates" is on | `tests/test_unproven_estimates.py` |
 | Structures | Turrets and inhibitors read by the names real games send; ARAM's inhibitors respawn 4:10 (32 of 32 seen) | `src/leagueasymode/inference/structure_names.py`; `tests/test_other_maps.py` |
 | Overlay | Quiet at a glance; details and the Tab overview only while Tab or Option is held; grey and dim when the engine has gone; no widget over another or outside the window in the busiest state | `tests/test_overlay_page.py`, `tests/test_pushed_states_page.py` |
+| On the Rift | As quiet at a glance as Mayhem: a monster around its spawn, "Dragon up, Zyra back 0:23" with their jungler dead, "Alive 5 v 3, even in 0:35" from 14:00 with an open inhibitor or nexus named in it, "Enemy nexus open 2:41", the buffs' and inhibitors' times, a row for an enemy whose spell you marked, and at 2:30 which side their jungler is often on at 3:00. Held: one gold lead, both teams with each one's estimated gold, and the kind of their damage | `tests/test_rift_page.py`, `tests/test_open_nexus.py`, `tests/test_their_damage.py` |
 | Off the Rift | Nothing at a glance but the count of who is alive (two or more ahead, with when it is even, and from three the next building to hit, "Time for" it and "Time's up"; or behind at your return), an inhibitor down with its nexus turrets, and the spells you marked; held, the numbers that mark, respawns and each player's wins in the mode | `tests/test_off_rift_page.py`, `tests/test_big_lead_page.py`, `tests/test_howling_abyss.py` |
 | Marked spells | A summoner spell's own picture and the time left, on both maps and on the buttons of "Click to mark spells"; the letters while the picture is not there | `tests/test_spell_pictures.py`, `tests/test_spell_pictures_page.py` |
 | After a game off the Rift | The window opens with the time dead, the deaths while outnumbered and the 11 games before; the same verdict as League's own timeline for 382 of 390 deaths. Under it what your team's big leads took and when you stayed too long | `tests/test_deaths.py`, `tests/test_summary_deaths_page.py`, `tests/test_big_leads.py`, `tests/test_summary_leads_page.py` |
@@ -106,11 +109,9 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    567 of 714 minutes), now that "Item gold", a coin flip there, is gone? Start an enemy's snowball
    timer by itself when it hits, which the rule under "Settled" on marks asks for. Time a Flash an
    augment renamed by Flash's own cooldown, or leave its mark refused?
-14. **Three choices on the Rift.** "Vi went back · returns ~0:24" is wrong for enemies: in 26 of 28
-   cases they were out on the map when their new item showed, and 15 of 148 such trips were shopping
-   while dead. Say "seen with new items", or drop it? Hide the camp timers with the jungle path they
-   are read from? Drop the callout of where a jungler is at 4:00, which foretells the next game
-   worse than always naming one half (38% against 44%)?
+14. **Play ranked with the quiet screen** and say what is missing or still too much. Tried on
+    recorded games only, mostly other players': five full Rift games of the owner's are recorded. No
+    number shows that seeing any of it wins more games.
 15. **A win chance for ARAM: Mayhem**, trained on its own games and behind "Show experimental
     estimates" as the Rift's is: offered on 2026-12-27 and not answered.
 16. **Play ARAM: Mayhem with the newest additions** and say whether they help: "even in", the next
@@ -143,6 +144,11 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
   gold and experience bands are widened 1.06 and 1.3 times, measured on five sound Rift
   recordings (2026-12-22), to measure again with more.
 
+- On the Rift what shows at a glance and with Tab is what the owner chose from drawings on
+  2027-01-02 ("Do 1-5 remove noise add signal"). Gone with it: the camp timers, the contests, "take
+  it" and every other message that names an action, the turret counts, item gold, what to build, "went
+  back" and the callout for 4:00; and from the Tab overview win rates and the one-trick, main and
+  streak tags, which an enemy's row still has before 3:00 and with "Detailed enemy rows".
 - The numbers of "Fight now" and the win chance are the trained ones (the owner, 2026-12-27), though
   the win chance is a little worse on the five Rift games recorded, all lost: `docs/log.md`.
 - A marked summoner spell shows League's own picture, not a letter (the owner, 2027-01-02: "Instead
@@ -264,8 +270,11 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
   this patch's, and the "finished item" rule (a full recipe of at least 2000 gold) and the support
   item names are to be checked on a real catalog.
 - The role costs are a hand-set prior, not yet fitted on recorded games.
-- The suggestions' wording is a first draft, and their thresholds (an objective within 0:30, a
-  window of at least 0:20) are hand-set, like every other threshold, in `tuning.json`.
+- The hand-set thresholds are first guesses but where `docs/log.md` says what they were tried on; all
+  are in `tuning.json`.
+- Each champion's usual damage (`inference/champion_damage.json`) is that of the games the recordings
+  hold until 2026-12. A champion reworked since keeps the old one until
+  `scripts/make_champion_damage.py` is run again.
 - Loading-screen intel reads the client's ranked stats, match histories and past timelines. The
   recorded games hold real answers for the other players too, in the shape the engine reads (the
   newest twelve, looked at on 2026-12-22); a game in a mode never recorded may differ.

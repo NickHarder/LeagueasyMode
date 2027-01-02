@@ -7,23 +7,22 @@
  */
 /** The preferences' names, in the settings page's order. */
 export const PREFERENCE_NAMES = [
-    "show_win_chance",
-    "show_fight_chance",
-    "show_contests",
     "show_you_panel",
-    "show_minimap",
     "show_enemy_estimates",
     "show_callouts",
-    "show_suggestions",
     "show_moments",
     "show_team_calls",
     "speak_callouts",
     "click_to_mark",
-    "minimap_roamers_only",
     "detailed_enemy_rows",
     "details_on_hold",
-    "show_experimental_estimates",
     "show_ultimate_count",
+    "show_experimental_estimates",
+    "show_win_chance",
+    "show_fight_chance",
+    "show_contests",
+    "show_minimap",
+    "minimap_roamers_only",
 ];
 /** The widgets the player can move; the minimap layer stays over League's minimap. */
 export const MOVABLE_WIDGETS = ["objective_strip", "callouts", "enemy_strip", "you_panel", "overview"];
@@ -62,16 +61,14 @@ const CALLOUT_KINDS = new Set([
     "went_back",
     "missing",
     "jungle_start",
-    "jungle_four_minutes",
+    "jungle_second_side",
     "one_trick",
     "inhibitor_open",
-    "suggestion",
     "moment",
     "team_call",
 ]);
 const START_SIDES = new Set(["blue", "red"]);
 const MAP_HALVES = new Set(["top", "bot"]);
-const FOUR_MINUTE_HALVES = new Set(["top", "mid", "bot"]);
 const MARKED_SPELLS = new Set(["flash", "summoner", "ultimate"]);
 /** Return whether a value is a plain object, so that its fields can be read. */
 function isRecord(value) {
@@ -138,6 +135,11 @@ function isLaneStructures(value) {
         typeof value["turrets_down"] === "number" &&
         typeof value["is_inhibitor_exposed"] === "boolean");
 }
+function isOpenNexus(value) {
+    return (isRecord(value) &&
+        isOneOf(value["side"], SIDES) &&
+        typeof value["closes_at_game_time_seconds"] === "number");
+}
 function isHowlingAbyssBase(value) {
     return (isRecord(value) &&
         isOneOf(value["side"], SIDES) &&
@@ -186,9 +188,6 @@ export function isPlayerIntel(value) {
         (value["jungle_start_half"] === null || isOneOf(value["jungle_start_half"], MAP_HALVES)) &&
         typeof value["jungle_start_count"] === "number" &&
         typeof value["jungle_start_games"] === "number" &&
-        (value["four_minute_half"] === null || isOneOf(value["four_minute_half"], FOUR_MINUTE_HALVES)) &&
-        typeof value["four_minute_count"] === "number" &&
-        typeof value["four_minute_games"] === "number" &&
         typeof value["champion_pool_size"] === "number" &&
         typeof value["is_main_champion"] === "boolean" &&
         typeof value["is_one_trick"] === "boolean" &&
@@ -286,6 +285,7 @@ export function isPlayerCard(value) {
         isOneOf(value["role_confidence"], ROLE_CONFIDENCES) &&
         typeof value["level"] === "number" &&
         typeof value["is_dead"] === "boolean" &&
+        typeof value["kill_involvement_count"] === "number" &&
         isNumberOrNull(value["respawns_at_game_time_seconds"]) &&
         isNumberOrNull(value["item_gold"]) &&
         isArrayOf(value["finished_item_names"], (name) => typeof name === "string") &&
@@ -411,22 +411,13 @@ export function isObjectiveContest(value) {
         (value["likeliest_contester"] === null || typeof value["likeliest_contester"] === "string") &&
         typeof value["likeliest_chance"] === "number");
 }
-const DEFENSIVE_STATS = new Set(["armor", "magic_resist", "health"]);
-/** Return whether a value is one defensive stat's value as the engine sends it. */
-export function isDefenseValue(value) {
-    return (isRecord(value) &&
-        isOneOf(value["stat"], DEFENSIVE_STATS) &&
-        typeof value["effective_health_per_hundred_gold"] === "number");
-}
 /** Return whether a value is the You panel as the engine sends it. */
 export function isYouPanel(value) {
     return (isRecord(value) &&
-        isArrayOf(value["defenses"], isDefenseValue) &&
         isNumberOrNull(value["enemy_physical_share"]) &&
         typeof value["unspent_gold"] === "number" &&
         isNumberOrNull(value["holding_gold_seconds"]) &&
         isNumberOrNull(value["creep_score_per_minute"]) &&
-        isNumberOrNull(value["usual_creep_score_per_minute"]) &&
         (value["lane_opponent"] === null || isLaneOpponent(value["lane_opponent"])));
 }
 function isLaneOpponent(value) {
@@ -505,6 +496,7 @@ const STATE_FIELD_CHECKS = [
     ["buffs", listOf(isBuffTimer)],
     ["inhibitors", listOf(isInhibitorTimer)],
     ["structures", listOf(isLaneStructures)],
+    ["open_nexuses", listOf(isOpenNexus)],
     ["howling_abyss_bases", listOf(isHowlingAbyssBase)],
     ["players", listOf(isPlayerCard)],
     ["numbers_window", oneOrNull(isNumbersWindow)],

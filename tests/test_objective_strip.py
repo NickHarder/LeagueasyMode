@@ -1,4 +1,3 @@
-import dataclasses
 from typing import Final
 
 import pytest
@@ -16,9 +15,7 @@ from game_payloads import (
     inhibitor_respawning_soon_event,
     voidgrub_kill_event,
 )
-from leagueasymode.engine import compute_overlay_state
 from leagueasymode.game_state import GameSnapshot
-from leagueasymode.inference.callouts import CalloutTracker
 from leagueasymode.inference.objectives import buff_timers, inhibitor_timers, objective_timers
 from leagueasymode.overlay_state import ObjectiveTimer
 
@@ -83,36 +80,6 @@ def test_voidgrubs_are_gone_once_the_third_is_killed(
     assert after_the_last.status == "gone"
     assert after_the_last.spawns_at_game_time_seconds is None
     assert timer_of(snapshot_at(700.0, *kills), "voidgrubs").status == "gone"
-
-
-def test_dead_voidgrubs_are_not_suggested_while_enemies_are_down() -> None:
-    # The first recorded game, at 10:34: two enemies down for 24 seconds, the Voidgrubs dead
-    # since 9:08. Before the feed's event was read this said "Voidgrubs up, ... take it".
-    def suggestions_at_634_seconds(*voidgrub_kills: dict[str, JsonValue]) -> list[str]:
-        players = tuple(
-            dataclasses.replace(seed, is_dead=True, respawn_timer_seconds=24.0)
-            if seed.champion_name in {"Zed", "Lux"}
-            else seed
-            for seed in DEFAULT_PLAYERS
-        )
-        tracker = CalloutTracker()
-        callouts = [
-            callout
-            for game_time_seconds in (633.0, 634.0)
-            for callout in tracker.update(
-                compute_overlay_state(
-                    all_game_data(game_time_seconds, [game_start_event(), *voidgrub_kills], players)
-                )
-            )
-        ]
-        return [callout.text for callout in callouts if callout.kind == "suggestion"]
-
-    kills = [
-        voidgrub_kill_event(index + 1, kill_time, ENEMY_JUNGLER)
-        for index, kill_time in enumerate(RECORDED_VOIDGRUB_KILL_SECONDS[0])
-    ]
-    assert any("Voidgrubs" in text for text in suggestions_at_634_seconds())
-    assert not any("Voidgrubs" in text for text in suggestions_at_634_seconds(*kills))
 
 
 def test_voidgrubs_leave_at_fourteen_forty_five_before_the_herald_comes() -> None:

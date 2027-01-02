@@ -19,6 +19,7 @@ from leagueasymode.inference.objectives import DragonRules
 from leagueasymode.player_intel import GamePlayerRecord, PlayerRecord, recent_games_of
 from leagueasymode.scoring import read_recorded_game
 from leagueasymode.tuning import (
+    EARLIER_DEFAULTS,
     Tuning,
     changed_values,
     load_tuning,
@@ -76,7 +77,6 @@ def test_the_written_file_holds_every_value_and_reads_back_the_same(tmp_path: Pa
     write_tuning(tuning_path, Tuning())
     assert set(json.loads(tuning_path.read_text())) == {
         "callouts",
-        "suggestions",
         "intel",
         "lookups",
         "jungle_path",
@@ -105,6 +105,49 @@ def test_a_whole_file_of_an_earlier_version_changes_nothing_by_itself() -> None:
     assert "gold.unseen_gold_per_second" in tuning_file.passed_over
     assert "gold.leftover_mean_gold" in tuning_file.passed_over
     assert "callouts.shown_seconds" not in tuning_file.passed_over
+
+
+def test_a_file_written_before_the_suggestions_went_keeps_its_edits(tmp_path: Path) -> None:
+    # The version before 2027-01-02 wrote these names too. The file has nothing older, so each
+    # other value in it is the owner's, a default that was once another included.
+    file_content = Tuning().model_dump(mode="json")
+    file_content["suggestions"] = {
+        "shown_seconds": 6.0,
+        "objective_window_seconds": 30.0,
+        "shortest_usable_seconds": 20.0,
+        "jungler_objective_seconds": 60.0,
+        "fresh_buff_seconds": 120.0,
+    }
+    file_content["callouts"] |= {
+        "jungle_four_minutes_from_seconds": 165.0,
+        "jungle_four_minutes_until_seconds": 210.0,
+        "shown_seconds": 12.0,
+    }
+    file_content["you"] |= {
+        "gold_per_armor": 20.0,
+        "gold_per_magic_resist": 18.0,
+        "gold_per_health": 400.0 / 150.0,
+    }
+    earlier_default_place = "positions.moving_share"
+    part_name, value_name = earlier_default_place.split(".")
+    file_content[part_name][value_name] = EARLIER_DEFAULTS[earlier_default_place]
+    tuning_path = tmp_path / "tuning.json"
+    tuning_path.write_text(json.dumps(file_content))
+    tuning, problem = load_tuning(tuning_path)
+    assert problem is None
+    assert changed_values(tuning) == ["callouts.shown_seconds", earlier_default_place]
+
+
+def test_a_retired_part_left_empty_costs_the_file_none_of_its_edits(tmp_path: Path) -> None:
+    # As an owner leaves it who deletes their edits in it and not its braces. Any other unknown
+    # part is a misspelling, empty or not.
+    tuning_path = tmp_path / "tuning.json"
+    tuning_path.write_text('{"suggestions": {}, "callouts": {"shown_seconds": 12}}')
+    tuning, problem = load_tuning(tuning_path)
+    assert problem is None
+    assert changed_values(tuning) == ["callouts.shown_seconds"]
+    tuning_path.write_text('{"sugestions": {}, "callouts": {"shown_seconds": 12}}')
+    assert load_tuning(tuning_path) == (Tuning(), "sugestions: extra_forbidden")
 
 
 def test_what_was_edited_in_a_file_of_an_earlier_version_still_counts(tmp_path: Path) -> None:

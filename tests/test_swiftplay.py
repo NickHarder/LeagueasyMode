@@ -55,7 +55,7 @@ def callout_texts(states: list[OverlayState]) -> list[str]:
     texts: list[str] = []
     for state in states:
         for callout in tracker.update(state):
-            is_about_objectives = callout.kind in {"objective_soon", "inhibitor_open", "suggestion"}
+            is_about_objectives = callout.kind in {"objective_soon", "inhibitor_open"}
             if is_about_objectives and callout.text not in texts:
                 texts.append(callout.text)
     return texts
@@ -78,7 +78,7 @@ def test_swiftplay_shows_no_dragon_or_epic_monster_timer() -> None:
     assert [contest.objective for contest in standard.contests] == ["dragon"]
 
 
-def test_swiftplay_announces_and_suggests_no_objective() -> None:
+def test_swiftplay_announces_no_objective() -> None:
     # The seconds at which the standard rules announced Dragon, Voidgrubs, Herald and Baron.
     announced_seconds = (239.0, 240.5, 419.0, 420.1, 839.0, 840.5, 1139.0, 1140.4)
     assert callout_texts([state_at(seconds) for seconds in announced_seconds]) == []

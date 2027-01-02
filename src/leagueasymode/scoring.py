@@ -108,6 +108,7 @@ from leagueasymode.inference.positions import (
 from leagueasymode.inference.rift_map import RIFT_MAP, RiftMap
 from leagueasymode.inference.roles import assign_roles
 from leagueasymode.inference.sightings import SightingTracker
+from leagueasymode.inference.their_damage import physical_share_of_the_enemy
 from leagueasymode.inference.wards import WardTracker
 from leagueasymode.inference.win_chance import (
     WIN_CHANCE_RULES,
@@ -116,7 +117,6 @@ from leagueasymode.inference.win_chance import (
     win_chance,
     win_features,
 )
-from leagueasymode.inference.you import physical_share_of_the_enemy
 from leagueasymode.jungle_starts import four_minute_side, start_side
 from leagueasymode.kept_feed import FeedTracker
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH, game_id_of
@@ -743,7 +743,8 @@ def score_damage_mix(game: RecordedGame, patch_stats: PatchStats | None) -> Esti
 
     Args:
         game: The recorded game.
-        patch_stats: The patch's stats; None when they cannot be had.
+        patch_stats: The patch's stats, for a champion too new to have an average; None when they
+            cannot be had.
 
     Returns:
         How many percentage points the physical share shown each minute was from the one of the
@@ -762,10 +763,11 @@ def score_damage_mix(game: RecordedGame, patch_stats: PatchStats | None) -> Esti
     ]
     physical_damage = sum(stats.physical_damage_to_champions for stats in enemy_stats)
     damage = physical_damage + sum(stats.magic_damage_to_champions for stats in enemy_stats)
+    item_catalog = _item_catalog_in(game.client_resources)
     shown_shares = [
         share
         for snapshot in game.minute_snapshots
-        if (share := physical_share_of_the_enemy(snapshot, patch_stats)) is not None
+        if (share := physical_share_of_the_enemy(snapshot, item_catalog, patch_stats)) is not None
     ]
     if damage == 0 or not shown_shares:
         return None

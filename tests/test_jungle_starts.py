@@ -9,7 +9,6 @@ from leagueasymode.inference.rift_map import RIFT_MAP
 from leagueasymode.jungle_starts import (
     FourMinuteSides,
     JungleStarts,
-    four_minute_half,
     four_minute_half_weights,
     four_minute_side,
     start_half,
@@ -145,13 +144,6 @@ def test_the_usual_four_minute_side_is_the_one_most_games_were_on() -> None:
     sides = FourMinuteSides(blue_count=1, red_count=0, mid_count=3)
     assert (sides.game_count, sides.usual_side, sides.usual_count) == (4, "mid", 3)
     assert FourMinuteSides(blue_count=2, red_count=2, mid_count=0).usual_side is None
-
-
-def test_a_four_minute_side_is_a_half_of_the_map_by_the_team_played_this_game() -> None:
-    assert four_minute_half("blue", "ORDER") == "top"
-    assert four_minute_half("blue", "CHAOS") == "bot"
-    assert four_minute_half("mid", "CHAOS") == "mid"
-    assert four_minute_half("red", "") is None
 
 
 def test_four_minute_habits_weigh_each_half_of_the_map_with_a_game_added_to_each() -> None:

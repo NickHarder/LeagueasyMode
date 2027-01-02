@@ -35,17 +35,18 @@ function isClaudeTakeAnswer(value) {
         typeof settingsRecord["model"] === "string");
 }
 const DESCRIPTIONS = {
-    show_win_chance: ["Win chance", "Your team's chance to win, and what moves it most, at the top of the enemy strip."],
-    show_fight_chance: ["Fight chance", "The chance your team wins an even fight now, and on the Rift how much of their damage is physical."],
-    show_contests: ["Objective contests", "How long your team takes on a monster that is up, and whether the enemy can come."],
-    show_you_panel: ["You panel", "What to build against their damage, how long you have held your gold, and your CS pace. In ARAM and its Mayhem, whether their damage is mostly physical or magic."],
-    show_minimap: ["Minimap layer", "Where each enemy likely is, the camps down and their control wards, over League's minimap."],
+    show_you_panel: [
+        "You panel",
+        "Whether their damage is mostly physical or magic, how long you have held your gold and, before 10:00, your lane opponent’s usual numbers.",
+    ],
     show_enemy_estimates: [
         "Enemy estimates",
-        "Each enemy's unspent gold, next item, last trip to base and likely place; the camps down and their wards.",
+        "Each player’s gold, an enemy’s next item and next big level, and where their jungler just was.",
     ],
-    show_callouts: ["Callouts", "Short notices when something asks for action, such as a numbers advantage or an objective soon."],
-    show_suggestions: ["Suggestions", "Callouts that name an action, such as “take it”."],
+    show_callouts: [
+        "Callouts",
+        "Short notices: a spell you marked is back, and on the Rift where their jungler usually starts and goes. In ARAM and the other modes, an inhibitor open too.",
+    ],
     show_moments: [
         "Moments about friends",
         "A line for chat when a friend's game hands over ammo, such as a second death to their lane opponent. Never on screen; ⌃⌥C copies the newest.",
@@ -54,32 +55,49 @@ const DESCRIPTIONS = {
         "Team calls",
         "Calm calls for the whole team, such as staying alive and warding before a dragon, to paste in team chat. Never on screen; ⌃⌥C copies the newest.",
     ],
-    speak_callouts: ["Speak callouts", "Each new callout read aloud in macOS’s voice, as it shows. Off unless turned on."],
-    detailed_enemy_rows: [
-        "Detailed enemy rows",
-        "Every line on each enemy’s row that there is room for above League’s minimap: rank and record all game, health, armor and magic resist, unspent gold, next item and likely place. In a small window the last-seen and next-item lines are left out first. In ARAM and its Mayhem, health, armor and magic resist, and next item. Off: only what may change a decision now.",
-    ],
-    minimap_roamers_only: [
-        "Minimap: jungler and roamers only",
-        "Marks only the enemy jungler, and laners likely away from their lane, on the minimap layer; a laner holding their wave is left off. Off unless turned on.",
-    ],
-    details_on_hold: [
-        "Details only while Tab or ⌥ is held",
-        "At a glance, one short line an enemy and the newest two callouts; holding Tab or ⌥ Option shows the rest: win and fight chances, gold, the You panel, each enemy’s second line and the spell buttons. In ARAM and its Mayhem an enemy’s line waits for the key too, unless a spell you marked on them is running. Off: always shown.",
-    ],
-    show_experimental_estimates: [
-        "Show experimental estimates",
-        "The win chance, each enemy’s likely place and the jungler’s likely path. Off until each beats chance on 20 or more recorded Rift games: on the five so far, the win chance beat a coin flip in four, and the likely place was right four times in ten.",
-    ],
-    show_ultimate_count: [
-        "Count the ultimates learned",
-        "Beside each team’s name in the overview you hold Tab or ⌥ for, how many of its players have learned their ultimate, going by their level: 6 for most champions. Not how many are ready: the game does not show anyone’s cooldowns. Off unless turned on.",
+    speak_callouts: [
+        "Speak callouts",
+        "Each new callout read aloud in macOS’s voice, with a few that are not on screen: an objective soon, a numbers advantage once the fight is over and, on the Rift, an inhibitor open. Off unless turned on.",
     ],
     click_to_mark: [
         "Click to mark spells",
         "Buttons on each enemy’s row that start their Flash, other summoner spell or ultimate timer in one click, beside the ⌃⌥ shortcuts. The overlay takes the clicks on those buttons only. Off unless turned on.",
     ],
+    detailed_enemy_rows: [
+        "Detailed enemy rows",
+        "Every line on each enemy’s row that there is room for above League’s minimap: rank and record all game, health, armor and magic resist, unspent gold and next item. In ARAM and its Mayhem, health, armor and magic resist, and next item. Off: only what may change a decision now.",
+    ],
+    details_on_hold: [
+        "Details only while Tab or ⌥ is held",
+        "At a glance, only what matters now: a monster around its spawn, who is alive, what stands open, and the spells you marked. Holding Tab or ⌥ Option shows the rest: gold, the You panel, every enemy’s row and the spell buttons. Off: always shown.",
+    ],
+    show_ultimate_count: [
+        "Count the ultimates learned",
+        "Beside each team’s name in the overview you hold Tab or ⌥ for, how many of its players have learned their ultimate, going by their level: 6 for most champions. Not how many are ready: the game does not show anyone’s cooldowns. Off unless turned on.",
+    ],
+    show_experimental_estimates: [
+        "Show experimental estimates",
+        "Guesses that have yet to do better than chance on 20 or more recorded games: the win chance, a fight’s chance, objective contests and the minimap layer, each with its own switch once this is on; and the camps down, the enemy’s wards, where each enemy likely is, their jungler’s path, trips to base and a laner gone missing.",
+    ],
+    show_win_chance: ["Win chance", "Your team's chance to win, and what moves it most, at the top of the enemy strip."],
+    show_fight_chance: ["Fight chance", "The chance your team wins a fight between everyone alive now."],
+    show_contests: ["Objective contests", "How long your team takes on a monster that is up, and whether the enemy can come."],
+    show_minimap: ["Minimap layer", "Where each enemy likely is, the camps down and their control wards, over League's minimap."],
+    minimap_roamers_only: [
+        "Minimap: jungler and roamers only",
+        "Marks only the enemy jungler, and laners likely away from their lane, on the minimap layer; a laner holding their wave is left off. Off unless turned on.",
+    ],
 };
+// The switches of what shows only with the experimental estimates on. Without them each would draw
+// nothing, so they are left out until then; what each was set to is kept. On the Rift the enemy
+// strip stays above League's minimap as before, unless the minimap layer was turned off.
+const EXPERIMENTAL_NAMES = new Set([
+    "show_win_chance",
+    "show_fight_chance",
+    "show_contests",
+    "show_minimap",
+    "minimap_roamers_only",
+]);
 function htmlElement(name, className, text) {
     const element = document.createElement(name);
     if (className !== "") {
@@ -441,6 +459,12 @@ export function renderSettings(root, preferences, friendRiotIds = [], claudeTake
     const form = htmlElement("form", "settings-form");
     const status = htmlElement("p", "settings-status");
     status.setAttribute("role", "status");
+    const experimentalRows = [];
+    const showExperimentalRows = (isOn) => {
+        for (const row of experimentalRows) {
+            row.hidden = !isOn;
+        }
+    };
     for (const name of PREFERENCE_NAMES) {
         const [title, description] = DESCRIPTIONS[name];
         const label = htmlElement("label", "settings-row");
@@ -449,6 +473,9 @@ export function renderSettings(root, preferences, friendRiotIds = [], claudeTake
         input.name = name;
         input.checked = preferences[name];
         input.addEventListener("change", () => {
+            if (name === "show_experimental_estimates") {
+                showExperimentalRows(input.checked);
+            }
             void save(form, status);
         });
         // The switch is named by its title alone; its description is read after it.
@@ -462,7 +489,11 @@ export function renderSettings(root, preferences, friendRiotIds = [], claudeTake
         text.append(titleElement, descriptionElement);
         label.append(input, text);
         form.append(label);
+        if (EXPERIMENTAL_NAMES.has(name)) {
+            experimentalRows.push(label);
+        }
     }
+    showExperimentalRows(preferences.show_experimental_estimates);
     root.replaceChildren(htmlElement("h1", "summary-result", "What the overlay shows"), htmlElement("p", "summary-detail", "Each change shows at once, and is kept for the next game."), form, status, ...(layout === null ? [] : [layoutElement(layout)]), friendsElement(friendRiotIds), ...(claudeTake === null ? [] : [claudeTakeElement(claudeTake)]));
 }
 async function start() {

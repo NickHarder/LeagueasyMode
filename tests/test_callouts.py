@@ -1,3 +1,5 @@
+import pytest
+
 from leagueasymode.inference.callouts import CALLOUT_RULES, CalloutRules, CalloutTracker
 from leagueasymode.overlay_state import (
     CooldownTimer,
@@ -276,7 +278,12 @@ def test_an_unsure_estimate_of_a_power_level_is_not_called_out() -> None:
 
 
 def enemy_jungler(
-    start_count: int, start_games: int, role: str = "JUNGLE", four_minute_count: int = 0
+    start_count: int,
+    start_games: int,
+    role: str = "JUNGLE",
+    *,
+    is_dead: bool = False,
+    kill_involvement_count: int = 0,
 ) -> PlayerCard:
     return PlayerCard(
         champion_name="Vi",
@@ -285,7 +292,8 @@ def enemy_jungler(
         role=role,
         role_confidence="likely",
         level=1,
-        is_dead=False,
+        is_dead=is_dead,
+        kill_involvement_count=kill_involvement_count,
         respawns_at_game_time_seconds=None,
         intel=PlayerIntel(
             ranked=None,
@@ -300,9 +308,6 @@ def enemy_jungler(
             jungle_start_half="top",
             jungle_start_count=start_count,
             jungle_start_games=start_games,
-            four_minute_half="bot" if four_minute_count else None,
-            four_minute_count=four_minute_count,
-            four_minute_games=start_games if four_minute_count else 0,
         ),
     )
 
@@ -327,22 +332,36 @@ def test_a_jungler_with_no_clear_habit_or_another_role_is_not_called_out() -> No
     assert CalloutTracker().update(state_at(20.0, [enemy_jungler(3, 4, role="TOP")])) == []
 
 
-def test_where_the_enemy_jungler_usually_is_at_four_minutes_is_called_out_before_it() -> None:
+def test_where_the_enemy_jungler_often_goes_second_is_called_out_at_two_thirty() -> None:
+    # In place of where they usually are at 4:00, which was right for 11 of 33 recorded junglers:
+    # this was right for 26 of 32.
     tracker = CalloutTracker()
-    assert tracker.update(state_at(150.0, [enemy_jungler(3, 4, four_minute_count=3)])) == []
-    soon = tracker.update(state_at(170.0, [enemy_jungler(3, 4, four_minute_count=3)]))
-    assert [(callout.kind, callout.text) for callout in soon] == [
-        ("jungle_four_minutes", "Vi is usually bot side at 4:00 (3 of 4)")
+    assert tracker.update(state_at(149.0, [enemy_jungler(4, 5)])) == []
+    first = tracker.update(state_at(150.0, [enemy_jungler(4, 5)]))
+    assert [(callout.kind, callout.text) for callout in first] == [
+        ("jungle_second_side", "Vi usually starts top (4 of 5): often bot side 3:00 to 3:45")
     ]
+    again = tracker.update(state_at(151.0, [enemy_jungler(4, 5)]))
+    assert [callout.callout_id for callout in again] == [first[0].callout_id]
 
 
-def test_a_four_minute_habit_is_not_called_out_late_or_when_unclear() -> None:
-    assert (
-        CalloutTracker().update(state_at(215.0, [enemy_jungler(3, 4, four_minute_count=3)])) == []
-    )
-    assert (
-        CalloutTracker().update(state_at(170.0, [enemy_jungler(3, 5, four_minute_count=3)])) == []
-    )
+@pytest.mark.parametrize(
+    ("game_time_seconds", "jungler"),
+    [
+        (181.0, enemy_jungler(4, 5)),
+        # Three of five is no habit, and one game is none either.
+        (160.0, enemy_jungler(3, 5)),
+        (160.0, enemy_jungler(1, 1)),
+        (160.0, enemy_jungler(4, 5, role="TOP")),
+        # In a kill already, or dead: this clear is not their usual one.
+        (160.0, enemy_jungler(4, 5, kill_involvement_count=1)),
+        (160.0, enemy_jungler(4, 5, is_dead=True)),
+    ],
+)
+def test_a_second_side_is_not_called_out_late_or_when_unsure(
+    game_time_seconds: float, jungler: PlayerCard
+) -> None:
+    assert CalloutTracker().update(state_at(game_time_seconds, [jungler])) == []
 
 
 def enemy_one_trick(champion_game_count: int, recent_game_count: int) -> PlayerCard:

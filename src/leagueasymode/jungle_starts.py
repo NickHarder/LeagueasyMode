@@ -10,7 +10,9 @@ done two or three camps, and are often on the way to their other side.
 At the frame nearest 4:00 a first clear is done, and the jungler is ganking, at the scuttle crab,
 or back in their jungle: that side is the half of the whole map they are on, named for the buff of
 theirs in it, or mid. Counted over a jungler's recent games, both are how a player usually plays
-the first minutes: scouting facts the overlay shows before they happen.
+the first minutes. The overlay says where they start before it happens, and where that start leads
+next (`inference/callouts.py`); where they are at 4:00 only weighs their likely place, for as a
+callout it was right for 11 of 33 recorded junglers.
 """
 
 from dataclasses import dataclass
@@ -149,19 +151,6 @@ def four_minute_side(
     if half is None or half == "mid":
         return half
     return "blue" if start_half("blue", team) == half else "red"
-
-
-def four_minute_half(side: FourMinuteSide, team: str) -> MapHalf | Literal["mid"] | None:
-    """Return the half of the map a four-minute side is for the team a jungler plays this game.
-
-    Args:
-        side: The side: one of their buffs' halves, or mid.
-        team: The jungler's team this game, "ORDER" or "CHAOS".
-
-    Returns:
-        "top", "bot" or "mid"; None for a buff's side when the team is not known.
-    """
-    return "mid" if side == "mid" else start_half(side, team)
 
 
 def four_minute_half_weights(

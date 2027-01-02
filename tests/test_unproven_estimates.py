@@ -28,6 +28,7 @@ from leagueasymode.overlay_state import (
     WardEstimate,
 )
 from local_servers import serve
+from pushed_states import worst_case_state
 
 LIKELY_BOT: Final = PositionEstimate(
     regions=[
@@ -80,6 +81,20 @@ def test_the_win_chance_likely_places_and_jungle_paths_are_left_out() -> None:
     assert [card.champion_name for card in hidden.players] == [
         card.champion_name for card in state.players
     ]
+
+
+def test_the_fights_chance_contests_camps_and_trips_to_base_are_left_out() -> None:
+    # Hidden since 2027-01-02. The page draws whatever of them it is sent, so this alone hides them.
+    state = worst_case_state()
+    assert state.fight is not None
+    assert state.contests
+    assert state.camp_timers
+    assert any(card.last_back is not None for card in state.players)
+    hidden = without_unproven_estimates(state)
+    assert hidden.fight is None
+    assert hidden.contests == []
+    assert hidden.camp_timers == []
+    assert all(card.last_back is None for card in hidden.players)
 
 
 def test_control_wards_placed_at_a_likely_place_are_left_out_too() -> None:

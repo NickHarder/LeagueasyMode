@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check, how it opens at login or with League's client, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-02T05:13:14Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T19:08:25Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -104,11 +104,13 @@ becomes key, so League keeps the keyboard, and the page's view takes the first c
 that is not key. In edit mode the strip has no buttons, as a press there drags it.
 Quitting the app asks the engine to stop; the engine closes the game it is recording first.
 
-**Details on a key:** at a glance the overlay shows the timers, the newest two callouts that ask for
-an action now (objective soon, numbers window, a laner missing, the jungler's start and place at
-4:00, an inhibitor open, a marked spell back, a suggestion; only these are spoken) and one short
-line an enemy, off the Rift only while a spell marked on them runs (the owner: "if it is goign to
-take my eyes off fights, it needs to be wort while info"); while Tab or Option is held, and only then, it shows the rest, the other callouts included,
+**Details on a key:** at a glance the overlay shows what is about to matter: a monster around its
+spawn, who is alive beside a lead, what of a base stands open, a buff or an inhibitor's time, the
+newest two callouts worth a look (on the Rift a marked spell back and where their jungler goes in
+the first minutes), and an enemy only while a spell marked on them runs (the owner: "if it is goign to
+take my eyes off fights, it needs to be wort while info", and "remove noise add signal"). With
+"Speak callouts" on it also speaks an objective soon, a numbers window and an inhibitor open, which
+the strip at the top says on screen. While Tab or Option is held, and only then, it shows the rest, the other callouts included,
 the spell buttons of "Click to mark spells" included, so at a glance the overlay takes no click at
 all (the owner, 2026-10-29: "thers still too much visual clutter and it messes with my mouse. maybe
 extra details onyl show if i hit tab"). The panel looks 20 times a second whether either key is down
@@ -118,8 +120,8 @@ League's scoreboard as well. Whether macOS lets an app read Tab's state without 
 permission is to be seen on the Mac; Option needs none. "Details only while Tab or ⌥ is held" in
 Settings, on by default, turns this off.[^details-key] Holding the key also shows the Tab overview
 at the left edge of the window, clear of League's own scoreboard, augments and shop in the middle:
-your team above the enemy's: on the Rift each player's rank, recent record, games and win rate on
-their champion, tags and item gold, and each lane's item-gold lead beside your laner; elsewhere how
+your team above the enemy's: on the Rift each player's rank, recent record, games on their champion,
+whether they are off-role and their estimated gold, and each lane's lead in it beside your laner; elsewhere how
 many of their last games in this mode each player won (the owner,
 with Mobalytics' "Player Overview" in mind: "When tabbed we can show the detailed stats"); it is a
 fifth movable widget. Callouts that reach into its rows wrap where the room beside it is too narrow
@@ -216,7 +218,7 @@ as borderless can, the overlay goes one level above it, and the status page says
 League's window"); a large League window above layer 0 counts as the game, a small one does not (the
 owner, 2026-10-29, in borderless: the overlay was "behind the game almost"). "How to use…" opens the
 shortcuts, in Mac and Windows-keyboard names (⌃⌥⌘L is Ctrl + Alt + Windows + L), what each widget
-and minimap mark means, the menu, and what to do when the mouse or keyboard acts up; the app opens
+means, the menu, and what to do when the mouse or keyboard acts up; the app opens
 it by itself once, the first time the engine is up. "Last game…" opens the post-game window,
 "Settings…" the settings page and "Status…" what the engine sees, in the default browser, normal
 windows rather than the click-through overlay: the engine's pages `how-to-use.html`, `summary.html`,

@@ -151,7 +151,6 @@ def test_history_gives_each_game_newest_first_with_its_champion_position_and_res
         champion_id=ZED_ID,
         position="MIDDLE",
         is_win=True,
-        duration_seconds=1800,
         game_id=ZED_FIRST_GAME_ID,
         team_id=100,
         participant_id=3,
@@ -428,27 +427,6 @@ async def test_a_junglers_usual_start_is_read_from_their_past_games() -> None:
     assert records[("CHAOS", "zed")].record.jungle_starts is None
     # Her four jungle games are among her newest five, each read once.
     assert len(vi_timeline_requests(requested_paths)) == 5
-
-
-def test_the_intel_says_where_a_jungler_usually_is_at_four_minutes() -> None:
-    record = PlayerRecord(
-        ranked=None,
-        recent_games=(RecentGame(VI_ID, "JUNGLE", is_win=True),),
-        four_minute_sides=FourMinuteSides(blue_count=3, red_count=0, mid_count=1),
-    )
-    intel = player_intel(record, VI_ID, "JUNGLE", team="CHAOS")
-    assert (intel.four_minute_half, intel.four_minute_count, intel.four_minute_games) == (
-        "bot",
-        3,
-        4,
-    )
-    assert player_intel(record, VI_ID, "JUNGLE").four_minute_half is None
-    assert (
-        player_intel(
-            dataclasses.replace(record, four_minute_sides=None), VI_ID, "JUNGLE", team="CHAOS"
-        ).four_minute_half
-        is None
-    )
 
 
 async def test_where_a_jungler_usually_is_at_four_minutes_is_read_from_the_same_games() -> None:
@@ -892,12 +870,11 @@ def test_off_the_rift_no_card_says_what_a_player_does_in_a_jungle_or_a_lane() ->
         return intel, [callout.text for callout in callouts]
 
     on_the_rift, rift_callouts = vi_on(11)
-    assert (on_the_rift.jungle_start_side, on_the_rift.four_minute_half) == ("red", "bot")
+    assert on_the_rift.jungle_start_side == "red"
     assert on_the_rift.ten_minute_creep_score == 78.0
     assert rift_callouts == ["Vi usually starts red, top side (3 of 3)"]
     in_aram, aram_callouts = vi_on(12)
-    assert (in_aram.jungle_start_side, in_aram.four_minute_half) == (None, None)
-    assert (in_aram.jungle_start_games, in_aram.four_minute_games) == (0, 0)
+    assert (in_aram.jungle_start_side, in_aram.jungle_start_games) == (None, 0)
     assert (in_aram.ten_minute_creep_score, in_aram.ten_minute_gold) == (None, None)
     assert in_aram.is_off_role is False
     assert aram_callouts == []

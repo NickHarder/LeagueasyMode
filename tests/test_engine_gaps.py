@@ -112,7 +112,7 @@ async def test_one_unanswered_poll_does_not_end_the_game() -> None:
     )
     assert await new_callout_texts(engine, 1) == ["Dragon in 1:00"]
     assert engine.mark_cooldown(ZED_SLOT, "flash") is not None
-    assert await new_callout_texts(engine, 1) == ["Zed has no Flash for 4:59: punish it"]
+    assert await new_callout_texts(engine, 1) == []
     assert await new_callout_texts(engine, 1) == []
     assert is_game_running(engine)
     assert engine.current_state.game_time_seconds == 241.0
@@ -159,7 +159,7 @@ async def test_a_game_that_comes_back_after_a_long_silence_keeps_its_marks_and_c
     assert await new_callout_texts(engine, 1) == ["Herald in 1:00"]
     await engine._take_one_answer()
     assert engine.mark_cooldown(ZED_SLOT, "flash") is not None
-    assert await new_callout_texts(engine, 1) == ["Zed has no Flash for 5:00: punish it"]
+    assert await new_callout_texts(engine, 1) == []
     assert await new_callout_texts(engine, len(silence)) == []
     assert not is_game_running(engine)
     assert await new_callout_texts(engine, 1) == []
@@ -342,7 +342,7 @@ async def test_a_champion_in_another_form_for_a_while_is_no_new_game() -> None:
         records = engine._player_records
         assert await new_callout_texts(engine, 1) == ["Dragon in 1:00"]
         assert engine.mark_cooldown(ZED_SLOT, "flash") is not None
-        assert await new_callout_texts(engine, 1) == ["Zed has no Flash for 4:59: punish it"]
+        assert await new_callout_texts(engine, 1) == []
         while game.answers:
             # Nothing is called out a second time, in the other form or back in their own.
             assert await new_callout_texts(engine, 1) == []

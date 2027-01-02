@@ -36,9 +36,9 @@
       <header class="summary-header">
         <h1>How to use LeagueasyMode</h1>
         <p class="summary-detail">
-          A layer over League that shows what the scoreboard hides: timers, each enemy's likely
-          gold, items, level and place, and how a fight would likely go. It reads only League's own
-          local data on this Mac; it never reads the screen.
+          A layer over League that says what matters now and little else: what is about to spawn, who
+          is alive and for how long, which spells are down, and, while you hold Tab, who is ahead.
+          It reads only League's own local data on this Mac; it never reads the screen.
         </p>
       </header>
 
@@ -74,9 +74,9 @@
             <tr>
               <td>Hold <kbd>Tab</kbd> or <kbd>⌥</kbd></td>
               <td>Hold <kbd>Tab</kbd> or <kbd>Alt</kbd></td>
-              <td>Shows the details while held: win and fight chances, gold, the You panel, each
-                enemy's second line, every callout and the spell buttons; in ARAM and its Mayhem,
-                the enemies' rows with their numbers. The key still goes to League, so Tab shows
+              <td>Shows the details while held: both teams' players, the gold lead, what kind of
+                damage the enemies deal, a row for each enemy and the spell buttons; in ARAM and its
+                Mayhem, the enemies' numbers. The key still goes to League, so Tab shows
                 its scoreboard too.</td>
             </tr>
             <tr>
@@ -142,56 +142,63 @@
       <section class="summary-section">
         <h2>What the overlay shows</h2>
         <p class="summary-detail">
-          A number with <strong>~</strong> or a percentage is an estimate, worked out from what
-          League shows; the rest is League's own. Each can be turned off in Settings.
+          On Summoner's Rift, most of the time next to nothing: a few words when something is about to
+          matter. A number with <strong>~</strong>, <strong>±</strong> or a percentage is an
+          estimate, worked out from what League shows; the rest is League's own.
         </p>
         <ul>
-          <li><strong>Dragon</strong>: when the next dragon spawns, each team's dragons, and the
-            rift's element.</li>
-          <li><strong>Objective strip</strong>: Baron, Herald, grubs and their buffs, inhibitors
-            coming back, turrets down per lane, and whether a team can likely contest an
-            objective.</li>
-          <li><strong>At a glance</strong>, with <strong>Details only while Tab or ⌥ is
-            held</strong> on (the default): the timers, the newest two callouts that ask for
-            something now (an objective soon, a numbers window, a laner missing, the
-            jungler's start, an inhibitor open, a marked spell back, a suggestion) and one short
-            line per enemy (role, name, R, level, respawn, the cooldowns you marked). Hold Tab or ⌥
-            for everything below, the other callouts included; being dead does not show it, so the
-            augments and the shop stay clear. Turn the setting off to always see it.</li>
-          <li><strong>Tab overview</strong>, only while you hold Tab or ⌥: at the left edge, clear of
-            League's own scoreboard in the middle, your team above the enemy's, each player's rank,
-            recent record, games and win rate on their champion, tags (one-trick, main, off-role, a
-            streak) and item gold, and on the Rift each lane's item-gold lead beside your laner.
-            With <strong>Count the ultimates
-            learned</strong> on, each team's name says how many of its players have learned theirs
-            by their level, not how many are ready. Move it like any widget.</li>
-          <li><strong>Enemy strip</strong>, a line per enemy: role, their ultimate's rank beside
-            their name ("R2", or "no R" before level 6), level, items' gold, respawn and the
-            cooldowns you marked. A second line shows only when it may change what you do: rank
-            and record in the first 3 minutes, their next item when they can likely buy it, where
-            the jungler or a roaming laner likely is, when they reach 6, 11 or 16, a trip to base.
-            <strong>Detailed enemy rows</strong> in Settings shows every line all game, health,
-            armor, magic resist and unspent gold included, as far as there is room between League's
-            kill feed and its minimap: in a small window some are left out, where each enemy was
-            last seen and their next item first.</li>
-          <li><strong>Fight</strong>: your team's chance to win a fight now, and how much of their
-            damage is physical. The <strong>win chance</strong>, each enemy's likely place and the
-            jungler's likely path are off unless you turn on <strong>Show experimental
-            estimates</strong> in Settings: each has yet to beat chance on 20 recorded Rift
-            games.</li>
-          <li><strong>You</strong>: what to buy next and your pace against your lane opponent.</li>
-          <li><strong>Callouts</strong>: short notes when something changes, such as a numbers
-            advantage or an objective soon. A level 6 or an item shows on the enemy's row, not as a
-            callout; moments about friends and team calls are never on screen, only copied with
-            ⌃⌥C. In a fight, news that can wait does, and the
-            fight is called out once when it is over ("3 enemies down for 0:26"), not at each
-            death. They can be spoken (Settings).</li>
-          <li><strong>Minimap layer</strong> (with <strong>Minimap: jungler and roamers only</strong>
-            in Settings, only the jungler and laners likely away from their lane), over League's
-            minimap: the camps down with their respawn, and the enemy's likely control wards; with
-            <strong>Show experimental estimates</strong> on, also a circle, with the first letters
-            of the champion's name, where each unseen enemy likely is (larger and darker when
-            likelier; none for an enemy your team sees).</li>
+          <li><strong>Dragon up</strong>, or its time, from a minute before it spawns until it is
+            taken. <strong>Baron</strong>, the Herald and the grubs show from a minute before until a
+            minute after.</li>
+          <li><strong>Zyra back 0:23</strong> beside the Dragon: their jungler is dead, and more of
+            your team is alive than of theirs.</li>
+          <li><strong>Alive 5 v 3 even in 0:35</strong>: your team is two players or more ahead, and
+            in 35 seconds it is not ahead any more. It shows from 14:00 on.</li>
+          <li><strong>bot inhib open</strong> beside it: that inhibitor can be hit, or the nexus when
+            it says <strong>nexus open</strong>. Then the box shows before 14:00 too.</li>
+          <li><strong>Enemy nexus open 2:41</strong>, or yours: both of its turrets and an inhibitor
+            are down, and in that time the first turret is back, or the inhibitor when that is
+            sooner.</li>
+          <li><strong>Viego usually starts bot (4 of 5): often top side 3:00 to 3:45</strong>, at
+            2:30: where their jungler usually goes, from their last games. Before 1:30 it says where
+            they usually start.</li>
+          <li><strong>The times of a Baron or Elder buff</strong>, and of an inhibitor coming
+            back.</li>
+          <li><strong>An enemy's row</strong>, at the right, only while a spell you marked on them
+            is running: their role, their name, and the spell's picture beside the time left (an
+            ultimate is an R).</li>
+          <li><strong>While you hold Tab or ⌥</strong> (all but the first of these stay up with
+            <strong>Details only while Tab or ⌥ is held</strong> off in Settings):
+            <ul>
+              <li>At the left edge, both teams: each player's rank, their last 20 games, how many of
+                those were on their champion, whether they are off-role, and their gold. Beside your
+                team, each lane's lead. With <strong>Count the ultimates learned</strong> on, each
+                team's name says how many of its players have learned theirs, not how many are
+                ready.</li>
+              <li><strong>Gold −5.6k ±1.0k</strong>: how far your team is ahead or behind. League
+                doesn't say what the others earned, so their gold is an estimate; the second number
+                is how far off it may be.</li>
+              <li><strong>71% of their damage is magic</strong>: what the enemy champions usually
+                deal, the ones further along counted more. It says <strong>half physical, half
+                magic</strong> when neither is clearly more.</li>
+              <li><strong>1.7k held 0:48</strong>: how long you have had gold to spend.</li>
+              <li>A row for each enemy: role, name, their ultimate's rank (<strong>R2</strong>, or
+                <strong>no R</strong> before level 6), level and when they are back. Under it, only
+                when it may matter: rank and record in the first 3 minutes, the next item when they
+                can likely buy it, a level 6, 11 or 16 close by, and where their jungler was just
+                seen taking a monster or a turret.</li>
+              <li>When the next dragon spawns, each team's dragons and the rift's element.</li>
+            </ul></li>
+          <li><strong>More, if you want it</strong>, in Settings: <strong>Detailed enemy
+            rows</strong> shows every line of each enemy's row all game, health, armor, magic resist
+            and unspent gold included, as far as there is room. <strong>Show experimental
+            estimates</strong> adds what has yet to beat chance on recorded games: your chance to win
+            the game or a fight, whether they can contest a monster, camp times and likely places on
+            the minimap.</li>
+          <li><strong>Spoken</strong>, with <strong>Speak callouts</strong> on in Settings: an
+            objective soon, a numbers advantage once the fight is over, an open inhibitor, a marked
+            spell that is back, and where their jungler goes. Moments about friends and team calls
+            are never on screen, only copied with ⌃⌥C.</li>
         </ul>
       </section>
 
@@ -222,14 +229,13 @@
             is running: their number, their name, and the spell's picture beside the time left (an
             ultimate is an R).</li>
           <li><strong>While you hold Tab or ⌥</strong>: every enemy with the number that marks them
-            and when they are back, your team's chance in a fight now, how much of their damage is
+            and when they are back, how much of their damage is
             physical or magic, and at the left edge how many of their last games in this mode each
             player won ("12 of 21"; blank when the app knows of none).</li>
         </ul>
         <p class="summary-detail">
           No one has a role there, and the Rift's dragon, objectives, jungle and minimap layer
-          hide, and so do ranks, item gold, and the estimates of unspent gold, levels, trips to
-          base and the win chance.
+          hide, and so do ranks and every estimate of gold.
         </p>
       </section>
 
