@@ -35,6 +35,7 @@ function isTrendRow(value) {
         typeof value["has_won"] === "boolean" &&
         typeof value["duration_seconds"] === "number" &&
         isNumberOrNull(value["outnumbered_deaths"]) &&
+        isNumberOrNull(value["overstays"]) &&
         hasTrendNumbers(value));
 }
 function isTrendGroup(value) {

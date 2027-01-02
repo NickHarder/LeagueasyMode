@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-02T00:32:28Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T15:15:35Z }
 ---
 
 # Users, moments and use cases
@@ -342,16 +342,17 @@ is scored from the post-game timeline, so it has no value until the owner's game
 
 - **Moment:** M-07.
 - **Questions:** the game minute by minute; what swung it; off the Rift, how long you were dead and
-  which deaths came while you were outnumbered, against your games before; a line to roast a friend.
+  which deaths came while you were outnumbered, what your team's big leads took and when you stayed
+  too long, each against your games before; a line to roast a friend.
 - **Data and where it lives:** the recording and the client's post-game timeline.
 - **Required latency:** the window ready when the post-game screen is.
 - **What a wrong answer costs:** a wrong lesson; the player's.
 - **Why this and not the alternative:** the client's post-game screen gives totals, not the
   turning points.
-- **Refusal behaviors:** nothing about a player outside the game; no deaths told when not all were
-  followed; no "usual for you" from fewer than three games.
+- **Refusal behaviors:** nothing about a player outside the game; no deaths and no leads told when
+  not all deaths were followed; no "usual for you" from fewer than three games.
 - **Several turns or chained tools:** no.
-- **Guarded today by:** `tests/test_game_summary.py`, `tests/test_deaths.py`, the summary page's
+- **Guarded today by:** `tests/test_game_summary.py`, `tests/test_deaths.py`, `tests/test_big_leads.py`, the summary page's
   browser tests, the roast tests.
 - **Metric:** [DR-01](metrics/DR-01.md), games scored: no game recorded and sent, no game to tell.
 
@@ -371,7 +372,7 @@ is scored from the post-game timeline, so it has no value until the owner's game
   map, where no game has confirmed their respawn time), no team call about objectives or a
   reset, no estimate tuned on the Rift.
 - **Several turns or chained tools:** no.
-- **Guarded today by:** `tests/test_other_maps.py`, `tests/test_off_rift_page.py`,
+- **Guarded today by:** `tests/test_other_maps.py`, `tests/test_off_rift_page.py`, `tests/test_big_lead_page.py`,
   `tests/test_roast_team_calls.py`.
 - **Metric:** [NS-01](metrics/NS-01.md) counts its games; the drivers are Rift-only.
 

@@ -13,6 +13,16 @@
       ],
       "type": "string"
     },
+    "NextBuilding": {
+      "enum": [
+        "outer_turret",
+        "inhibitor_turret",
+        "inhibitor",
+        "nexus_turret",
+        "nexus"
+      ],
+      "type": "string"
+    },
     "SummaryDeath": {
       "additionalProperties": false,
       "description": "One of your deaths, off the Rift (`inference/deaths.py`).",
@@ -60,6 +70,67 @@
       "title": "SummaryDeath",
       "type": "object"
     },
+    "SummaryLead": {
+      "additionalProperties": false,
+      "description": "One big lead of your team, on the Howling Abyss (`inference/big_leads.py`).",
+      "properties": {
+        "opened_at_seconds": {
+          "title": "Opened At Seconds",
+          "type": "number"
+        },
+        "ally_count": {
+          "title": "Ally Count",
+          "type": "integer"
+        },
+        "enemy_count": {
+          "title": "Enemy Count",
+          "type": "integer"
+        },
+        "buildings": {
+          "items": {
+            "$ref": "#/$defs/NextBuilding"
+          },
+          "title": "Buildings",
+          "type": "array"
+        },
+        "last_fell_at_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Last Fell At Seconds"
+        },
+        "is_game_won": {
+          "title": "Is Game Won",
+          "type": "boolean"
+        },
+        "overstay": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SummaryOverstay"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "opened_at_seconds",
+        "ally_count",
+        "enemy_count",
+        "buildings",
+        "last_fell_at_seconds",
+        "is_game_won",
+        "overstay"
+      ],
+      "title": "SummaryLead",
+      "type": "object"
+    },
     "SummaryMoment": {
       "additionalProperties": false,
       "description": "One moment of the feed, from your side.",
@@ -91,6 +162,49 @@
         "text"
       ],
       "title": "SummaryMoment",
+      "type": "object"
+    },
+    "SummaryOverstay": {
+      "additionalProperties": false,
+      "description": "What it cost to stay after a big lead until they were back (`inference/big_leads.py`).",
+      "properties": {
+        "began_at_seconds": {
+          "title": "Began At Seconds",
+          "type": "number"
+        },
+        "ally_count": {
+          "title": "Ally Count",
+          "type": "integer"
+        },
+        "enemy_count": {
+          "title": "Enemy Count",
+          "type": "integer"
+        },
+        "dead_count": {
+          "title": "Dead Count",
+          "type": "integer"
+        },
+        "last_death_at_seconds": {
+          "title": "Last Death At Seconds",
+          "type": "number"
+        },
+        "buildings_lost": {
+          "items": {
+            "$ref": "#/$defs/NextBuilding"
+          },
+          "title": "Buildings Lost",
+          "type": "array"
+        }
+      },
+      "required": [
+        "began_at_seconds",
+        "ally_count",
+        "enemy_count",
+        "dead_count",
+        "last_death_at_seconds",
+        "buildings_lost"
+      ],
+      "title": "SummaryOverstay",
       "type": "object"
     },
     "SummaryPoint": {
@@ -263,6 +377,21 @@
       ],
       "default": null,
       "title": "Deaths"
+    },
+    "big_leads": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/SummaryLead"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Big Leads"
     },
     "scores": {
       "items": {

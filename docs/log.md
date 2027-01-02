@@ -6,6 +6,39 @@ skill has the format.
 
 ## 2027-01-02
 
+- The count off the Rift says how long a lead lasts, and the post-game window says what the big
+  leads took. The owner had asked for more than the next building's name: "it should ideally show
+  when to push for that tower etc like if we ace and have time or if we should heal up and reset
+  etc". Measured first, on their 76 games of ARAM: Mayhem with a timeline, then drawn on real moments
+  in two wordings, one that gives orders and one that states facts, because Riot refuses apps that
+  "dictate player decisions". They chose: "Build the fact wording with the card, then merge when
+  green". So: "even in 0:30", when your team is no longer ahead, in place of "next back 0:18", the
+  first of them; "Time for" before the building's name when enough of them stay down for as long as
+  that building takes; "Time's up" from five seconds before it is even until six after. In those
+  games a building fell or the game ended within 30 seconds of "Time for" 108 times of 144, and in
+  the 25 seconds after "Time's up" the team lost more players than it killed 83 times of 131 (35 in
+  100 at other moments with as many alive). Both numbers were seen while the rule was chosen, and no
+  game gives positions, so it is not shown that leaving would have been better. Looked at and left
+  out: a wave timer, "wait for two", "you can end", your own low health, a box for being behind.
+- The card under the deaths lists each big lead with what it took, and each time you stayed too long
+  after one, by the same moments as "Time's up". It is there to show whether that helps, so it also
+  counts the up to 11 games before. In the 76 games you stayed too long 32 times, in 27 of them. The
+  kept numbers of each game gain that count, so the first start of this build reads every saved game
+  once more.
+- Four readers looked for faults in both, and four more tried to refute what they found. Fixed
+  since: a lead that the last game ended in made the next one open with "Alive 5 v 5 Time's up", for
+  six seconds or for minutes; "Time's up" went on for up to 19 seconds when someone died or came
+  back under it; "Time for nexus turrets" went on for the second turret, and came seconds before the
+  inhibitor was back, which closes them; the card left out the leads that only "Time for" named, 35
+  of 275, and ended a lead at your death where the box kept it; and right after the update it
+  counted the games before without the oldest. Two more readers went over the repairs and found that
+  the lead which won a game could be told as "nothing fell", because League's clock runs on for up
+  to eight seconds over the victory screen: the card now ends the game where the feed does. Left as
+  it is: the card can tell a lead that the box had no time to show. That is one shorter than two
+  answers of the game (no recorded game has one that was called staying too long, and asking for
+  more would lose a true one), or two against none with the first of them back within three seconds,
+  seen once in 38 games.
+
 - Two additions to the boxes off the Rift, in ARAM and its Mayhem. The owner was shown both as
   drawings from their own games, with what the entry below says for each, and answered "Build both,
   then merge when green". An inhibitor's box has that side's two nexus turrets beside the time, dark

@@ -30,6 +30,7 @@ from leagueasymode.overlay_state import (
     DragonTimer,
     FightEstimate,
     GoldEstimate,
+    HowlingAbyssBase,
     InhibitorTimer,
     JunglePath,
     LaneOpponent,
@@ -62,6 +63,9 @@ from leagueasymode.preferences import load_layout
 from local_servers import serve, unused_local_url
 
 type MarkedSpell = Literal["flash", "summoner", "ultimate"]
+type NextBuilding = Literal[
+    "outer_turret", "inhibitor_turret", "inhibitor", "nexus_turret", "nexus"
+]
 
 # Stands in for the browser's EventSource: the page's listeners are kept, and `pushEvent` calls
 # them as the stream would, with a state ("message"), a sign of life ("alive") or a drop ("error").
@@ -127,6 +131,11 @@ ARAM_PLAYERS: Final[dict[str, tuple[tuple[int, int, int], ...]]] = {
     "ally": ((6, 21, 12), (5, 19, 9), (6, 20, 11), (7, 3, 1), (6, 0, 0)),
     "enemy": ((6, 20, 6), (5, 17, 10), (5, 21, 14), (6, 16, 8), (5, 12, 7)),
 }
+# What each pill of the strip says, as [kind, words]. Read at once, for the page draws them anew
+# every quarter second. The nexus turrets are drawn and have no words: `NEXUS_TURRETS` reads them.
+PILL_TEXTS: Final = """() => [...document.querySelectorAll('#objective-pills .pill')].map((pill) =>
+    [pill.dataset.kind, [...pill.children].map((part) => part.textContent)
+        .filter((text) => text !== '').join(' ')])"""
 # What each widget covers, as [left, top, right, bottom], by its id; the two strips that span the
 # window's width by what they hold, which is all of them that shows. A widget not showing is left
 # out.
@@ -211,6 +220,11 @@ async def widget_boxes(page: Page) -> dict[str, list[float]]:
 
 async def hold_details(page: Page, *, is_held: bool) -> None:
     await page.evaluate(f"window.leagueasymodeSetDetailsHeld({'true' if is_held else 'false'})")
+
+
+async def pill_texts(page: Page) -> list[list[str]]:
+    texts: list[list[str]] = await page.evaluate(PILL_TEXTS)
+    return texts
 
 
 def spells_to_mark(slot: int) -> list[SpellToMark]:
@@ -425,6 +439,31 @@ def aram_state_with_dead(
                 for side in TEAM_SIDES
                 for slot in range(5)
             ],
+        }
+    )
+
+
+def with_bases(
+    state: OverlayState,
+    enemy_next: NextBuilding = "outer_turret",
+    enemy_nexus_turrets: int = 2,
+    ally_nexus_turrets: int = 2,
+) -> OverlayState:
+    """The state with what stands of both bases."""
+    return state.model_copy(
+        update={
+            "howling_abyss_bases": [
+                HowlingAbyssBase(
+                    side="ally",
+                    next_building="nexus_turret" if ally_nexus_turrets > 0 else "nexus",
+                    nexus_turrets_standing=ally_nexus_turrets,
+                ),
+                HowlingAbyssBase(
+                    side="enemy",
+                    next_building=enemy_next,
+                    nexus_turrets_standing=enemy_nexus_turrets,
+                ),
+            ]
         }
     )
 
