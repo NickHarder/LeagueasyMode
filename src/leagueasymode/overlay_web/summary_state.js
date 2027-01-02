@@ -44,6 +44,15 @@ function isWinSwing(value) {
         typeof value["change"] === "number" &&
         isArrayOf(value["moments"], isString));
 }
+function isSummaryDeath(value) {
+    return (isRecord(value) &&
+        typeof value["died_at_seconds"] === "number" &&
+        typeof value["back_at_seconds"] === "number" &&
+        typeof value["ally_count"] === "number" &&
+        typeof value["enemy_count"] === "number" &&
+        (value["outnumbered_seconds"] === null || typeof value["outnumbered_seconds"] === "number") &&
+        typeof value["has_come_back_to_it"] === "boolean");
+}
 function isScoreLine(value) {
     return (isRecord(value) &&
         typeof value["estimator"] === "string" &&
@@ -70,6 +79,7 @@ export function isGameSummary(value) {
         isArrayOf(value["gold_lead_true"], isSummaryPoint) &&
         isArrayOf(value["moments"], isSummaryMoment) &&
         isArrayOf(value["swings"], isWinSwing) &&
+        (value["deaths"] === null || isArrayOf(value["deaths"], isSummaryDeath)) &&
         isArrayOf(value["scores"], isSummaryScore));
 }
 function isGameAccuracy(value) {

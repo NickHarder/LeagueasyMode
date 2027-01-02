@@ -18,11 +18,14 @@ export interface TrendNumbers {
 
 /** One game. */
 export interface TrendRow extends TrendNumbers {
+  readonly recording_name: string;
   readonly started_at: string;
   readonly champion: string;
   readonly mode: string;
   readonly has_won: boolean;
   readonly duration_seconds: number;
+  /** Deaths while the player's side had fewer alive; null where nobody counts them. */
+  readonly outnumbered_deaths: number | null;
 }
 
 /** Some of the games together: their record, and each number's average over them. */
@@ -82,11 +85,13 @@ function hasTrendNumbers(value: Record<string, unknown>): boolean {
 function isTrendRow(value: unknown): value is TrendRow {
   return (
     isRecord(value) &&
+    typeof value["recording_name"] === "string" &&
     typeof value["started_at"] === "string" &&
     typeof value["champion"] === "string" &&
     typeof value["mode"] === "string" &&
     typeof value["has_won"] === "boolean" &&
     typeof value["duration_seconds"] === "number" &&
+    isNumberOrNull(value["outnumbered_deaths"]) &&
     hasTrendNumbers(value)
   );
 }

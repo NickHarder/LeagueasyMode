@@ -79,6 +79,7 @@ from leagueasymode.inference.build_path import next_item
 from leagueasymode.inference.clues import ClueTracker
 from leagueasymode.inference.combat_stats import DEFAULT_MOVE_SPEED, estimated_combat_stats
 from leagueasymode.inference.contests import ContestedObjective, objective_contests
+from leagueasymode.inference.deaths import DeathFollower, FollowedDeath
 from leagueasymode.inference.experience import ExperienceTracker
 from leagueasymode.inference.fights import FIGHT_RULES, FightRules, fighter_of, strength_log_ratio
 from leagueasymode.inference.fitting import logistic
@@ -125,6 +126,7 @@ from leagueasymode.match_timeline import (
     TimelinePosition,
 )
 from leagueasymode.overlay_state import (
+    BackEstimate,
     CombatStats,
     GoldEstimate,
     LevelEstimate,
@@ -355,6 +357,8 @@ class RecordedGame:
     # The last answer 20 seconds or more before each epic monster's kill, with every player's
     # clues to where they were then, by the game time of the kill.
     contest_moments: Mapping[float, tuple[GameSnapshot, Mapping[PlayerKey, list[PositionClue]]]]
+    # Your deaths, off the Rift; None where they are not told (`DeathFollower.your_deaths`).
+    your_deaths: Sequence[FollowedDeath] | None = None
     # Each player's record, rebuilt from the client's recorded answers as the engine had it.
     player_records: PlayerRecords = field(default_factory=dict)
     # The hand-set thresholds the game was read with, which the scores use too.
@@ -495,6 +499,7 @@ def read_recorded_game(
     sighting_tracker = SightingTracker()
     jungle_tracker = JunglePathTracker(rules=tuning.jungle_path)
     ward_tracker = WardTracker()
+    death_follower = DeathFollower()
     jungle_camps_by_minute: dict[int, Mapping[PlayerKey, tuple[str, float]]] = {}
     trips_by_player: dict[PlayerKey, list[float]] = {}
     position_estimates_by_minute: dict[int, Mapping[PlayerKey, PositionEstimate]] = {}
@@ -511,16 +516,14 @@ def read_recorded_game(
         game_time_seconds = snapshot.game_data.game_time_seconds
         game_minute = int(game_time_seconds // SECONDS_PER_MINUTE)
         snapshot_by_minute[game_minute] = snapshot
+        death_follower.update(snapshot)
         for fight_start in fight_starts:
             if game_time_seconds < fight_start:
                 fight_snapshots[fight_start] = snapshot
         gold_estimates = gold_tracker.update(snapshot, item_catalog)
         level_estimates = experience_tracker.update(snapshot)
         last_backs = back_tracker.update(snapshot, item_catalog)
-        for key, last_back in last_backs.items():
-            player_trips = trips_by_player.setdefault(key, [])
-            if last_back.shopped_at_game_time_seconds not in player_trips:
-                player_trips.append(last_back.shopped_at_game_time_seconds)
+        _note_trips(trips_by_player, last_backs)
         position_clues = clue_tracker.update(snapshot, last_backs)
         sightings = sighting_tracker.update(snapshot)
         for take_time in take_times:
@@ -564,9 +567,44 @@ def read_recorded_game(
         minute_win_features=win_features_by_minute,
         fight_snapshots=fight_snapshots,
         contest_moments=contest_moments,
+        your_deaths=death_follower.your_deaths(),
         player_records=player_records,
         tuning=tuning,
     )
+
+
+def _note_trips(
+    trips_by_player: dict[PlayerKey, list[float]], last_backs: Mapping[PlayerKey, BackEstimate]
+) -> None:
+    """Add each player's last trip to base to those already seen, each once.
+
+    Args:
+        trips_by_player: When each player was seen to shop so far, in game seconds; added to.
+        last_backs: Their last trips, as an answer has them.
+    """
+    for key, last_back in last_backs.items():
+        player_trips = trips_by_player.setdefault(key, [])
+        if last_back.shopped_at_game_time_seconds not in player_trips:
+            player_trips.append(last_back.shopped_at_game_time_seconds)
+
+
+def read_your_deaths(recording_path: Path) -> list[FollowedDeath] | None:
+    """Read your deaths alone from a recording, with no estimator run on it.
+
+    Args:
+        recording_path: The recording.
+
+    Returns:
+        The deaths, oldest first; None where they are not told (`DeathFollower.your_deaths`).
+
+    Raises:
+        RecordingFormatError: The file is not a recording this version can read.
+        ValueError: A change cannot be applied to the answer before it.
+    """
+    death_follower = DeathFollower()
+    for snapshot in _snapshots_of(recording_path):
+        death_follower.update(snapshot)
+    return death_follower.your_deaths()
 
 
 def _snapshots_of(recording_path: Path) -> Iterator[GameSnapshot]:

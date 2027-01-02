@@ -1,3 +1,4 @@
+import datetime
 import json
 from pathlib import Path
 from typing import Final
@@ -14,15 +15,18 @@ from game_payloads import (
     inhibitor_killed_event,
     turret_killed_event,
 )
+from games_with_deaths import Downtimes, answers_until
 from leagueasymode.game_state import GameSnapshot
 from leagueasymode.game_summary import (
     GameSummary,
+    SummaryDeath,
     SummaryMoment,
     SummaryPoint,
     feed_moments,
     game_summary,
     win_swings,
 )
+from leagueasymode.recording.writer import RecordingWriter
 from leagueasymode.scoring import read_recorded_game, score_game
 from recorded_games import game_timeline, usual_gold, write_scored_recording
 
@@ -116,6 +120,47 @@ def test_every_estimator_scored_is_in_the_summary(tmp_path: Path) -> None:
     assert "win chance" in estimators
     win_score = next(score for score in summary.scores if score.estimator == "win chance")
     assert win_score.text.startswith("win chance: 16 minutes, Brier score")
+
+
+def test_off_the_rift_the_summary_tells_each_of_your_deaths(tmp_path: Path) -> None:
+    writer = RecordingWriter(tmp_path / "game.jsonl")
+    writer.write_started(
+        started_at=datetime.datetime(2026, 11, 6, tzinfo=datetime.UTC),
+        recorder_version="test",
+        poll_interval_seconds=0.5,
+    )
+    downtimes: dict[str, Downtimes] = {
+        "Ahri": [(40.0, 52.0), (110.0, 130.0)],
+        "Garen": [(103.0, 125.0)],
+    }
+    for number, answer in enumerate(answers_until(150.0, downtimes)):
+        writer.write_snapshot(received_at_seconds=number / 2, payload=answer)
+    writer.write_ended(received_at_seconds=80.0, reason="game ended")
+    recording = writer.close()
+    summary = game_summary(recording.name, read_recorded_game(recording), [])
+    assert summary.deaths == [
+        SummaryDeath(
+            died_at_seconds=40.0,
+            back_at_seconds=52.0,
+            ally_count=5,
+            enemy_count=5,
+            outnumbered_seconds=None,
+            has_come_back_to_it=False,
+        ),
+        SummaryDeath(
+            died_at_seconds=110.0,
+            back_at_seconds=130.0,
+            ally_count=4,
+            enemy_count=5,
+            outnumbered_seconds=7.0,
+            has_come_back_to_it=False,
+        ),
+    ]
+
+
+def test_on_the_rift_the_summary_tells_no_deaths(tmp_path: Path) -> None:
+    # "3 v 4" says little of a death in a side lane.
+    assert summary_of(tmp_path).deaths is None
 
 
 def moment_at(game_time_seconds: float, text: str) -> SummaryMoment:

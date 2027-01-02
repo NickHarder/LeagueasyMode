@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-01T23:45:04Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T00:00:16Z }
 ---
 
 # Users, moments and use cases
@@ -203,7 +203,8 @@ on another machine; the How to use page and the releases say so.
 
 - **Clock time:** the post-game screen.
 - **30 seconds before:** the game ended.
-- **The question:** "how did it go, minute by minute, and what swung it?"
+- **The question:** "how did it go, minute by minute, and what swung it?"; in ARAM, "which of my
+  deaths were a fight I should not have taken?"
 - **What they would open today:** the client's post-game stats.
 - **Time available:** a minute or two.
 - **What they do with it:** queue again, a little wiser, or roast a friend.
@@ -340,16 +341,18 @@ is scored from the post-game timeline, so it has no value until the owner's game
 ### UC-08: How did the game go
 
 - **Moment:** M-07.
-- **Questions:** the game minute by minute; what swung it; a line to roast a friend.
+- **Questions:** the game minute by minute; what swung it; off the Rift, how long you were dead and
+  which deaths came while you were outnumbered, against your games before; a line to roast a friend.
 - **Data and where it lives:** the recording and the client's post-game timeline.
 - **Required latency:** the window ready when the post-game screen is.
 - **What a wrong answer costs:** a wrong lesson; the player's.
 - **Why this and not the alternative:** the client's post-game screen gives totals, not the
   turning points.
-- **Refusal behaviors:** nothing about a player outside the game.
+- **Refusal behaviors:** nothing about a player outside the game; no deaths told when not all were
+  followed; no "usual for you" from fewer than three games.
 - **Several turns or chained tools:** no.
-- **Guarded today by:** `tests/test_game_summary.py`, the summary page's browser tests, the roast
-  tests.
+- **Guarded today by:** `tests/test_game_summary.py`, `tests/test_deaths.py`, the summary page's
+  browser tests, the roast tests.
 - **Metric:** [DR-01](metrics/DR-01.md), games scored: no game recorded and sent, no game to tell.
 
 ### UC-09: Only what holds on this map

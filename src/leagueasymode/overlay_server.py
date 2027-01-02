@@ -146,6 +146,8 @@ WEB_ASSETS: Final = {
     "/overlay.css": ("overlay.css", "text/css"),
     "/summary.html": ("summary.html", "text/html"),
     "/summary.js": ("summary.js", "text/javascript"),
+    "/deaths_section.js": ("deaths_section.js", "text/javascript"),
+    "/page_elements.js": ("page_elements.js", "text/javascript"),
     "/summary_state.js": ("summary_state.js", "text/javascript"),
     "/summary.css": ("summary.css", "text/css"),
     "/trends.html": ("trends.html", "text/html"),
@@ -236,7 +238,7 @@ def create_overlay_application(
         if summary_text is None:
             return web.json_response({"message": "no game recorded yet"}, status=404)
         try:
-            kept_summary: JsonValue = json.loads(summary_text)
+            kept_summary = _with_every_field(json.loads(summary_text))
         except ValueError:
             # A cut file is no summary: the window shows none, as before any game.
             return web.json_response({"message": "the last game's summary is damaged"}, status=404)
@@ -785,6 +787,18 @@ def _text_or_none(file_path: Path | None) -> str | None:
     except UnicodeDecodeError:
         logger.warning("could not read %s: it is not UTF-8 text", file_path.name)
         return None
+
+
+def _with_every_field(summary: JsonValue) -> JsonValue:
+    """Return the last game's summary with the fields that came after the build that wrote it.
+
+    Args:
+        summary: The summary, as `last-game.json` holds it, maybe written by an older build.
+
+    Returns:
+        The summary, null for each field it lacks.
+    """
+    return {"deaths": None, **summary} if isinstance(summary, dict) else summary
 
 
 def _without_the_win_chance(summary: JsonValue) -> JsonValue:

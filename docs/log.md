@@ -16,6 +16,12 @@ skill has the format.
   mode. The third, a warning while alive and outnumbered, was not chosen and is not built. The
   count at your return changes the rule that nothing extra shows while you are dead, for that one
   count alone. The Rift is as it was.
+- The sixth mock-up is the post-game window off the Rift: it opens with how long the player was dead
+  and which deaths came while they were outnumbered, against the games before, and the list of every
+  kill is folded away. League's `isDead` is no measure of it: Karthus, Sion and Kog'Maw act on after
+  they die and read as alive for seconds, so a death runs on the respawn timer
+  (`src/leagueasymode/inference/deaths.py`). The games kept for the trends by an older build lack the
+  new number, so each is read from its recording once more.
 - "Records in this mode" is no longer a switch: off the Rift those records always show, and nothing
   else of a player's past does. A choice kept in an older `preferences.json` stays there, unread.
 - Eight ways the game's or the client's answers might be read wrongly were looked into against the

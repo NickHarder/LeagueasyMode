@@ -28,11 +28,13 @@ function hasTrendNumbers(value) {
 }
 function isTrendRow(value) {
     return (isRecord(value) &&
+        typeof value["recording_name"] === "string" &&
         typeof value["started_at"] === "string" &&
         typeof value["champion"] === "string" &&
         typeof value["mode"] === "string" &&
         typeof value["has_won"] === "boolean" &&
         typeof value["duration_seconds"] === "number" &&
+        isNumberOrNull(value["outnumbered_deaths"]) &&
         hasTrendNumbers(value));
 }
 function isTrendGroup(value) {

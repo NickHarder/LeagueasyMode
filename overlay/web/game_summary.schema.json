@@ -13,6 +13,53 @@
       ],
       "type": "string"
     },
+    "SummaryDeath": {
+      "additionalProperties": false,
+      "description": "One of your deaths, off the Rift (`inference/deaths.py`).",
+      "properties": {
+        "died_at_seconds": {
+          "title": "Died At Seconds",
+          "type": "number"
+        },
+        "back_at_seconds": {
+          "title": "Back At Seconds",
+          "type": "number"
+        },
+        "ally_count": {
+          "title": "Ally Count",
+          "type": "integer"
+        },
+        "enemy_count": {
+          "title": "Enemy Count",
+          "type": "integer"
+        },
+        "outnumbered_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Outnumbered Seconds"
+        },
+        "has_come_back_to_it": {
+          "title": "Has Come Back To It",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "died_at_seconds",
+        "back_at_seconds",
+        "ally_count",
+        "enemy_count",
+        "outnumbered_seconds",
+        "has_come_back_to_it"
+      ],
+      "title": "SummaryDeath",
+      "type": "object"
+    },
     "SummaryMoment": {
       "additionalProperties": false,
       "description": "One moment of the feed, from your side.",
@@ -201,6 +248,21 @@
       },
       "title": "Swings",
       "type": "array"
+    },
+    "deaths": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/SummaryDeath"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Deaths"
     },
     "scores": {
       "items": {

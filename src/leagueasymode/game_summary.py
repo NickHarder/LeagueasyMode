@@ -7,6 +7,7 @@ From a recorded game, once its timeline has come:
   the overlay estimated it and as the timeline has it;
 - the moments of the feed, from your side: kills, monsters, turrets and inhibitors;
 - the minutes that moved the win chance most, with what happened in each;
+- off Summoner's Rift, each of your deaths: how long it lasted and how many were alive on each side;
 - every estimator's score on the game.
 
 The page (`/summary.html`, phase 6.4) reads it as JSON from `/summary`;
@@ -75,6 +76,23 @@ class SummaryMoment(BaseModel):
     text: str
 
 
+class SummaryDeath(BaseModel):
+    """One of your deaths, off the Rift (`inference/deaths.py`)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    died_at_seconds: float
+    # When you were back, or when the game ended if it ended first.
+    back_at_seconds: float
+    # How many were alive on each side just before it, you among yours.
+    ally_count: int
+    enemy_count: int
+    # How long your side had been the smaller one; None when it was not.
+    outnumbered_seconds: float | None
+    # Whether it was so already when you came back from the death before.
+    has_come_back_to_it: bool
+
+
 class WinSwing(BaseModel):
     """A minute that moved the win chance, and what happened in it."""
 
@@ -117,6 +135,9 @@ class GameSummary(BaseModel):
     gold_lead_true: list[SummaryPoint]
     moments: list[SummaryMoment]
     swings: list[WinSwing]
+    # Oldest first. None on the Rift, for a game not followed from its first death on, and as the
+    # engine serves a summary that an older build wrote.
+    deaths: list[SummaryDeath] | None = None
     scores: list[SummaryScore]
 
 
@@ -166,6 +187,21 @@ def game_summary(
         ],
         moments=moments,
         swings=win_swings(win_series, moments),
+        deaths=(
+            None
+            if game.your_deaths is None
+            else [
+                SummaryDeath(
+                    died_at_seconds=death.died_at_seconds,
+                    back_at_seconds=death.back_at_seconds,
+                    ally_count=death.ally_count,
+                    enemy_count=death.enemy_count,
+                    outnumbered_seconds=death.outnumbered_seconds,
+                    has_come_back_to_it=death.has_come_back_to_it,
+                )
+                for death in game.your_deaths
+            ]
+        ),
         scores=[
             SummaryScore(
                 estimator=score.estimator,

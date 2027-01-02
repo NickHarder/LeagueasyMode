@@ -1,4 +1,4 @@
-/** The overlay's times in words, shared by its widgets. */
+/** Times in words, shared by the overlay's widgets and the post-game window. */
 const SECONDS_PER_MINUTE = 60;
 /** Return a duration as minutes and seconds, rounded up: 61.2 seconds is "1:02". */
 export function formatCountdown(remainingSeconds) {
@@ -6,4 +6,8 @@ export function formatCountdown(remainingSeconds) {
     const minutes = Math.floor(wholeSeconds / SECONDS_PER_MINUTE);
     const seconds = wholeSeconds % SECONDS_PER_MINUTE;
     return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+}
+/** Return a game time as minutes and seconds, to the nearest second: "31:24". */
+export function formatClock(seconds) {
+    return formatCountdown(Math.round(seconds));
 }

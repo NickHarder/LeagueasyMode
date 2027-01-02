@@ -98,6 +98,10 @@
       "additionalProperties": false,
       "description": "One game's line on the page.",
       "properties": {
+        "recording_name": {
+          "title": "Recording Name",
+          "type": "string"
+        },
         "started_at": {
           "format": "date-time",
           "title": "Started At",
@@ -123,6 +127,17 @@
           "title": "Deaths Per Minute",
           "type": "number"
         },
+        "outnumbered_deaths": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Outnumbered Deaths"
+        },
         "damage_share": {
           "anyOf": [
             {
@@ -147,12 +162,14 @@
         }
       },
       "required": [
+        "recording_name",
         "started_at",
         "champion",
         "mode",
         "has_won",
         "duration_seconds",
         "deaths_per_minute",
+        "outnumbered_deaths",
         "damage_share",
         "kill_participation"
       ],

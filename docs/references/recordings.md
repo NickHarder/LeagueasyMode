@@ -4,7 +4,7 @@ title: Recordings
 description: What a recording of a game holds, how it is written and read, what is asked of the League client and when, how games played without the app are fetched, how a copy is anonymized, sent and sent again, and how to tell a damaged one.
 tags: [recording, data, privacy]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-01T18:47:40Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T00:00:16Z }
 sources:
   - id: file-format
     resource: ../../src/leagueasymode/recording/file_format.py
@@ -174,7 +174,8 @@ rules of the Elder Dragon.[^objective-rules-check]
 
 `uv run leagueasymode doctor` says which recordings are damaged: "Looking recordings over", below.
 
-The trends page (`/trends.html`) reads each finished recording's end-of-game stats once and keeps a
+The trends page (`/trends.html`) and, off the Rift, the post-game window (`/summary.html`) have each
+finished recording read once, for its end-of-game stats and your deaths while outnumbered, and keep a
 line a game in `game-trends.jsonl` in the application's directory (`LEAGUEASYMODE_GAME_TRENDS` moves
 it); a damaged copy, a remake and a Practice Tool game are left out, and counted on the
 page.[^game-trends]

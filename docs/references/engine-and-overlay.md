@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-01T23:45:04Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T00:00:16Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -96,6 +96,10 @@ sources:
     resource: ../../src/leagueasymode/kept_feed.py
   - id: game-trends
     resource: ../../src/leagueasymode/game_trends.py
+  - id: deaths
+    resource: ../../src/leagueasymode/inference/deaths.py
+  - id: deaths-page
+    resource: ../../overlay/web/src/deaths_section.ts
   - id: jungle-starts
     resource: ../../src/leagueasymode/jungle_starts.py
   - id: structures
@@ -299,8 +303,8 @@ The summary is the game reconstructed: the result, your champion and the game's 
 team's win chance at the start of each minute; the gold lead each minute as the overlay estimated
 it and as the timeline has it; the feed's kills, monsters, turrets and inhibitors in words from
 your side ("Zed killed Ahri", "your team took their top outer turret"); the three minutes that
-moved the win chance most, with what happened in each; and every estimator's score. Its contract
-is `overlay/web/game_summary.schema.json`, kept current by a test.[^game-summary]
+moved the win chance most, with what happened in each; off the Rift, each of your deaths; and every
+estimator's score. Its contract is `overlay/web/game_summary.schema.json`, kept current by a test.[^game-summary]
 
 # Settings
 
@@ -521,6 +525,28 @@ focused, and a table of its values beneath. Light or dark with the system; in th
 on it and on the trends page has a contrast of at least 4.5:1, measured by a test. Before any game it says
 so.
 
+**Your deaths, off the Rift.** In ARAM, its Mayhem and the other modes of two teams the window opens
+with "Dead for 7:24 of 20:18"; the owner chose it from a mock-up of one of their own games
+(2027-01-01). Under it: how many deaths, and how many came while you were outnumbered; the game
+from start to end with the time you were down, those deaths standing out with who was alive
+("3 v 4"), and a mark where your team lost a turret or an inhibitor; and a row for each of those
+deaths: since when your side had been the smaller one, "you walked back into it" when it was so at
+your return, and what fell while you were down. Then the same count in this game and up to 11 of
+its mode before it, and what is usual for you in a win and in a loss, from three games on. The
+list of kills and turrets is folded away there. On the Rift, where "3 v 4" says little of a death
+in a side lane, the window is as it was, and so it is for a summary an older build wrote.[^deaths-page]
+
+The deaths are read from the game's own answers: down from the kill in the feed until the respawn
+timer is out. The timer decides and not `isDead`, since Karthus, Sion and Kog'Maw act on after they
+die and League calls them alive meanwhile (one of the three played in 15 of the 48 recorded games).
+Held against the match timelines of 36 recorded games of ARAM: Mayhem, 382 of 390 deaths get the
+same verdict, outnumbered or not. A game whose scoreboard counts another number of your deaths than
+were followed, as when the app was started late, tells none (1 of 38).[^deaths]
+
+The games before come from `/trends`. A build that counts a number the kept lines lack reads those
+games' recordings once more, the newest first (about a second a game), never during a game; until it
+has, the window shows this game alone and asks again each second.
+
 `/trends.html` (`overlay/web/src/trends.ts`), linked from that window, holds the numbers over every
 recorded game: the record, and the last games against all of them. Its numbers come from the
 end-of-game stats in the recordings, read once each and never during a game; what is left out is
@@ -637,6 +663,8 @@ Chromium against a replay (Chromium from `uv run playwright install chromium`, o
 [^choices-file]: `src/leagueasymode/choices_file.py`
 [^engine-status]: `src/leagueasymode/engine_status.py`
 [^tuning]: `src/leagueasymode/tuning.py`
+[^deaths]: `src/leagueasymode/inference/deaths.py`
+[^deaths-page]: `overlay/web/src/deaths_section.ts`
 [^jungle-starts]: `src/leagueasymode/jungle_starts.py`
 [^structures]: `src/leagueasymode/inference/structures.py`
 [^player-forms]: `src/leagueasymode/player_forms.py`
