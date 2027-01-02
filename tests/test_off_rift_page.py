@@ -6,7 +6,9 @@ Tab is held (4), and the count you come back to (5). The third, a warning while 
 outnumbered, was not chosen, so nothing shows then.
 
 On 2027-01-02 they chose two more ("Build both"): the enemy's next building beside a count three or
-more ahead, and the nexus turrets beside an inhibitor's time, "Nexus open" once both are gone.
+more ahead, and the nexus turrets beside an inhibitor's time, "Nexus open" once both are gone. And
+later that day the clock of the box to the moment both teams are even, in place of the one to the
+next enemy's return, with what it says of a big lead (`test_big_lead_page.py`).
 """
 
 import re
@@ -22,7 +24,6 @@ from leagueasymode.overlay_state import (
     CooldownTimer,
     DefenseValue,
     FightEstimate,
-    HowlingAbyssBase,
     InhibitorTimer,
     NumbersWindow,
     OverlayPreferences,
@@ -30,25 +31,19 @@ from leagueasymode.overlay_state import (
     YouPanel,
 )
 from pushed_states import (
+    NextBuilding,
     aram_state,
     aram_state_with_dead,
     hold_details,
     open_pushed_page,
+    pill_texts,
     push_state,
+    with_bases,
     worst_case_state,
 )
 
 pytestmark = pytest.mark.browser
 
-type NextBuilding = Literal[
-    "outer_turret", "inhibitor_turret", "inhibitor", "nexus_turret", "nexus"
-]
-
-# What each pill of the strip says, as [kind, words]. Read at once, for the page draws them anew
-# every quarter second. The nexus turrets are drawn and have no words: `NEXUS_TURRETS` reads them.
-PILL_TEXTS: Final = """() => [...document.querySelectorAll('#objective-pills .pill')].map((pill) =>
-    [pill.dataset.kind, [...pill.children].map((part) => part.textContent)
-        .filter((text) => text !== '').join(' ')])"""
 # The nexus turrets drawn in each inhibitor's pill, left to right: whether each stands.
 NEXUS_TURRETS: Final = """() => [...document.querySelectorAll('.pill[data-kind="inhibitor"]')].map(
     (pill) => [...pill.querySelectorAll('.nexus-turrets .building-mark')].map(
@@ -57,11 +52,6 @@ NEXUS_TURRETS: Final = """() => [...document.querySelectorAll('.pill[data-kind="
 ENEMY_ROW_TEXTS: Final = """() => [...document.querySelectorAll('#enemy-strip .enemy-row')].map(
     (row) => [...row.querySelectorAll('span')].filter((part) => part.childElementCount === 0)
         .map((part) => part.textContent).filter((text) => text !== ''))"""
-
-
-async def pill_texts(page: Page) -> list[list[str]]:
-    texts: list[list[str]] = await page.evaluate(PILL_TEXTS)
-    return texts
 
 
 async def enemy_row_texts(page: Page) -> list[list[str]]:
@@ -78,31 +68,6 @@ def with_mid_inhibitor_down(state: OverlayState) -> OverlayState:
         is_rule_verified=True,
     )
     return state.model_copy(update={"inhibitors": [inhibitor]})
-
-
-def with_bases(
-    state: OverlayState,
-    enemy_next: NextBuilding = "outer_turret",
-    enemy_nexus_turrets: int = 2,
-    ally_nexus_turrets: int = 2,
-) -> OverlayState:
-    """The state with what stands of both bases."""
-    return state.model_copy(
-        update={
-            "howling_abyss_bases": [
-                HowlingAbyssBase(
-                    side="ally",
-                    next_building="nexus_turret" if ally_nexus_turrets > 0 else "nexus",
-                    nexus_turrets_standing=ally_nexus_turrets,
-                ),
-                HowlingAbyssBase(
-                    side="enemy",
-                    next_building=enemy_next,
-                    nexus_turrets_standing=enemy_nexus_turrets,
-                ),
-            ]
-        }
-    )
 
 
 def with_both_inhibitors_down(state: OverlayState) -> OverlayState:
@@ -168,7 +133,7 @@ async def test_two_or_more_ahead_one_box_counts_who_is_alive(tmp_path: Path) -> 
             await hold_details(page, is_held=is_held)
             # The mid inhibitor is the only one on this map, so it goes without its lane.
             assert await pill_texts(page) == [
-                ["alive", "Alive 3 v 1 next back 0:07"],
+                ["alive", "Alive 3 v 1 even in 0:17"],
                 ["inhibitor", "Your inhib 2:32"],
             ]
             await expect(page.locator("#callouts .callout")).to_have_count(0)
@@ -209,12 +174,12 @@ async def test_a_lead_gone_within_three_seconds_never_opens_the_box(tmp_path: Pa
                 enemies_back_at={1: 362.5, 2: 380.0, 3: 381.0},
             ),
         )
-        assert await pill_texts(page) == [["alive", "Alive 4 v 2 next back 0:03"]]
+        assert await pill_texts(page) == [["alive", "Alive 4 v 2 even in 0:21"]]
 
 
 @pytest.mark.parametrize(
     ("enemy_back_at", "texts"),
-    [(362.9, []), (363.2, [["alive", "Alive 5 v 3 next back 0:04"]])],
+    [(362.9, []), (363.2, [["alive", "Alive 5 v 3 even in 0:20"]])],
 )
 async def test_a_lead_opens_the_box_only_when_it_lasts_three_seconds(
     tmp_path: Path, enemy_back_at: float, texts: list[list[str]]
@@ -253,7 +218,7 @@ async def test_a_killed_player_who_still_acts_counts_as_down(tmp_path: Path) -> 
             enemies_back_at={1: 380.0, 2: 385.0}, acting_on=frozenset({("enemy", 1)})
         )
         await push_state(page, their_side)
-        assert await pill_texts(page) == [["alive", "Alive 5 v 3 next back 0:20"]]
+        assert await pill_texts(page) == [["alive", "Alive 5 v 3 even in 0:25"]]
         await hold_details(page, is_held=True)
         assert (await enemy_row_texts(page))[1] == ["2", "Nunu & Willump", "0:20"]
         second_row = page.locator("#enemy-strip .enemy-row").nth(1)
@@ -314,10 +279,10 @@ async def test_an_open_box_stays_until_the_lead_is_gone(tmp_path: Path) -> None:
     async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
         enemies_back_at = {1: 370.0, 2: 380.0}
         await push_state(page, aram_state_with_dead(enemies_back_at=enemies_back_at))
-        assert await pill_texts(page) == [["alive", "Alive 5 v 3 next back 0:10"]]
+        assert await pill_texts(page) == [["alive", "Alive 5 v 3 even in 0:20"]]
         late = aram_state_with_dead(enemies_back_at=enemies_back_at, game_time_seconds=368.5)
         await push_state(page, late)
-        assert await pill_texts(page) == [["alive", "Alive 5 v 3 next back 0:02"]]
+        assert await pill_texts(page) == [["alive", "Alive 5 v 3 even in 0:12"]]
         one_back = aram_state_with_dead(enemies_back_at={2: 380.0}, game_time_seconds=370.5)
         await push_state(page, one_back)
         assert await pill_texts(page) == []
@@ -328,7 +293,6 @@ async def test_an_open_box_stays_until_the_lead_is_gone(tmp_path: Path) -> None:
     [
         ("outer_turret", 2, "outer turret", "turret"),
         ("inhibitor_turret", 2, "inhib turret", "turret"),
-        ("inhibitor", 2, "inhib", "crystal"),
         ("nexus_turret", 2, "nexus turrets", "turret"),
         ("nexus_turret", 1, "nexus turret", "turret"),
         ("nexus", 0, "nexus", "crystal"),
@@ -342,7 +306,7 @@ async def test_three_or_more_ahead_the_box_names_their_next_building(
             allies_back_at={0: 390.0}, enemies_back_at={0: 372.0, 1: 380.0, 2: 381.0, 3: 382.0}
         )
         await push_state(page, with_bases(state, next_building, nexus_turrets))
-        assert await pill_texts(page) == [["alive", f"Alive 4 v 1 next back 0:12 {name}"]]
+        assert await pill_texts(page) == [["alive", f"Alive 4 v 1 even in 0:21 {name}"]]
         marks = page.locator("#objective-pills .pill-next .building-mark")
         await expect(marks).to_have_count(1)
         await expect(marks).to_have_attribute("data-building", mark)
@@ -376,26 +340,26 @@ async def test_their_next_building_is_named_from_ten_seconds_on(
 @pytest.mark.parametrize(
     ("allies_back_at", "enemies_back_at", "has_bases", "text"),
     [
-        pytest.param({}, {0: 380.0, 1: 381.0}, True, "Alive 5 v 3 next back 0:20", id="two ahead"),
+        pytest.param({}, {0: 380.0, 1: 381.0}, True, "Alive 5 v 3 even in 0:21", id="two ahead"),
         pytest.param(
             {},
             {0: 369.0, 1: 380.0, 2: 381.0},
             True,
-            "Alive 5 v 2 next back 0:09",
+            "Alive 5 v 2 even in 0:21",
             id="one of them back in under ten seconds",
         ),
         pytest.param(
             {2: 390.0},
             {0: 380.0, 1: 381.0, 2: 382.0, 3: 383.0},
             True,
-            "Alive 4 v 1 next back 0:20",
+            "Alive 4 v 1 even in 0:22",
             id="you are dead and can hit nothing",
         ),
         pytest.param(
             {},
             {0: 380.0, 1: 381.0, 2: 382.0},
             False,
-            "Alive 5 v 2 next back 0:20",
+            "Alive 5 v 2 even in 0:22",
             id="what stands is not known",
         ),
     ],
@@ -442,33 +406,33 @@ async def test_their_next_building_stays_until_you_are_no_longer_three_ahead(
         enemies_back_at = {0: 372.0, 1: 374.0, 2: 375.0, 3: 390.0}
         opened = aram_state_with_dead(enemies_back_at=enemies_back_at)
         await push_state(page, with_bases(opened))
-        assert await pill_texts(page) == [["alive", "Alive 5 v 1 next back 0:12 outer turret"]]
+        assert await pill_texts(page) == [["alive", "Alive 5 v 1 even in 0:30 outer turret"]]
         late = aram_state_with_dead(enemies_back_at=enemies_back_at, game_time_seconds=369.5)
         await push_state(page, with_bases(late, "inhibitor_turret"))
-        assert await pill_texts(page) == [["alive", "Alive 5 v 1 next back 0:03 inhib turret"]]
+        assert await pill_texts(page) == [["alive", "Alive 5 v 1 even in 0:21 inhib turret"]]
         one_back = aram_state_with_dead(
             enemies_back_at={1: 374.0, 2: 375.0, 3: 390.0}, game_time_seconds=372.5
         )
         await push_state(page, with_bases(one_back, "inhibitor_turret"))
-        assert await pill_texts(page) == [["alive", "Alive 5 v 2 next back 0:02 inhib turret"]]
+        assert await pill_texts(page) == [["alive", "Alive 5 v 2 even in 0:18 inhib turret"]]
         two_ahead = aram_state_with_dead(
             enemies_back_at={2: 384.0, 3: 390.0}, game_time_seconds=373.0
         )
         await push_state(page, with_bases(two_ahead, "inhibitor_turret"))
-        assert await pill_texts(page) == [["alive", "Alive 5 v 3 next back 0:11"]]
+        assert await pill_texts(page) == [["alive", "Alive 5 v 3 even in 0:17"]]
         # It is a new moment, and needs its ten seconds again.
         three_ahead_again = aram_state_with_dead(
             enemies_back_at={1: 382.0, 2: 384.0, 3: 390.0}, game_time_seconds=375.0
         )
         await push_state(page, with_bases(three_ahead_again, "inhibitor_turret"))
-        assert await pill_texts(page) == [["alive", "Alive 5 v 2 next back 0:07"]]
+        assert await pill_texts(page) == [["alive", "Alive 5 v 2 even in 0:15"]]
 
 
 @pytest.mark.parametrize(
     ("allies_dead_with_you", "text"),
     [
-        pytest.param({}, "Alive 5 v 1 next back 0:07 outer turret", id="still three ahead"),
-        pytest.param({0: 372.0, 1: 372.0}, "Alive 5 v 1 next back 0:07", id="lead lost meanwhile"),
+        pytest.param({}, "Alive 5 v 1 even in 0:10 outer turret", id="still three ahead"),
+        pytest.param({0: 372.0, 1: 372.0}, "Alive 5 v 1 even in 0:10", id="lead lost meanwhile"),
     ],
 )
 async def test_a_building_named_before_your_death_is_named_after_it_if_the_lead_held(
@@ -478,7 +442,7 @@ async def test_a_building_named_before_your_death_is_named_after_it_if_the_lead_
         enemies_back_at = {0: 380.0, 1: 381.0, 2: 382.0, 3: 383.0}
         opened = aram_state_with_dead(enemies_back_at=enemies_back_at)
         await push_state(page, with_bases(opened))
-        assert await pill_texts(page) == [["alive", "Alive 5 v 1 next back 0:20 outer turret"]]
+        assert await pill_texts(page) == [["alive", "Alive 5 v 1 even in 0:23 outer turret"]]
         you_dead = aram_state_with_dead(
             allies_back_at={2: 373.0, **allies_dead_with_you},
             enemies_back_at=enemies_back_at,

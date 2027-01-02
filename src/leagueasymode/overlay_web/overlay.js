@@ -13,9 +13,10 @@
  */
 import { isOverlayState, overlayStateProblem, } from "./state.js";
 import { formatCountdown } from "./clock_text.js";
+import { NO_LEAD, followLead, leadCall, leadCallElement } from "./big_lead.js";
 import { applyLayout, enemyStripRoomPixels, isEditingLayout, keepCalloutsBesideOverview, keepWidgetsInWindow, startLayoutEditing, } from "./layout.js";
 import { listenForMarks, markButtonsElement, reportClickRegions } from "./marking.js";
-import { buildingToHit, formatTheirDamage, isNextBuildingNamed, leadCount, modeRecordElements, nexusTurretsElement, nextBuildingElement, numberedRowElement, overviewName, returnCount, } from "./off_rift.js";
+import { aliveCount, formatTheirDamage, leadCount, modeRecordElements, nexusTurretsElement, numberedRowElement, overviewName, returnCount, } from "./off_rift.js";
 import { updateRoastCard } from "./roast_card.js";
 import { speak } from "./speech.js";
 import { badgePlace, forgetMissedPictures, loadTheSpellPictures, spellPictureElement, } from "./spell_pictures.js";
@@ -116,8 +117,8 @@ const STRIP_EDGE_GAP_PIXELS = 8;
 let latestReceivedState = null;
 // Whether the count of a lead shows, off the Rift: once it does, it stays until the lead is gone.
 let isLeadCountShown = false;
-// Whether the enemy's next building is named beside it: it stays so until the lead is under three.
-let isBuildingNamed = false;
+// What is said of a big lead beside it, which goes by what was said a moment ago.
+let followedLead = NO_LEAD;
 // When the engine was last heard, a state or a sign of life, on this page's clock.
 let engineHeardAtMilliseconds = null;
 // Whether Tab or Option is held, as the macOS app tells the page; the details show while it is.
@@ -344,13 +345,16 @@ export function contestPill(contest) {
 }
 /**
  * Return the pill that counts who is alive, off the Rift: what you come back to while you are
- * dead, or else your team's lead, with the enemy's next building beside a big one; null with neither.
+ * dead, or else your team's lead, with what there is to say of a big one; null with neither.
  */
 function aliveCountPill(players, bases, gameTimeSeconds) {
     const lead = leadCount(players, gameTimeSeconds, isLeadCountShown);
     isLeadCountShown = lead !== null;
-    const count = returnCount(players, gameTimeSeconds) ?? lead;
-    isBuildingNamed = isNextBuildingNamed(players, gameTimeSeconds, isBuildingNamed);
+    followedLead = followLead(followedLead, players, bases, gameTimeSeconds);
+    const call = leadCall(followedLead, players, bases, gameTimeSeconds);
+    // "Time's up" is there until just after the lead is gone, and keeps the count with it.
+    const countWithCall = call?.kind === "times_up" ? aliveCount(players, gameTimeSeconds) : null;
+    const count = returnCount(players, gameTimeSeconds) ?? lead ?? countWithCall;
     if (count === null) {
         return null;
     }
@@ -362,8 +366,7 @@ function aliveCountPill(players, bases, gameTimeSeconds) {
         side: "neutral",
         isUp: false,
     };
-    const building = isBuildingNamed && count.kind === "alive" ? buildingToHit(players, bases, gameTimeSeconds) : null;
-    return building === null ? pill : { ...pill, nextBuilding: building };
+    return call === null || count.kind !== "alive" ? pill : { ...pill, leadCall: call };
 }
 /** Return the pill of a numbers advantage on the Rift, or of who is alive off it. */
 function standingPill(state, gameTimeSeconds) {
@@ -408,8 +411,8 @@ function pillElement(pill) {
         timeElement.textContent = pill.timeText;
         element.append(timeElement);
     }
-    if (pill.nextBuilding !== undefined) {
-        element.append(nextBuildingElement(pill.nextBuilding));
+    if (pill.leadCall !== undefined) {
+        element.append(leadCallElement(pill.leadCall));
     }
     if (pill.nexusTurretsStanding !== undefined) {
         element.append(nexusTurretsElement(pill.nexusTurretsStanding));

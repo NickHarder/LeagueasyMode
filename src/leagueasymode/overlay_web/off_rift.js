@@ -4,7 +4,7 @@
  * their damage is (the owner, 2027-01-01, choosing mock-ups 1, 2, 4 and 5 of six). There are no
  * lanes there, no camps, and no long game between two fights: what is worth a look is who is alive
  * and who is back when. And, since 2027-01-02, what stands of the two bases: the enemy's next
- * building beside a big lead, and the nexus turrets beside an inhibitor's time.
+ * building beside a big lead (`big_lead.ts`), and the nexus turrets beside an inhibitor's time.
  */
 import { formatCountdown } from "./clock_text.js";
 // A count shows from a gap of this many players. With one more or one fewer the owner's games
@@ -39,16 +39,35 @@ function isDownAt(card, atGameTimeSeconds) {
     const respawnsAtSeconds = card.respawns_at_game_time_seconds;
     return respawnsAtSeconds !== null && respawnsAtSeconds > atGameTimeSeconds;
 }
+/** Return when those of a side who are down at a time are back, the soonest first. */
+export function laterReturnsOf(players, side, atGameTimeSeconds) {
+    return players
+        .filter((card) => card.side === side && isDownAt(card, atGameTimeSeconds))
+        .flatMap((card) => card.respawns_at_game_time_seconds ?? [])
+        .sort((earlier, later) => earlier - later);
+}
 /** Return how many of a side are alive at a time, going by the respawns known now. */
-function aliveOf(players, side, atGameTimeSeconds) {
+export function aliveOf(players, side, atGameTimeSeconds) {
     return players.filter((card) => card.side === side && !isDownAt(card, atGameTimeSeconds)).length;
 }
 /** Return how many more of your team than of theirs are alive at a time. */
-function leadAt(players, atGameTimeSeconds) {
+export function leadAt(players, atGameTimeSeconds) {
     return aliveOf(players, "ally", atGameTimeSeconds) - aliveOf(players, "enemy", atGameTimeSeconds);
 }
+/**
+ * Return when your team is no longer ahead, going by the respawns known now: this moment when it is
+ * not ahead, and null when it still is with everyone back, as in a custom game of five against two.
+ */
+export function evenAtSeconds(players, gameTimeSeconds) {
+    const changesSeconds = [
+        gameTimeSeconds,
+        ...laterReturnsOf(players, "ally", gameTimeSeconds),
+        ...laterReturnsOf(players, "enemy", gameTimeSeconds),
+    ].sort((earlier, later) => earlier - later);
+    return changesSeconds.find((changeSeconds) => leadAt(players, changeSeconds) <= 0) ?? null;
+}
 /** Return whether the game is between two teams of at most five, as all but Arena are. */
-function isBetweenTwoTeams(players) {
+export function isBetweenTwoTeams(players) {
     return ["ally", "enemy"].every((side) => {
         const playerCount = players.filter((card) => card.side === side).length;
         return playerCount > 0 && playerCount <= LARGEST_TEAM;
@@ -80,35 +99,46 @@ export function returnCount(players, gameTimeSeconds) {
     };
 }
 /**
- * Return the count while your team is at least two players ahead: "Alive", "3 v 1", "next back
- * 0:07". Null otherwise; while you are alive and behind nothing shows (the owner did not choose
- * that mock-up).
- *
- * @param isShownAlready Whether the count showed a moment ago. Then it stays until the lead is
- *   gone; a new one has to last a few seconds.
+ * Return how long a lead lasts: "even in 0:17", until both teams have as many alive. Empty when it
+ * is over, and when the next of theirs is back for a lead that never ends (a smaller team).
  */
-export function leadCount(players, gameTimeSeconds, isShownAlready) {
-    const enemyReturnsSeconds = players
-        .filter((card) => card.side === "enemy" && isDownAt(card, gameTimeSeconds))
-        .flatMap((card) => card.respawns_at_game_time_seconds ?? []);
-    if (enemyReturnsSeconds.length === 0 ||
-        !isBetweenTwoTeams(players) ||
-        leadAt(players, gameTimeSeconds) < NOTABLE_GAP) {
-        return null;
+function leadClockText(players, gameTimeSeconds) {
+    const evenSeconds = evenAtSeconds(players, gameTimeSeconds);
+    if (evenSeconds !== null) {
+        return evenSeconds > gameTimeSeconds ? `even in ${formatCountdown(evenSeconds - gameTimeSeconds)}` : "";
     }
-    const soonReturnsSeconds = enemyReturnsSeconds.filter((returnSeconds) => returnSeconds < gameTimeSeconds + LEAD_LASTS_SECONDS);
-    const isLasting = soonReturnsSeconds.every((returnSeconds) => leadAt(players, returnSeconds) >= NOTABLE_GAP);
-    if (!isShownAlready && !isLasting) {
-        return null;
-    }
+    const nextBackSeconds = laterReturnsOf(players, "enemy", gameTimeSeconds)[0];
+    return nextBackSeconds === undefined ? "" : `next back ${formatCountdown(nextBackSeconds - gameTimeSeconds)}`;
+}
+/** Return the count of who is alive now, whoever is ahead: "Alive", "3 v 1", "even in 0:17". */
+export function aliveCount(players, gameTimeSeconds) {
     const allyCount = aliveOf(players, "ally", gameTimeSeconds);
     const enemyCount = aliveOf(players, "enemy", gameTimeSeconds);
     return {
         kind: "alive",
         beforeText: "Alive",
         countText: `${String(allyCount)} v ${String(enemyCount)}`,
-        afterText: `next back ${formatCountdown(Math.min(...enemyReturnsSeconds) - gameTimeSeconds)}`,
+        afterText: leadClockText(players, gameTimeSeconds),
     };
+}
+/**
+ * Return the count while your team is at least two players ahead. Null otherwise; while you are
+ * alive and behind nothing shows (the owner did not choose that mock-up).
+ *
+ * @param isShownAlready Whether the count showed a moment ago. Then it stays until the lead is
+ *   gone; a new one has to last a few seconds.
+ */
+export function leadCount(players, gameTimeSeconds, isShownAlready) {
+    const enemyReturnsSeconds = laterReturnsOf(players, "enemy", gameTimeSeconds);
+    if (enemyReturnsSeconds.length === 0 ||
+        !isBetweenTwoTeams(players) ||
+        leadAt(players, gameTimeSeconds) < NOTABLE_GAP) {
+        return null;
+    }
+    const isLasting = enemyReturnsSeconds
+        .filter((returnSeconds) => returnSeconds < gameTimeSeconds + LEAD_LASTS_SECONDS)
+        .every((returnSeconds) => leadAt(players, returnSeconds) >= NOTABLE_GAP);
+    return isShownAlready || isLasting ? aliveCount(players, gameTimeSeconds) : null;
 }
 /** Return how a building is named, short as the pills beside it are: "inhib turret". */
 function namedBuilding(base) {
@@ -126,7 +156,7 @@ function namedBuilding(base) {
     }
 }
 /** Return whether you are dead. */
-function isYouDownAt(players, gameTimeSeconds) {
+export function isYouDownAt(players, gameTimeSeconds) {
     return players.some((card) => card.is_you && isDownAt(card, gameTimeSeconds));
 }
 /**
@@ -140,16 +170,14 @@ export function isNextBuildingNamed(players, gameTimeSeconds, isNamedAlready) {
     if (leadAt(players, gameTimeSeconds) < BUILDING_LEAD) {
         return false;
     }
-    const theirDead = players.filter((card) => card.side === "enemy" && isDownAt(card, gameTimeSeconds));
     // With none of them dead, as in a custom game of five against two, there is nothing to name yet.
-    const isNextBackLater = theirDead.length > 0 &&
-        theirDead.every((card) => (card.respawns_at_game_time_seconds ?? 0) >= gameTimeSeconds + BUILDING_SECONDS);
+    const nextBackSeconds = laterReturnsOf(players, "enemy", gameTimeSeconds)[0];
+    const isNextBackLater = nextBackSeconds !== undefined && nextBackSeconds >= gameTimeSeconds + BUILDING_SECONDS;
     return isNamedAlready || (isNextBackLater && !isYouDownAt(players, gameTimeSeconds));
 }
 /**
  * Return the enemy's next building; null while you are dead and can hit nothing, and when what
- * stands is not known. It names the building and gives no order: Riot refuses apps that "dictate
- * player decisions".
+ * stands is not known.
  */
 export function buildingToHit(players, bases, gameTimeSeconds) {
     const enemyBase = bases.find((base) => base.side === "enemy");
@@ -158,17 +186,10 @@ export function buildingToHit(players, bases, gameTimeSeconds) {
         : namedBuilding(enemyBase);
 }
 /** Return the mark of a building: a turret, or the crystal of an inhibitor or a nexus. */
-function buildingMark(mark) {
+export function buildingMark(mark) {
     const element = document.createElement("span");
     element.className = "building-mark";
     element.dataset["building"] = mark;
-    return element;
-}
-/** Return the part of the count's box that names the enemy's next building. */
-export function nextBuildingElement(building) {
-    const element = document.createElement("span");
-    element.className = "pill-next";
-    element.append(buildingMark(building.mark), building.nameText);
     return element;
 }
 /** Return the two nexus turrets beside an inhibitor's time, those that fell dark and last. */
