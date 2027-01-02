@@ -3,7 +3,8 @@
  * is alive, each enemy by their number, each player's wins in the mode being played, and what
  * their damage is (the owner, 2027-01-01, choosing mock-ups 1, 2, 4 and 5 of six). There are no
  * lanes there, no camps, and no long game between two fights: what is worth a look is who is alive
- * and who is back when.
+ * and who is back when. And, since 2027-01-02, what stands of the two bases: the enemy's next
+ * building beside a big lead, and the nexus turrets beside an inhibitor's time.
  */
 import { formatCountdown } from "./clock_text.js";
 // A count shows from a gap of this many players. With one more or one fewer the owner's games
@@ -19,6 +20,12 @@ const RETURN_SHOWN_SECONDS = 10;
 // Who is back this soon after you is taken to come back with you. Counted at your own instant, the
 // box was right 52 times of 71: "1 v 5" a moment before an ally stands beside you.
 const BACK_TOGETHER_SECONDS = 1;
+// The enemy's next building is named from this lead, and from this long until the next of them is
+// back: about three times a game in the owner's 38 recorded games of ARAM: Mayhem. What such a
+// moment was worth in their games is in docs/log.md, 2027-01-02.
+const BUILDING_LEAD = 3;
+const BUILDING_SECONDS = 10;
+const NEXUS_TURRET_COUNT = 2;
 // Arena lists eight teams or more, where "yours against the rest" counts nothing.
 const LARGEST_TEAM = 5;
 const PERCENT = 100;
@@ -102,6 +109,67 @@ export function leadCount(players, gameTimeSeconds, isShownAlready) {
         countText: `${String(allyCount)} v ${String(enemyCount)}`,
         afterText: `next back ${formatCountdown(Math.min(...enemyReturnsSeconds) - gameTimeSeconds)}`,
     };
+}
+/** Return how a building is named, short as the pills beside it are: "inhib turret". */
+function namedBuilding(base) {
+    switch (base.next_building) {
+        case "outer_turret":
+            return { nameText: "outer turret", mark: "turret" };
+        case "inhibitor_turret":
+            return { nameText: "inhib turret", mark: "turret" };
+        case "inhibitor":
+            return { nameText: "inhib", mark: "crystal" };
+        case "nexus_turret":
+            return { nameText: base.nexus_turrets_standing > 1 ? "nexus turrets" : "nexus turret", mark: "turret" };
+        case "nexus":
+            return { nameText: "nexus", mark: "crystal" };
+    }
+}
+/**
+ * Return the enemy's next building, while your team is at least three players ahead with ten
+ * seconds or more until the next enemy is back. Null otherwise, while you are dead and can hit
+ * nothing, and when what stands is not known. It names the building and gives no order: Riot
+ * refuses apps that "dictate player decisions".
+ *
+ * @param isShownAlready Whether it showed a moment ago. Then it stays until the lead is under three.
+ */
+export function buildingToHit(players, bases, gameTimeSeconds, isShownAlready) {
+    const enemyBase = bases.find((base) => base.side === "enemy");
+    const isYouDown = players.some((card) => card.is_you && isDownAt(card, gameTimeSeconds));
+    if (enemyBase === undefined || isYouDown || leadAt(players, gameTimeSeconds) < BUILDING_LEAD) {
+        return null;
+    }
+    const isAnyBackSoon = players.some((card) => card.side === "enemy" &&
+        isDownAt(card, gameTimeSeconds) &&
+        !isDownAt(card, gameTimeSeconds + BUILDING_SECONDS));
+    return isAnyBackSoon && !isShownAlready ? null : namedBuilding(enemyBase);
+}
+/** Return the mark of a building: a turret, or the crystal of an inhibitor or a nexus. */
+function buildingMark(mark) {
+    const element = document.createElement("span");
+    element.className = "building-mark";
+    element.dataset["building"] = mark;
+    return element;
+}
+/** Return the part of the count's box that names the enemy's next building. */
+export function nextBuildingElement(building) {
+    const element = document.createElement("span");
+    element.className = "pill-next";
+    element.append(buildingMark(building.mark), building.nameText);
+    return element;
+}
+/** Return the two nexus turrets beside an inhibitor's time, those that fell dark and last. */
+export function nexusTurretsElement(standingCount) {
+    const element = document.createElement("span");
+    element.className = "nexus-turrets";
+    element.role = "img";
+    element.ariaLabel = `${standingCount} of ${NEXUS_TURRET_COUNT} nexus turrets standing`;
+    for (let place = 0; place < NEXUS_TURRET_COUNT; place += 1) {
+        const mark = buildingMark("turret");
+        mark.dataset["standing"] = place < standingCount ? "true" : "false";
+        element.append(mark);
+    }
+    return element;
 }
 /** Return what most of their damage is: "71% of their damage is physical"; null while unknown. */
 export function formatTheirDamage(enemyPhysicalShare) {

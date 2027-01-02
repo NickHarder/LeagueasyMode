@@ -76,6 +76,13 @@ async def test_the_page_says_how_an_enemy_is_picked_where_nobody_has_a_role() ->
     assert "1 is the top row" not in text
 
 
+async def test_the_page_explains_what_the_boxes_off_the_rift_name() -> None:
+    # In the overlay's own words, so that a player who looks one up finds it.
+    text = re.sub(r"<[^>]+>", "", " ".join((await page_text()).split()))
+    assert "names the next building you can hit: inhib turret" in text
+    assert "the box reads Nexus open, or Your nexus open" in text
+
+
 async def test_the_page_offers_open_with_league_and_promises_no_more_than_is_known() -> None:
     # Whether macOS takes it is macOS's to say, and so is its notice: neither has been seen yet.
     text = " ".join((await page_text()).split())

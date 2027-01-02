@@ -158,6 +158,50 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
   color: var(--widget-enemy);
 }
 
+/* The enemy's next building, in the count's box and set off from it, in the color of what is up. */
+.pill-next {
+  padding-left: 9px;
+  border-left: 1px solid var(--widget-border);
+  color: var(--widget-alive);
+}
+
+/* The marks of a building, drawn: a turret, and the crystal of an inhibitor or a nexus. */
+.building-mark {
+  display: inline-block;
+  width: 9px;
+  height: 12px;
+  margin-right: 5px;
+  vertical-align: -1.5px;
+  background: currentcolor;
+}
+
+.building-mark[data-building="turret"] {
+  clip-path: polygon(
+    10% 0, 30% 0, 30% 14%, 40% 14%, 40% 0, 60% 0, 60% 14%, 70% 14%, 70% 0, 90% 0,
+    90% 29%, 80% 39%, 80% 86%, 95% 86%, 95% 100%, 5% 100%, 5% 86%, 20% 86%, 20% 39%, 10% 29%
+  );
+}
+
+.building-mark[data-building="crystal"] {
+  clip-path: polygon(50% 0, 95% 35%, 50% 100%, 5% 35%);
+}
+
+/* The two turrets before a nexus, beside its inhibitor's time; one that fell is dark. Centered, for
+   on the text's baseline they made the pill a pixel taller on a Mac's screen. */
+.nexus-turrets {
+  display: inline-flex;
+  gap: 2px;
+  align-self: center;
+}
+
+.nexus-turrets .building-mark {
+  margin-right: 0;
+}
+
+.nexus-turrets .building-mark[data-standing="false"] {
+  opacity: 0.25;
+}
+
 /* Below League's kill feed (top right, to 30% of the window's height), so it covers none of it. */
 .enemy-strip {
   position: fixed;

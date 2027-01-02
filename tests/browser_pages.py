@@ -90,12 +90,14 @@ async def one_chromium() -> AsyncIterator[None]:
 
 @contextlib.asynccontextmanager
 async def open_page(
-    *, width: int, height: int, permissions: Sequence[str] = ()
+    *, width: int, height: int, permissions: Sequence[str] = (), device_scale_factor: float = 1
 ) -> AsyncIterator[Page]:
-    """An empty page in a context of its own, in a window of a size."""
+    """An empty page in a context of its own, in a window of a size; a Mac's screen has scale 2."""
     assert _open_browsers, "Chromium is only open for tests marked `browser`"
     context = await _open_browsers[0].new_context(
-        viewport={"width": width, "height": height}, permissions=permissions
+        viewport={"width": width, "height": height},
+        permissions=permissions,
+        device_scale_factor=device_scale_factor,
     )
     try:
         yield await context.new_page()

@@ -15,7 +15,7 @@ import { isOverlayState, overlayStateProblem, } from "./state.js";
 import { formatCountdown } from "./clock_text.js";
 import { applyLayout, enemyStripRoomPixels, isEditingLayout, keepCalloutsBesideOverview, keepWidgetsInWindow, startLayoutEditing, } from "./layout.js";
 import { listenForMarks, markButtonsElement, reportClickRegions } from "./marking.js";
-import { formatTheirDamage, leadCount, modeRecordElements, numberedRowElement, overviewName, returnCount, } from "./off_rift.js";
+import { buildingToHit, formatTheirDamage, leadCount, modeRecordElements, nexusTurretsElement, nextBuildingElement, numberedRowElement, overviewName, returnCount, } from "./off_rift.js";
 import { updateRoastCard } from "./roast_card.js";
 import { speak } from "./speech.js";
 import { badgePlace, forgetMissedPictures, loadTheSpellPictures, spellPictureElement, } from "./spell_pictures.js";
@@ -116,6 +116,8 @@ const STRIP_EDGE_GAP_PIXELS = 8;
 let latestReceivedState = null;
 // Whether the count of a lead shows, off the Rift: once it does, it stays until the lead is gone.
 let isLeadCountShown = false;
+// Whether the enemy's next building shows beside it: it stays until the lead is under three.
+let isBuildingShown = false;
 // When the engine was last heard, a state or a sign of life, on this page's clock.
 let engineHeardAtMilliseconds = null;
 // Whether Tab or Option is held, as the macOS app tells the page; the details show while it is.
@@ -262,22 +264,33 @@ export function buffPill(timer, gameTimeSeconds) {
 }
 /**
  * Return the pill for a destroyed inhibitor, or null once it is back. Its lane is named on the
- * Rift only: ARAM's map has one inhibitor a side.
+ * Rift only: ARAM's map has one inhibitor a side. There the nexus can be hit while the inhibitor is
+ * down and no nexus turret stands, so the pill has those turrets, and says "Nexus open" without.
+ *
+ * @param bases What stands of each base on ARAM's map; empty on the Rift and while not known.
  */
-export function inhibitorPill(timer, gameTimeSeconds, isOnTheRift) {
+export function inhibitorPill(timer, gameTimeSeconds, isOnTheRift, bases) {
     const remainingSeconds = timer.respawns_at_game_time_seconds - gameTimeSeconds;
     if (remainingSeconds <= 0) {
         return null;
     }
-    const sideText = timer.side === "ally" ? "Your" : "Enemy";
+    const isYours = timer.side === "ally";
+    const sideText = isYours ? "Your" : "Enemy";
     const provisionalMark = timer.is_rule_verified ? "" : PROVISIONAL_MARK;
-    return {
+    const pill = {
         label: isOnTheRift ? `${sideText} ${LANE_NAMES[timer.lane]} inhib` : `${sideText} inhib`,
         timeText: `${provisionalMark}${formatCountdown(remainingSeconds)}`,
         kind: "inhibitor",
         side: timer.side,
         isUp: false,
     };
+    const standingCount = bases.find((base) => base.side === timer.side)?.nexus_turrets_standing;
+    if (standingCount === undefined) {
+        return pill;
+    }
+    return standingCount > 0
+        ? { ...pill, nexusTurretsStanding: standingCount }
+        : { ...pill, label: isYours ? "Your nexus open" : "Nexus open" };
 }
 /**
  * Return the pill of one side's turrets down, lane by lane: "Enemy turrets · top 1 · bot 3, inhib
@@ -331,27 +344,31 @@ export function contestPill(contest) {
 }
 /**
  * Return the pill that counts who is alive, off the Rift: what you come back to while you are
- * dead, or else your team's lead; null with neither.
+ * dead, or else your team's lead, with the enemy's next building beside a big one; null with neither.
  */
-function aliveCountPill(players, gameTimeSeconds) {
+function aliveCountPill(players, bases, gameTimeSeconds) {
     const lead = leadCount(players, gameTimeSeconds, isLeadCountShown);
     isLeadCountShown = lead !== null;
     const count = returnCount(players, gameTimeSeconds) ?? lead;
-    return count === null
-        ? null
-        : {
-            label: count.beforeText,
-            countText: count.countText,
-            timeText: count.afterText,
-            kind: count.kind,
-            side: "neutral",
-            isUp: false,
-        };
+    const building = count?.kind === "alive" ? buildingToHit(players, bases, gameTimeSeconds, isBuildingShown) : null;
+    isBuildingShown = building !== null;
+    if (count === null) {
+        return null;
+    }
+    const pill = {
+        label: count.beforeText,
+        countText: count.countText,
+        timeText: count.afterText,
+        kind: count.kind,
+        side: "neutral",
+        isUp: false,
+    };
+    return building === null ? pill : { ...pill, nextBuilding: building };
 }
 /** Return the pill of a numbers advantage on the Rift, or of who is alive off it. */
 function standingPill(state, gameTimeSeconds) {
     if (!state.is_summoners_rift) {
-        return aliveCountPill(state.players, gameTimeSeconds);
+        return aliveCountPill(state.players, state.howling_abyss_bases, gameTimeSeconds);
     }
     return state.numbers_window === null ? null : numbersPill(state.numbers_window, gameTimeSeconds);
 }
@@ -361,7 +378,7 @@ function stripPills(state, gameTimeSeconds) {
         standingPill(state, gameTimeSeconds),
         ...state.objectives.map((timer) => objectivePill(timer, gameTimeSeconds)),
         ...state.buffs.map((timer) => buffPill(timer, gameTimeSeconds)),
-        ...state.inhibitors.map((timer) => inhibitorPill(timer, gameTimeSeconds, state.is_summoners_rift)),
+        ...state.inhibitors.map((timer) => inhibitorPill(timer, gameTimeSeconds, state.is_summoners_rift, state.howling_abyss_bases)),
         structuresPill(state.structures, "enemy"),
         structuresPill(state.structures, "ally"),
         ...(state.preferences.show_contests ? state.contests.map(contestPill) : []),
@@ -390,6 +407,12 @@ function pillElement(pill) {
         timeElement.className = "pill-time";
         timeElement.textContent = pill.timeText;
         element.append(timeElement);
+    }
+    if (pill.nextBuilding !== undefined) {
+        element.append(nextBuildingElement(pill.nextBuilding));
+    }
+    if (pill.nexusTurretsStanding !== undefined) {
+        element.append(nexusTurretsElement(pill.nexusTurretsStanding));
     }
     return element;
 }

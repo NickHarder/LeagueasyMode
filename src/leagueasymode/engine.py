@@ -31,6 +31,7 @@ from leagueasymode.inference.gold import (
     player_key,
     team_gold,
 )
+from leagueasymode.inference.howling_abyss import howling_abyss_bases
 from leagueasymode.inference.jungle_path import JunglePathTracker
 from leagueasymode.inference.objectives import (
     buff_timers,
@@ -249,6 +250,7 @@ def compute_overlay_state(
         buffs=buffs,
         inhibitors=inhibitors,
         structures=lane_structures(snapshot) if on_the_rift else [],
+        howling_abyss_bases=howling_abyss_bases(snapshot),
         players=cards,
         numbers_window=numbers_window(snapshot),
         team_item_gold=teams_item_gold,
