@@ -18,10 +18,11 @@ from game_payloads import (
     inhibitor_respawned_event,
     turret_killed_event,
 )
-from leagueasymode.engine import compute_overlay_state
+from leagueasymode.engine import OverlayEngine, compute_overlay_state
 from leagueasymode.game_state import GameSnapshot
 from leagueasymode.inference.howling_abyss import howling_abyss_bases
 from leagueasymode.overlay_state import HowlingAbyssBase
+from test_engine_gaps import MISSES_BEFORE_NO_GAME, ScriptedGame
 
 HOWLING_ABYSS: Final = 12
 ALLY: Final = DEFAULT_PLAYERS[0].riot_id_game_name
@@ -121,8 +122,24 @@ def test_once_the_inhibitor_is_back_it_is_next_again_and_the_nexus_turrets_stay_
     assert their_base(snapshot_at(1210.0, *THEIR_BASE_FALLS, back, down_again)) == ("nexus", 0)
 
 
+def test_a_player_on_the_red_side_has_the_bases_the_other_way_round() -> None:
+    # Half of all games are played from there, and this is the same game seen from it.
+    answer = all_game_data(
+        845.0,
+        [game_start_event(), *THEIR_BASE_FALLS[:4]],
+        active_player_index=6,
+        map_number=HOWLING_ABYSS,
+        game_mode="KIWI",
+    )
+    assert howling_abyss_bases(GameSnapshot.model_validate(answer)) == [
+        HowlingAbyssBase(side="ally", next_building="nexus_turret", nexus_turrets_standing=1),
+        HowlingAbyssBase(side="enemy", next_building="outer_turret", nexus_turrets_standing=2),
+    ]
+
+
 def test_a_building_deeper_in_says_those_before_it_are_down() -> None:
-    # The game's own feed lacks the outer turret in one of the recorded games.
+    # No recorded game lacks one of them, but for the one whose feed started over, where nothing is
+    # said. Should a feed lack one all the same, the next fall puts it right.
     assert their_base(snapshot_at(560.0, their_turret(1, 540.0, 2))) == ("inhibitor", 2)
     assert their_base(snapshot_at(840.0, their_inhibitor(1, 830.0))) == ("nexus_turret", 2)
     assert their_base(snapshot_at(1100.0, their_inhibitor(1, 830.0))) == ("inhibitor", 2)
@@ -153,6 +170,47 @@ def test_nothing_is_said_when_the_feed_may_have_missed_a_fall() -> None:
         all_game_data(600.0, [their_turret(1, 430.0, 3)], map_number=HOWLING_ABYSS)
     )
     assert howling_abyss_bases(without_a_start) == []
+
+
+@pytest.mark.parametrize(
+    "first_feed_after",
+    [
+        pytest.param([], id="an empty feed"),
+        pytest.param([their_turret(0, 1016.0, 5)], id="a feed without a start"),
+    ],
+)
+async def test_nothing_is_said_from_the_first_answer_after_a_reconnect_on(
+    first_feed_after: list[FeedEntry],
+) -> None:
+    # The engine puts the entries from before in front of it, and by those alone it looked whole:
+    # a nexus turret that fell in the silence still stood.
+    before = answer_at(989.8, *THEIR_BASE_FALLS[:4])
+    after = [
+        all_game_data(time, first_feed_after, map_number=HOWLING_ABYSS, game_mode="KIWI")
+        for time in (1016.3, 1016.8)
+    ]
+    silence: list[JsonValue | None] = [None] * MISSES_BEFORE_NO_GAME
+    back_whole = answer_at(1017.3, *THEIR_BASE_FALLS)
+    engine = OverlayEngine(
+        ScriptedGame([before, *silence, *after, back_whole]), poll_interval_seconds=0.5
+    )
+    await engine._take_one_answer()
+    assert [base.next_building for base in engine.current_state.howling_abyss_bases] == [
+        "outer_turret",
+        "nexus_turret",
+    ]
+    for _ in silence:
+        await engine._take_one_answer()
+    for _ in after:
+        await engine._take_one_answer()
+        assert engine.current_state.is_game_running
+        assert engine.current_state.howling_abyss_bases == []
+    # A feed that comes back with all it had has missed nothing.
+    await engine._take_one_answer()
+    assert [base.next_building for base in engine.current_state.howling_abyss_bases] == [
+        "outer_turret",
+        "nexus",
+    ]
 
 
 def test_a_feed_started_over_before_any_building_can_fall_has_missed_none() -> None:

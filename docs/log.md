@@ -13,8 +13,12 @@ skill has the format.
   building that can be hit, "inhib turret", from three ahead with ten seconds to go. One rule came
   from the recorded games and not from the drawing: once named, it stays until the lead is under
   three, because a name that left with the last ten seconds would have shown for under two seconds
-  37 times of 135. In the 38 recorded games each of the 251 buildings that fell was the one named
+  28 times of 119. In the 38 recorded games each of the 251 buildings that fell was the one named
   just before. After a reconnect the game forgets what fell, so neither is shown then.
+  Three readers then looked for faults, and three more tried to refute what they found. Fixed since:
+  an empty answer right after a reconnect was taken for a whole feed, so a nexus turret that fell in
+  the silence still stood; the name was missed at exactly ten seconds; and after a death of yours it
+  did not come back though the lead had held.
 - A marked summoner spell shows League's own picture and the time left, where it showed a letter.
   The owner asked: "Instead of F shouldn't it show a symbol since flash isn't always f". The
   pictures come from Riot's Data Dragon with the rest of the patch, once a patch, and the letters

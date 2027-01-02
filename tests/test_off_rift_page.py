@@ -346,6 +346,31 @@ async def test_three_or_more_ahead_the_box_names_their_next_building(
         marks = page.locator("#objective-pills .pill-next .building-mark")
         await expect(marks).to_have_count(1)
         await expect(marks).to_have_attribute("data-building", mark)
+        await expect(marks).to_be_visible()
+        # As the owner chose it: set off by a line, in the color of what is up, its mark drawn.
+        part = page.locator("#objective-pills .pill-next")
+        await expect(part).to_have_css("color", "rgb(240, 199, 94)")
+        await expect(part).to_have_css("border-left-width", "1px")
+        await expect(marks).to_have_css("clip-path", re.compile("^polygon"))
+
+
+@pytest.mark.parametrize(
+    ("first_back_at", "is_named"), [(369.9, False), (370.0, True), (370.1, True)]
+)
+async def test_their_next_building_is_named_from_ten_seconds_on(
+    tmp_path: Path,
+    first_back_at: float,
+    is_named: bool,
+) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        # Asked of the rule itself, for the page's clock runs on before it draws.
+        state = aram_state_with_dead(enemies_back_at={0: first_back_at, 1: 380.0, 2: 381.0})
+        answer = await page.evaluate(
+            """async (cards) =>
+                (await import('/off_rift.js')).isNextBuildingNamed(cards, 360, false)""",
+            state.model_dump(mode="json")["players"],
+        )
+        assert answer == is_named
 
 
 @pytest.mark.parametrize(
@@ -391,8 +416,8 @@ async def test_their_next_building_is_not_named(
 async def test_their_next_building_stays_until_you_are_no_longer_three_ahead(
     tmp_path: Path,
 ) -> None:
-    # Gone with the last ten seconds, it would have shown for under two seconds 37 times in the 38
-    # recorded games; staying, 14 times, and for 17 seconds at the median.
+    # Gone with the last ten seconds, it would have shown for under two seconds 28 times in the 38
+    # recorded games; staying, 11 times, and for 17 seconds at the median.
     async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
         enemies_back_at = {0: 372.0, 1: 374.0, 2: 375.0, 3: 390.0}
         opened = aram_state_with_dead(enemies_back_at=enemies_back_at)
@@ -420,6 +445,33 @@ async def test_their_next_building_stays_until_you_are_no_longer_three_ahead(
 
 
 @pytest.mark.parametrize(
+    ("allies_dead_with_you", "text"),
+    [
+        pytest.param({}, "Alive 5 v 1 next back 0:07 outer turret", id="still three ahead"),
+        pytest.param({0: 372.0, 1: 372.0}, "Alive 5 v 1 next back 0:07", id="lead lost meanwhile"),
+    ],
+)
+async def test_a_building_named_before_your_death_is_named_after_it_if_the_lead_held(
+    tmp_path: Path, allies_dead_with_you: dict[int, float], text: str
+) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        enemies_back_at = {0: 380.0, 1: 381.0, 2: 382.0, 3: 383.0}
+        opened = aram_state_with_dead(enemies_back_at=enemies_back_at)
+        await push_state(page, with_bases(opened))
+        assert await pill_texts(page) == [["alive", "Alive 5 v 1 next back 0:20 outer turret"]]
+        you_dead = aram_state_with_dead(
+            allies_back_at={2: 373.0, **allies_dead_with_you},
+            enemies_back_at=enemies_back_at,
+            game_time_seconds=361.0,
+        )
+        await push_state(page, with_bases(you_dead))
+        await expect(page.locator(".pill-next")).to_have_count(0)
+        you_back = aram_state_with_dead(enemies_back_at=enemies_back_at, game_time_seconds=373.5)
+        await push_state(page, with_bases(you_back))
+        assert await pill_texts(page) == [["alive", text]]
+
+
+@pytest.mark.parametrize(
     ("enemy_standing", "ally_standing", "texts", "marks"),
     [
         (2, 1, ["Enemy inhib 3:15", "Your inhib 2:32"], [[True, True], [True, False]]),
@@ -444,6 +496,11 @@ async def test_an_inhibitors_pill_says_what_guards_the_nexus(
         await push_state(page, state)
         assert await pill_texts(page) == [["inhibitor", text] for text in texts]
         assert await page.evaluate(NEXUS_TURRETS) == marks
+        # One that fell is dark: drawn like the other, it would say that it stands.
+        for is_standing, opacity in ((True, "1"), (False, "0.25")):
+            drawn = page.locator(f'.building-mark[data-standing="{str(is_standing).lower()}"]')
+            for place in range(sum(pill.count(is_standing) for pill in marks)):
+                await expect(drawn.nth(place)).to_have_css("opacity", opacity)
         # A screen reader is told what the drawing says.
         for standing in {enemy_standing, ally_standing} - {0}:
             drawing = page.get_by_role("img", name=f"{standing} of 2 nexus turrets standing")

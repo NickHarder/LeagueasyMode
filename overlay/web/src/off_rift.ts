@@ -158,32 +158,49 @@ function namedBuilding(base: HowlingAbyssBase): NamedBuilding {
   }
 }
 
+/** Return whether you are dead. */
+function isYouDownAt(players: readonly PlayerCard[], gameTimeSeconds: number): boolean {
+  return players.some((card) => card.is_you && isDownAt(card, gameTimeSeconds));
+}
+
 /**
- * Return the enemy's next building, while your team is at least three players ahead with ten
- * seconds or more until the next enemy is back. Null otherwise, while you are dead and can hit
- * nothing, and when what stands is not known. It names the building and gives no order: Riot
- * refuses apps that "dictate player decisions".
+ * Return whether the enemy's next building is named: from your team at least three players ahead,
+ * you alive, and ten seconds or more until the next enemy is back.
  *
- * @param isShownAlready Whether it showed a moment ago. Then it stays until the lead is under three.
+ * @param isNamedAlready Whether it was a moment ago. Then it stays so until the lead is under
+ *   three, also through a death of yours, while which it does not show (`buildingToHit`).
+ */
+export function isNextBuildingNamed(
+  players: readonly PlayerCard[],
+  gameTimeSeconds: number,
+  isNamedAlready: boolean,
+): boolean {
+  if (leadAt(players, gameTimeSeconds) < BUILDING_LEAD) {
+    return false;
+  }
+  const isNextBackSoon = players.some(
+    (card) =>
+      card.side === "enemy" &&
+      isDownAt(card, gameTimeSeconds) &&
+      (card.respawns_at_game_time_seconds ?? 0) < gameTimeSeconds + BUILDING_SECONDS,
+  );
+  return isNamedAlready || (!isNextBackSoon && !isYouDownAt(players, gameTimeSeconds));
+}
+
+/**
+ * Return the enemy's next building; null while you are dead and can hit nothing, and when what
+ * stands is not known. It names the building and gives no order: Riot refuses apps that "dictate
+ * player decisions".
  */
 export function buildingToHit(
   players: readonly PlayerCard[],
   bases: readonly HowlingAbyssBase[],
   gameTimeSeconds: number,
-  isShownAlready: boolean,
 ): NamedBuilding | null {
   const enemyBase = bases.find((base) => base.side === "enemy");
-  const isYouDown = players.some((card) => card.is_you && isDownAt(card, gameTimeSeconds));
-  if (enemyBase === undefined || isYouDown || leadAt(players, gameTimeSeconds) < BUILDING_LEAD) {
-    return null;
-  }
-  const isAnyBackSoon = players.some(
-    (card) =>
-      card.side === "enemy" &&
-      isDownAt(card, gameTimeSeconds) &&
-      !isDownAt(card, gameTimeSeconds + BUILDING_SECONDS),
-  );
-  return isAnyBackSoon && !isShownAlready ? null : namedBuilding(enemyBase);
+  return enemyBase === undefined || isYouDownAt(players, gameTimeSeconds)
+    ? null
+    : namedBuilding(enemyBase);
 }
 
 /** Return the mark of a building: a turret, or the crystal of an inhibitor or a nexus. */

@@ -9,7 +9,7 @@ nexuses; the other fell 1.5 seconds after it was due back.
 
 from typing import Final, Literal
 
-from leagueasymode.game_state import GameSnapshot
+from leagueasymode.game_state import EventList, GameSnapshot
 from leagueasymode.inference.gold import TURRET_KILLED_EVENT
 from leagueasymode.inference.objectives import (
     HOWLING_ABYSS_MAP_NUMBER,
@@ -40,39 +40,45 @@ NEXUS_TURRET_TIER: Final[TurretTier] = "nexus"
 NEXUS_TURRET_COUNT: Final = 2
 
 
-def howling_abyss_bases(snapshot: GameSnapshot) -> list[HowlingAbyssBase]:
+def howling_abyss_bases(
+    snapshot: GameSnapshot, feed_as_sent: EventList | None = None
+) -> list[HowlingAbyssBase]:
     """Return what still stands of each side's base, on the Howling Abyss.
 
     Args:
         snapshot: The game's state, with the game's whole feed.
+        feed_as_sent: The feed of the game's answer as it came, where the snapshot's has entries
+            from before a reconnect put back in front (`kept_feed.py`); None when it is the same.
 
     Returns:
         The player's base and the enemy's; none on any other map, or when the feed may have missed
         a building's fall (`_holds_every_fall`).
     """
     is_on_the_abyss = snapshot.game_data.map_number == HOWLING_ABYSS_MAP_NUMBER
-    if not is_on_the_abyss or not _holds_every_fall(snapshot):
+    if not is_on_the_abyss or not _holds_every_fall(
+        feed_as_sent if feed_as_sent is not None else snapshot.event_list
+    ):
         return []
     inhibitors_down = {timer.side for timer in inhibitor_timers(snapshot)}
     return [_base_of(snapshot, side, is_inhibitor_down=side in inhibitors_down) for side in SIDES]
 
 
-def _holds_every_fall(snapshot: GameSnapshot) -> bool:
+def _holds_every_fall(feed_as_sent: EventList) -> bool:
     """Return whether the feed can have missed no building's fall.
 
     After a reconnect the game starts the feed over, with a "GameStart" of that moment. What fell
     while the game was silent is then in no feed, nor what fell before when this engine was not
-    running yet.
+    running yet. So an answer whose feed is empty or has no start says nothing either.
 
     Args:
-        snapshot: The game's state.
+        feed_as_sent: The feed, as the game sent it last.
 
     Returns:
         Whether the feed has a start, and every start in it is from before any building can fall.
     """
     start_times_seconds = [
         event.event_time_seconds
-        for event in snapshot.event_list.events
+        for event in feed_as_sent.events
         if event.event_name == GAME_START_EVENT
     ]
     return bool(start_times_seconds) and max(start_times_seconds) < NO_BUILDING_FALLS_BEFORE_SECONDS
