@@ -1,5 +1,7 @@
 import dataclasses
+import runpy
 from collections.abc import Collection
+from pathlib import Path
 from typing import Final
 
 import pytest
@@ -12,6 +14,7 @@ from leagueasymode.inference.their_damage import (
     usual_damage_of_champions,
 )
 from leagueasymode.patch_data import ItemCatalog
+from leagueasymode.player_intel import ARAM_MAYHEM_QUEUE_IDS
 
 MAGES: Final = ("Ahri", "Lux", "Brand", "Veigar", "Zyra")
 FIGHTERS: Final = ("Darius", "Garen", "Zed", "Jinx", "Caitlyn")
@@ -123,6 +126,40 @@ def test_every_champion_is_known_on_both_maps_by_the_games_own_name() -> None:
     # The game's name for Wukong, and one whose capitals differ between the game's files.
     assert {"monkeyking", "fiddlesticks"} <= set(abyss)
     assert all(damage.physical + damage.magic > 0 for damage in (*abyss.values(), *rift.values()))
+
+
+def test_a_champion_known_from_howling_abyss_alone_counts_at_the_rifts_size() -> None:
+    # A review, 2027-01-02: 42 champions with too few Rift games stood in the Rift's table with
+    # what they deal in ARAM: Mayhem, three times as much, so a Ryze counted as three.
+    script = runpy.run_path(
+        str(Path(__file__).resolve().parents[1] / "scripts" / "make_champion_damage.py")
+    )
+    line = script["DamageLine"]
+    rift_queue, mayhem_queue = 420, min(ARAM_MAYHEM_QUEUE_IDS)
+    lines = [
+        *[line(1, rift_queue, 100.0, 300.0), line(1, mayhem_queue, 300.0, 900.0)] * 3,
+        *[line(2, mayhem_queue, 200.0, 1000.0)] * 3,
+    ]
+    usual_damage = script["usual_damage"](lines, {1: "Lux", 2: "Ryze"})
+    damage_of = {
+        (damage_map, alias): (damage.physical, damage.magic)
+        for damage_map, damage_by_alias in usual_damage.items()
+        for alias, damage in damage_by_alias.items()
+    }
+    assert damage_of["summoners_rift", "Lux"] == (100.0, 300.0)
+    assert damage_of["howling_abyss", "Ryze"] == (200.0, 1000.0)
+    # A third of it, as Lux deals there; five sixths of it still magic.
+    assert damage_of["summoners_rift", "Ryze"] == pytest.approx((200.0 / 3, 1000.0 / 3))
+
+
+def test_everyone_deals_less_in_a_minute_on_the_rift() -> None:
+    # Nobody fights all game there. One who does not was averaged over another map's games.
+    abyss, rift = (usual_damage_of_champions(name) for name in ("howling_abyss", "summoners_rift"))
+    assert [
+        alias
+        for alias, damage in rift.items()
+        if damage.physical + damage.magic >= abyss[alias].physical + abyss[alias].magic
+    ] == []
 
 
 def test_nobody_to_fight_has_no_share() -> None:

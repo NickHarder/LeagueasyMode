@@ -10,6 +10,7 @@ again on newer recordings when champions are added or changed:
 """
 
 import argparse
+import dataclasses
 import json
 import sys
 from collections import defaultdict
@@ -41,7 +42,8 @@ QUEUE_IDS: Final[Mapping[DamageMap, frozenset[int]]] = {
 }
 # A shorter one was given up early, and its damage is that of the first fights.
 SHORTEST_GAME_SECONDS: Final = 600
-# With fewer games of a champion on a map, those on both maps count; with fewer on both, none.
+# With fewer games of a champion on a map, those elsewhere count too, at that map's size; with fewer
+# on both maps together, none.
 FEWEST_GAMES: Final = 3
 SECONDS_PER_MINUTE: Final = 60.0
 WORKER_COUNT: Final = 3
@@ -161,8 +163,8 @@ def usual_damage(
         alias_by_id: The champions' names.
 
     Returns:
-        By map, then by champion: the map's own games where there are enough, both maps' where
-        there are not, and no champion with too few on both.
+        By map, then by champion: the map's own games where there are enough; where there are not,
+        the other map's too, at this map's size; and no champion with too few on both.
     """
     lines_by_champion: defaultdict[str, list[DamageLine]] = defaultdict(list)
     for line in lines:
@@ -170,13 +172,63 @@ def usual_damage(
             lines_by_champion[alias_by_id[line.champion_id]].append(line)
     return {
         damage_map: {
-            alias: _average(on_the_map if len(on_the_map) >= FEWEST_GAMES else everywhere)
-            for alias, everywhere in sorted(lines_by_champion.items())
-            if len(everywhere) >= FEWEST_GAMES
-            for on_the_map in [[line for line in everywhere if line.queue_id in queue_ids]]
+            alias: _average(on_the_map)
+            if len(on_the_map) >= FEWEST_GAMES
+            else _average([*on_the_map, *(_scaled(line, size_ratio) for line in elsewhere)])
+            for alias, (on_the_map, elsewhere) in lines_by_place.items()
+            if len(on_the_map) + len(elsewhere) >= FEWEST_GAMES
         }
         for damage_map, queue_ids in QUEUE_IDS.items()
+        for lines_by_place in [
+            {
+                alias: (
+                    [line for line in champion_lines if line.queue_id in queue_ids],
+                    [line for line in champion_lines if line.queue_id not in queue_ids],
+                )
+                for alias, champion_lines in sorted(lines_by_champion.items())
+            }
+        ]
+        for size_ratio in [_size_ratio(lines_by_place.values())]
     }
+
+
+def _size_ratio(lines_by_place: Iterable[tuple[list[DamageLine], list[DamageLine]]]) -> float:
+    """Return how much a champion deals in a minute on one map for each point it deals elsewhere.
+
+    In ARAM: Mayhem it is about three times what it is on the Rift, where no one fights all game:
+    unscaled, a champion known from there alone would count as three.
+
+    Args:
+        lines_by_place: Each champion's games on the map, and those elsewhere.
+
+    Returns:
+        The ratio over the champions with enough games of both; 1 without any.
+    """
+    totals = [
+        (here.physical + here.magic, there.physical + there.magic)
+        for on_the_map, elsewhere in lines_by_place
+        if min(len(on_the_map), len(elsewhere)) >= FEWEST_GAMES
+        for here, there in [(_average(on_the_map), _average(elsewhere))]
+    ]
+    elsewhere_total = sum(there for _, there in totals)
+    return sum(here for here, _ in totals) / elsewhere_total if elsewhere_total > 0 else 1.0
+
+
+def _scaled(line: DamageLine, size_ratio: float) -> DamageLine:
+    """Return a game's damage at another map's size, its split between the kinds kept.
+
+    Args:
+        line: The game.
+        size_ratio: What to multiply by.
+
+    Returns:
+        The same line, larger or smaller.
+    """
+    return dataclasses.replace(
+        line,
+        physical_per_minute=line.physical_per_minute * size_ratio,
+        magic_per_minute=line.magic_per_minute * size_ratio,
+    )
 
 
 def _average(lines: list[DamageLine]) -> ChampionDamage:

@@ -4,7 +4,7 @@ title: Architecture
 description: How LeagueasyMode is built, from League's local APIs through the Python engine to the overlay drawn over the game, with its trust boundaries, failure behavior, deviations from the plan, and each capability traced to a use case, an audit finding and a key metric.
 tags: [architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-02T18:48:32Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T19:08:25Z }
 ---
 
 # Architecture
@@ -44,10 +44,10 @@ only one real recording exists, cancelled at 0:00 (DQ-01), so every estimator is
 until the owner's games arrive.
 
 Since the owner's first real games the design leans hard toward restraint. At a glance the overlay
-shows timers, the newest two callouts that ask for an action, and on the Rift one short line an
-enemy (elsewhere the count of who is alive and the spells marked); the
-details, the Tab overview and the spell buttons show only while Tab or Option is held or the player
-is dead, and only then does the window take a click. Off Summoner's Rift, the Rift's timers,
+shows what is about to matter: a monster around its spawn, who is alive beside a lead, what of a base
+stands open, the buffs' and inhibitors' times, the spells marked and, in the first minutes, where
+their jungler goes. The details, the Tab overview and the spell buttons show only while Tab or
+Option is held, and only then does the window take a click. Off Summoner's Rift, the Rift's timers,
 roles and models are left out. These came from the owner's own words, not the plan, and the
 deviation register records them.
 
@@ -84,7 +84,7 @@ for one user and not for a public download; and enemy ultimate marks stay, again
 5. `overlay_server.py` sends it as one SSE event on `/events`.
 6. The page (`overlay/web/src/overlay.ts`) validates it with its type guards (`state.ts`) and
    draws the widgets four times a second, at a glance or with details as the key and the
-   player's death say (`areDetailsShown`).
+   setting say (`areDetailsShown`).
 7. The Swift panel (`OverlayPanel.swift`) shows the page over League's window, tells it when Tab
    or Option is held (`DetailsKey`), and takes a click only over a spell button.
 8. After the game the recorder closes the recording with the client's timeline, the engine scores
@@ -139,7 +139,7 @@ and run in threads while the next game may start (PERF-06).
 | DV-03 | Packaging: a signed app (phase 7) | The owner chose no signing (phase 7 plan, approved) | Ad hoc signature, "Open Anyway" once, auto-update from prereleases (SEC-01) |
 | DV-04 | Recordings anonymized before going into the public repo | The owner: a private repository (2026-10-28) | `NickHarder/LeagueasyMode-recordings`, anonymized copies only |
 | DV-05 | The kit's gate order: audit, personas, architecture before the build | The audit and this document were written after the product (ARCH-01) | Findings are backlog items, each with a slice |
-| DV-06 | Every estimate shown during a game, with a strict mode to hide them | The owner: "too much visual clutter", "maybe extra details onyl show if i hit tab" (2026-10-29) | At a glance: timers, two callouts, one line an enemy; the rest on Tab or Option only, not while dead (augments, shop) |
+| DV-06 | Every estimate shown during a game, with a strict mode to hide them | The owner: "too much visual clutter", "maybe extra details onyl show if i hit tab" (2026-10-29) | At a glance: a monster around its spawn, who is alive beside a lead, what stands open, the spells marked; the rest on Tab or Option only, not while dead (augments, shop) |
 | DV-07 | Summoner's Rift only | The owner plays mostly ARAM and Swiftplay (USERS.md, P-01) | Off the Rift: no roles, inhibitor timers only, the Rift's models hidden (UC-09) |
 | DV-08 | Hotkeys with Carbon, no Accessibility permission | Tab and Option are read with `CGEventSource` and `NSEvent.modifierFlags`; whether Tab needs Input Monitoring is not yet seen | Option works without it |
 

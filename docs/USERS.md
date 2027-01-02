@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-02T18:48:32Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T19:08:25Z }
 ---
 
 # Users, moments and use cases
@@ -53,7 +53,7 @@ owner's private repository, where a daily cloud session reads them.
   (2026-10-29).
 - **What they type and read:** in a game, almost nothing is typed but keys and chat; they read
   the HUD at a glance, a second or less at a time, and hold Tab for League's scoreboard. With the
-  overlay: a glance at the timers and one line an enemy; Tab (or ⌥) for everything else; the ⌃⌥
+  overlay: a glance at the two or three words at the top; Tab (or ⌥) for everything else; the ⌃⌥
   marks for an enemy's spells, ⌃⌥⌘L to hide and show, ⌃⌥⌘R twice to report.
 - **Interruptions and environment:** the game is the interruption: a fight, a gank or an
   objective can start at any second. Eyes are on their champion; the edges of the screen get a

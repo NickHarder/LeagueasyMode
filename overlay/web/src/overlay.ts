@@ -260,11 +260,12 @@ declare global {
 }
 
 /**
- * Return whether the details show now: the win and fight chances, gold, the You panel, each
- * enemy's second line, the spell buttons and every callout. With "Details only while Tab or ⌥ is
- * held", the default, only while that key is held, or while the widgets are moved; at a glance the
- * overlay is the timers, the newest callouts and one short line an enemy (the owner: "thers still
- * too much visual clutter … maybe extra details onyl show if i hit tab"). Being dead no longer
+ * Return whether the details show now: the gold lead, the You panel, every enemy's row, the spell
+ * buttons and every callout. With "Details only while Tab or ⌥ is held", the default, only while
+ * that key is held, or while the widgets are moved; at a glance the overlay is the monsters around
+ * their spawn, who is alive, the newest callouts and the spells marked (the owner: "thers still
+ * too much visual clutter … maybe extra details onyl show if i hit tab"). The overview of both
+ * teams needs the key in any case. Being dead no longer
  * shows them: the death screen is where ARAM's augments and the shop are ("i should only show
  * when i tab").
  */
@@ -506,9 +507,12 @@ function aliveCountPill(moment: LeadMoment): Pill | null {
  * null without a lead worth counting, and while you are dead and can use none.
  */
 function riftCountPill(state: OverlayState, gameTimeSeconds: number): Pill | null {
-  const lead = riftLeadCount(state, gameTimeSeconds, isLeadCountShown);
+  // One that opened unseen while you were dead is new at your return, and has to last long enough.
+  const lead = isYouDownAt(state.players, gameTimeSeconds)
+    ? null
+    : riftLeadCount(state, gameTimeSeconds, isLeadCountShown);
   isLeadCountShown = lead !== null;
-  if (lead === null || isYouDownAt(state.players, gameTimeSeconds)) {
+  if (lead === null) {
     return null;
   }
   const building = openBuilding(state, gameTimeSeconds);

@@ -811,14 +811,23 @@ async def test_by_default_no_estimate_that_has_not_beaten_chance_shows(tmp_path:
         await expect(strip.locator(".gold-lead")).to_be_visible(timeout=5000)
         # As long as two camps take to be read, at 8x.
         await page.wait_for_timeout(3000)
-        await expect(strip.locator(".gold-lead")).to_be_visible()
-        await expect(strip.locator(":is(.win-chance, .fight-chance, .camp-timers)")).to_have_count(
-            0
-        )
-        await expect(page.locator('#objective-pills .pill[data-kind="contest"]')).to_have_count(0)
-        await expect(page.locator("#minimap svg *")).to_have_count(0)
-        await expect(strip).not_to_contain_text("likely ")
-        await expect(strip).not_to_contain_text("path ")
+        # Read at once: an assertion that waits for none would pass when the replay has ended and
+        # the strip is empty, as it did until a review found it, 2027-01-02.
+        shown_text = await strip.inner_text()
+        hidden_counts = [
+            await page.locator(selector).count()
+            for selector in (
+                "#enemy-strip .win-chance",
+                "#enemy-strip .fight-chance",
+                "#enemy-strip .camp-timers",
+                '#objective-pills .pill[data-kind="contest"]',
+                "#minimap svg *",
+            )
+        ]
+        await expect(strip.locator(".gold-lead")).to_be_visible(timeout=100)
+        assert hidden_counts == [0, 0, 0, 0, 0]
+        assert "likely " not in shown_text
+        assert "path " not in shown_text
 
 
 async def test_the_enemy_strip_shows_an_even_fights_chance(tmp_path: Path) -> None:

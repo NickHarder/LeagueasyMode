@@ -674,14 +674,15 @@ class OverlayPreferences(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    # These four and `minimap_roamers_only` count only while the experimental estimates show.
+    # The chances, the contests, `show_minimap` and `minimap_roamers_only` count only while the
+    # experimental estimates show.
     show_win_chance: bool = True
     show_fight_chance: bool = True
     show_contests: bool = True
     show_you_panel: bool = True
     show_minimap: bool = True
-    # What is worked out about the players: the gold lead, everyone's gold, each enemy's next item,
-    # the clues to their place.
+    # What is worked out about each player: their gold, each lane's lead, each enemy's next item and
+    # the clues to their place. The teams' gold lead stays.
     show_enemy_estimates: bool = True
     show_callouts: bool = True
     # Moments about friends (phase 11.6), never on screen: whether ⌃⌥C copies them.
@@ -702,9 +703,10 @@ class OverlayPreferences(BaseModel):
     # and record in the first three minutes, next item when they can buy it, where the jungler was
     # just seen taking something.
     detailed_enemy_rows: bool = False
-    # The details (the Tab overview, the gold lead, the You panel, every enemy's row, the spell
-    # buttons and callouts past the newest two) show only while Tab or Option is held (the owner:
-    # "maybe extra details onyl show if i hit tab"). Off, they always show.
+    # The details (the gold lead, the You panel, every enemy's row, the spell buttons and callouts
+    # past the newest two) show only while Tab or Option is held (the owner: "maybe extra details
+    # onyl show if i hit tab"). Off, they always show. The overview of both teams needs the key in
+    # any case.
     details_on_hold: bool = True
     # The estimates not yet shown to beat chance on recorded games: the win chance, the chance of a
     # fight now, the objective contests, each enemy's likely place (the minimap's marks, the row's

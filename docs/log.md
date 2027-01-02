@@ -34,6 +34,14 @@ skill has the format.
   What the overlay showed was the chance with everyone alive, and that scores 0.293 on 656 fights of
   ARAM: Mayhem and 0.257 on the Rift, where a coin scores 0.250. So it is among the experimental
   estimates since, with the contests, the camps' times and "went back".
+- Four readers looked for faults in that, and four more tried to refute what they found. Fixed since:
+  42 champions with too few games on the Rift counted there with their ARAM: Mayhem damage, three
+  times too much, so that one Ryze could turn "half physical, half magic" into "63% of their damage is
+  magic"; the Alive box came up for under a second at your return from the dead, or before 14:00 with
+  nothing open; the test that the unproven estimates stay hidden passed with three of them on screen,
+  because it waited until the replay was over. And the documents, the help page and the settings page
+  said some of it wrong: what shows without the key, which callouts still reach anyone, which of the
+  estimates have a switch, and that DR-03 scores the chance the overlay showed, which it does not.
 - The count off the Rift says how long a lead lasts, and the post-game window says what the big
   leads took. The owner had asked for more than the next building's name: "it should ideally show
   when to push for that tower etc like if we ace and have time or if we should heal up and reset

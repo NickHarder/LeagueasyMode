@@ -50,8 +50,8 @@ function junglerOf(players, side) {
  * than of theirs, and your jungler and you are. Tried for the Dragon only, so not said of the Elder
  * Dragon, Baron or the Herald.
  *
- * @param isShownAlready Whether it was said a moment ago. Then it stays until they are back; a new
- *   one has to have 15 seconds left with the Dragon up.
+ * @param isShownAlready Whether it was said a moment ago. Then it stays until they are back or your
+ *   team is no longer ahead; a new one has to have 15 seconds left with the Dragon up.
  */
 export function deadJunglerText({ dragon, players }, gameTimeSeconds, isShownAlready) {
     const theirs = junglerOf(players, "enemy");

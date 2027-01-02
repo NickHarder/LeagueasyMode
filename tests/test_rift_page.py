@@ -300,6 +300,38 @@ async def test_while_you_are_dead_no_lead_is_counted(tmp_path: Path) -> None:
         await expect(page.locator("#objective-pills .pill")).to_have_count(0)
 
 
+@pytest.mark.parametrize(
+    ("died_at_seconds", "back_after_seconds", "open_lanes"),
+    [
+        # Two seconds of the lead are left at your return: too few to open the box.
+        (TWENTY_MINUTES, 39.0, ()),
+        # Before 14:00, and the inhibitor that stood open has fallen since.
+        (THIRTEEN_MINUTES, 10.0, ("bot",)),
+    ],
+)
+async def test_a_lead_hidden_while_you_were_dead_is_new_at_your_return(
+    tmp_path: Path, died_at_seconds: float, back_after_seconds: float, open_lanes: tuple[str, ...]
+) -> None:
+    # A review, 2027-01-02: it counted as shown already, and a box that shows closes later than
+    # one opens. So it came up for under a second, or early in the game with nothing to name.
+    dead = {**two_dead(died_at_seconds), ENEMY_CHAMPIONS[4]: died_at_seconds + 41.0}
+    your_return = died_at_seconds + back_after_seconds
+    back_by_then = {name: until for name, until in dead.items() if until > your_return}
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        pills = page.locator("#objective-pills .pill")
+        await push_state(
+            page,
+            rift_state(
+                died_at_seconds,
+                {**dead, YOU: your_return},
+                structures=open_inhibitors(*open_lanes),
+            ),
+        )
+        await expect(pills).to_have_count(0)
+        await push_state(page, rift_state(your_return, back_by_then))
+        assert await pill_texts(page) == []
+
+
 async def test_an_open_nexus_says_how_long_it_stays_open(tmp_path: Path) -> None:
     nexuses = [
         OpenNexus(side="ally", closes_at_game_time_seconds=TWENTY_MINUTES + 90),

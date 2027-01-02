@@ -3,8 +3,9 @@
 Each champion deals what it usually deals: its average physical and magic damage to champions a
 minute over some thousands of finished games, by Riot's own count at the end of each
 (`champion_damage.json`, written by `scripts/make_champion_damage.py`). Howling Abyss games and
-Rift games are averaged apart, since some champions are built otherwise there. Each enemy counts by
-how far along they are: what their items are worth, on top of a start's gold.
+Rift games are averaged apart, since some champions are built otherwise there; one with too few
+games on a map counts by those on the other too, at this map's size. Each enemy counts by how far
+along they are: what their items are worth, on top of a start's gold.
 
 Until 2027-01 the share was worked out from attack damage and ability power as `fights.py` weighs
 them. That leaned to physical for every champion that attacks: over the 36 recorded ARAM: Mayhem

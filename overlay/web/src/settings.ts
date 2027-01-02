@@ -107,7 +107,7 @@ const DESCRIPTIONS: Readonly<Record<PreferenceName, readonly [string, string]>> 
   ],
   show_experimental_estimates: [
     "Show experimental estimates",
-    "Guesses that have yet to do better than chance on 20 or more recorded games: the win chance, a fight’s chance, objective contests, and the minimap layer with each enemy’s likely place, the camps down and the enemy’s wards. Each has its own switch once this is on.",
+    "Guesses that have yet to do better than chance on 20 or more recorded games: the win chance, a fight’s chance, objective contests and the minimap layer, each with its own switch once this is on; and the camps down, the enemy’s wards, where each enemy likely is, their jungler’s path, trips to base and a laner gone missing.",
   ],
   show_win_chance: ["Win chance", "Your team's chance to win, and what moves it most, at the top of the enemy strip."],
   show_fight_chance: ["Fight chance", "The chance your team wins a fight between everyone alive now."],
