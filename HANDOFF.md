@@ -30,7 +30,7 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 2658 tests (342 more in Chromium, run 2027-01-02), secrets; about 3 minutes | `make gate` (run 2027-01-02); `uv run pytest -m browser` |
+| Gate | Green: lint, 2658 tests (345 more in Chromium, run 2027-01-02), secrets; about 3 minutes | `make gate` (run 2027-01-02); `uv run pytest -m browser` |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
 | Real game data | 48 games in the recordings repository, the newest of 2026-12-27 (a Practice Tool game; the newest real one is of 2026-11-15): 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 3 Practice Tool; and 46 fetched games beside them. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
 | Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |

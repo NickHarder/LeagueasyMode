@@ -268,6 +268,16 @@ async def test_behind_the_inhibitor_there_is_time_only_while_it_is_down(
             assert await said_at(page, state) == [text]
 
 
+async def test_when_your_own_inhibitor_is_back_says_nothing_of_theirs(tmp_path: Path) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        state = moment(360.0, ACE, enemy_next="nexus_turret", inhibitor_back_at=500.0)
+        yours = state.inhibitors[0].model_copy(
+            update={"side": "ally", "respawns_at_game_time_seconds": 362.0}
+        )
+        both_down = state.model_copy(update={"inhibitors": [yours, *state.inhibitors]})
+        assert await said_at(page, both_down) == ["Time for nexus turrets"]
+
+
 async def test_time_is_up_from_five_seconds_before_even_to_six_after(tmp_path: Path) -> None:
     async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
         moments = [
@@ -359,6 +369,32 @@ async def test_a_lead_a_game_ended_in_is_none_of_the_next_games(
             assert await pill_texts(page) == []
 
 
+async def test_a_new_games_short_lead_is_not_told_for_the_last_games_count(tmp_path: Path) -> None:
+    # A count that shows stays for a lead's last three seconds, and a new one has to last longer.
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        last_moment = moment(360.0, THREE_DOWN)
+        await push_state(page, last_moment)
+        await expect(page.locator(".pill")).to_have_count(1)
+        await push_state(page, last_moment.model_copy(update={"is_game_running": False}))
+        assert await pill_texts(page) == []
+        await push_state(page, moment(60.0, {0: 62.5, 1: 62.5}))
+        assert await pill_texts(page) == []
+
+
+async def test_a_lead_lost_while_you_were_dead_is_over(tmp_path: Path) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        # Two against two at 365. At 374 your team is three ahead again, for six seconds.
+        you_and_two = {1: 373.0, 2: 373.0, 3: 373.0}
+        for allies_back_at, last_text in (({2: 373.0}, TIMES_UP), (you_and_two, None)):
+            assert await said_at(
+                page,
+                *(
+                    moment(seconds, THREE_DOWN, {} if seconds < 365.0 else allies_back_at)
+                    for seconds in (360.0, 365.0, 374.0, 376.0)
+                ),
+            ) == ["outer turret", None, None, last_text]
+
+
 async def test_time_is_up_is_taken_back_when_you_die_or_more_of_them_do(tmp_path: Path) -> None:
     async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
         opened = moment(360.0, THREE_DOWN)
@@ -369,8 +405,9 @@ async def test_time_is_up_is_taken_back_when_you_die_or_more_of_them_do(tmp_path
             None,
         ]
         # Even again in eight seconds it stays; in more the lead is a new one.
-        a_little_later = {**THREE_DOWN, 3: 385.0}
-        assert (await said_at(page, opened, warned, moment(377.0, a_little_later)))[2] == TIMES_UP
+        for even_again_at, is_still_up in ((385.0, True), (385.1, False)):
+            moved = moment(377.0, {0: 385.0, 1: 385.0, 2: 385.0, 3: even_again_at})
+            assert ((await said_at(page, opened, warned, moved))[2] == TIMES_UP) is is_still_up
         much_later = {0: 400.0, 1: 400.0, 2: 400.0, 3: 401.0}
         assert await said_at(
             page, opened, warned, moment(377.0, much_later), moment(396.5, much_later)
