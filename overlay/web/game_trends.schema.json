@@ -98,6 +98,10 @@
       "additionalProperties": false,
       "description": "One game's line on the page.",
       "properties": {
+        "recording_name": {
+          "title": "Recording Name",
+          "type": "string"
+        },
         "started_at": {
           "format": "date-time",
           "title": "Started At",
@@ -123,6 +127,17 @@
           "title": "Deaths Per Minute",
           "type": "number"
         },
+        "outnumbered_deaths": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Outnumbered Deaths"
+        },
         "damage_share": {
           "anyOf": [
             {
@@ -147,12 +162,14 @@
         }
       },
       "required": [
+        "recording_name",
         "started_at",
         "champion",
         "mode",
         "has_won",
         "duration_seconds",
         "deaths_per_minute",
+        "outnumbered_deaths",
         "damage_share",
         "kill_participation"
       ],
@@ -211,6 +228,17 @@
     "is_waiting": {
       "title": "Is Waiting",
       "type": "boolean"
+    },
+    "newest_unread_recording_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Newest Unread Recording Name"
     }
   },
   "required": [
@@ -221,7 +249,8 @@
     "by_mode",
     "left_out",
     "unread_count",
-    "is_waiting"
+    "is_waiting",
+    "newest_unread_recording_name"
   ],
   "title": "GameTrends",
   "type": "object"

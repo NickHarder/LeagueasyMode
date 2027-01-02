@@ -6,8 +6,8 @@ API: no screen capture, no game memory, no input automation.
 
 **What leaves your Mac**, and when:
 
-- **Data Dragon** (Riot's public CDN): each patch's champion and item stats, once a patch, kept on
-  disk; `LEAGUEASYMODE_DOWNLOAD_PATCH_STATS=False` turns it off.
+- **Data Dragon** (Riot's public CDN): each patch's champion and item stats and its pictures of the
+  summoner spells, once a patch, kept on disk; `LEAGUEASYMODE_DOWNLOAD_PATCH_STATS=False` turns it off.
 - **GitHub, this repository's releases:** the app checks for a newer build at every start and every
   hour, and downloads one to install it (by itself between games unless "Install updates
   automatically" is off).

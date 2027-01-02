@@ -29,6 +29,7 @@ class PlayerSeed:
     items: tuple[tuple[int, str, int], ...] = field(default=())
     is_dead: bool = False
     respawn_timer_seconds: float = 0.0
+    deaths: int = 0
 
     @property
     def riot_id(self) -> str:
@@ -158,7 +159,7 @@ def player_payload(seed: PlayerSeed) -> dict[str, JsonValue]:
         "scores": {
             "assists": 0,
             "creepScore": seed.creep_score,
-            "deaths": 0,
+            "deaths": seed.deaths,
             "kills": 0,
             "wardScore": 0.0,
         },

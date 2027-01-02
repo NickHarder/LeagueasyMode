@@ -1,6 +1,7 @@
 /**
  * Marking a spell with a click, the "Click to mark spells" setting. Each enemy's row gets a button
- * for their Flash, their other summoner spell and their ultimate; a press posts the mark to the
+ * for their Flash, their other summoner spell and their ultimate, the two spells by their picture
+ * or, without one, their name; a press posts the mark to the
  * engine as the app's ⌃⌥ shortcuts do, naming the enemy by the same place in the strip. The
  * button then shows what the engine answered: pressed when it took the mark, refused when it did
  * not (no cooldowns for this patch yet, or the engine is away).
@@ -10,6 +11,7 @@
  * never the keyboard.
  */
 import { TAKES_CLICKS_CLASS } from "./roast_card.js";
+import { buttonPlace, spellPictureElement } from "./spell_pictures.js";
 import type { PlayerCard } from "./state.js";
 
 export type MarkedSpell = "flash" | "summoner" | "ultimate";
@@ -74,25 +76,27 @@ function showAnswer(enemySlot: number, spell: MarkedSpell, isAccepted: boolean):
 /** Return the buttons that mark one enemy's spells, or null when the enemy has no place to mark. */
 export function markButtonsElement(card: PlayerCard): HTMLElement | null {
   const enemySlot = card.enemy_slot;
-  const [flashName, summonerName] = card.marked_spell_names;
-  if (enemySlot === null || flashName === undefined || summonerName === undefined) {
+  const [flash, summonerSpell] = card.marked_spells;
+  if (enemySlot === null || flash === undefined || summonerSpell === undefined) {
     return null;
   }
-  const buttons: [MarkedSpell, string, string][] = [
-    ["flash", flashName, flashName],
-    ["summoner", summonerName, summonerName],
-    ["ultimate", ULTIMATE_LABEL, "Ultimate"],
+  const buttons: [MarkedSpell, string, string, string | null][] = [
+    ["flash", flash.name, flash.name, flash.picture_id],
+    ["summoner", summonerSpell.name, summonerSpell.name, summonerSpell.picture_id],
+    ["ultimate", ULTIMATE_LABEL, "Ultimate", null],
   ];
   const element = document.createElement("span");
   element.className = "mark-buttons";
   element.replaceChildren(
-    ...buttons.map(([spell, label, spellName]) => {
+    ...buttons.map(([spell, label, spellName, pictureId]) => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = BUTTON_CLASS;
       button.dataset["enemySlot"] = String(enemySlot);
       button.dataset["spell"] = spell;
-      button.textContent = label;
+      button.append(
+        spellPictureElement(buttonPlace(card, spell), pictureId, spellName) ?? label,
+      );
       button.title = `${card.champion_name} used ${spellName}`;
       showAnswerOn(button);
       return button;

@@ -93,3 +93,20 @@ def test_each_player_card_says_side_level_and_respawn() -> None:
     )
     assert (garen.side, garen.is_dead, garen.respawns_at_game_time_seconds) == ("ally", False, None)
     assert [card.side for card in cards] == ["ally"] * 5 + ["enemy"] * 5
+
+
+def test_a_killed_player_who_still_acts_is_not_yet_in_the_window() -> None:
+    # Karthus acts on for seven seconds after he is killed, and League calls him alive: the Rift's
+    # numbers wait until he is down, while his card already says when he is back.
+    players = [
+        dataclasses.replace(player, respawn_timer_seconds=30.0) if index == 6 else player
+        for index, player in enumerate(DEFAULT_PLAYERS)
+    ]
+    snapshot = GameSnapshot.model_validate(all_game_data(900.0, [], players=tuple(players)))
+    assert numbers_window(snapshot) is None
+    cards = player_cards(snapshot)
+    assert [card.respawns_at_game_time_seconds for card in cards if not card.is_dead] == [
+        *([None] * 6),
+        930.0,
+        *([None] * 3),
+    ]

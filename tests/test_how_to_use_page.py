@@ -67,10 +67,13 @@ async def test_the_page_says_that_the_report_key_is_pressed_twice() -> None:
 
 
 async def test_the_page_says_how_an_enemy_is_picked_where_nobody_has_a_role() -> None:
-    # In ARAM the strip lists the enemies as the game does, and a pick counts its rows.
+    # In ARAM the strip lists the enemies as the game does, and a pick counts its rows. At a glance
+    # only an enemy with a marked spell running has a row there, so the number stands before the
+    # name: "the top row" would be another enemy than the first.
     text = " ".join((await page_text()).split())
     assert "on the Rift 1 top, 2 jungle, 3 mid, 4 bot, 5 support" in text
-    assert "in ARAM, where nobody has a role, 1 is the top row" in text
+    assert "in ARAM, where nobody has a role, the number before their name" in text
+    assert "1 is the top row" not in text
 
 
 async def test_the_page_offers_open_with_league_and_promises_no_more_than_is_known() -> None:

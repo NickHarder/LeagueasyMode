@@ -103,6 +103,15 @@ async def open_page(
         await context.close()
 
 
+# Stands in for the macOS app's voice: what the page hands it is kept to be read back.
+APP_VOICE_STAND_IN: Final = """
+window.spokenCallouts = [];
+window.webkit = {messageHandlers: {leagueasymodeSpeak: {
+    postMessage: (text) => window.spokenCallouts.push(text),
+}}};
+"""
+
+
 @dataclass(frozen=True)
 class ShownText:
     """A text on a page: where it is, its color, and its contrast with what is behind it."""

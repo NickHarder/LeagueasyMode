@@ -18,11 +18,14 @@ export interface TrendNumbers {
 
 /** One game. */
 export interface TrendRow extends TrendNumbers {
+  readonly recording_name: string;
   readonly started_at: string;
   readonly champion: string;
   readonly mode: string;
   readonly has_won: boolean;
   readonly duration_seconds: number;
+  /** Deaths while the player's side had fewer alive; null where nobody counts them. */
+  readonly outnumbered_deaths: number | null;
 }
 
 /** Some of the games together: their record, and each number's average over them. */
@@ -49,6 +52,8 @@ export interface GameTrends {
   readonly left_out: readonly LeftOutCount[];
   readonly unread_count: number;
   readonly is_waiting: boolean;
+  /** The newest recording still to be read; their names sort by when the games began. */
+  readonly newest_unread_recording_name: string | null;
 }
 
 // Each reason in words, for one recording and for more.
@@ -82,11 +87,13 @@ function hasTrendNumbers(value: Record<string, unknown>): boolean {
 function isTrendRow(value: unknown): value is TrendRow {
   return (
     isRecord(value) &&
+    typeof value["recording_name"] === "string" &&
     typeof value["started_at"] === "string" &&
     typeof value["champion"] === "string" &&
     typeof value["mode"] === "string" &&
     typeof value["has_won"] === "boolean" &&
     typeof value["duration_seconds"] === "number" &&
+    isNumberOrNull(value["outnumbered_deaths"]) &&
     hasTrendNumbers(value)
   );
 }
@@ -122,6 +129,7 @@ export function isGameTrends(value: unknown): value is GameTrends {
     isArrayOf(value["by_mode"], isTrendGroup) &&
     isArrayOf(value["left_out"], isLeftOutCount) &&
     typeof value["unread_count"] === "number" &&
+    (value["newest_unread_recording_name"] === null || typeof value["newest_unread_recording_name"] === "string") &&
     typeof value["is_waiting"] === "boolean"
   );
 }

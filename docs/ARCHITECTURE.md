@@ -4,7 +4,7 @@ title: Architecture
 description: How LeagueasyMode is built, from League's local APIs through the Python engine to the overlay drawn over the game, with its trust boundaries, failure behavior, deviations from the plan, and each capability traced to a use case, an audit finding and a key metric.
 tags: [architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T15:18:47Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T05:13:14Z }
 ---
 
 # Architecture
@@ -44,7 +44,8 @@ only one real recording exists, cancelled at 0:00 (DQ-01), so every estimator is
 until the owner's games arrive.
 
 Since the owner's first real games the design leans hard toward restraint. At a glance the overlay
-shows timers, the newest two callouts that ask for an action, and one short line an enemy; the
+shows timers, the newest two callouts that ask for an action, and on the Rift one short line an
+enemy (elsewhere the count of who is alive and the spells marked); the
 details, the Tab overview and the spell buttons show only while Tab or Option is held or the player
 is dead, and only then does the window take a click. Off Summoner's Rift, the Rift's timers,
 roles and models are left out. These came from the owner's own words, not the plan, and the
@@ -62,7 +63,7 @@ for one user and not for a public download; and enemy ultimate marks stay, again
 |---|---|---|
 | League's game API → engine | The game's answers, over TLS | The engine pins Riot's root certificate (`riot_tls.py`); pydantic validates every answer (`game_state.py`) |
 | League client → engine | Player records, timelines, patch data | The lockfile's password and the pinned certificate (`league_client.py`) |
-| Data Dragon → engine | Each patch's stats | HTTPS with the system's store (`truststore`); kept on disk per patch |
+| Data Dragon → engine | Each patch's stats and pictures of the summoner spells | HTTPS with the system's store (`truststore`); kept on disk per patch |
 | Engine → page | The overlay state, over SSE on 127.0.0.1 | Binding to 127.0.0.1; the Host check against DNS rebinding; the request header on every route that changes state (SEC, "checked, holds") |
 | Page → app | Speech, click regions | Two WebKit message handlers only; the panel takes a click only over a reported button |
 | Mac → recordings repository | Anonymized games, crash and problem reports | The anonymizer fails closed (`anonymize.py`), with a known gap (CMP-05); a token in the Keychain, never written or logged |
@@ -114,7 +115,7 @@ real game in shape (DQ-05); nothing runs over a real League window except on the
 |---|---|---|---|
 | The game's API | No game: the overlay hides; the status page says "no game is running" | The overlay lags by the delay; the page interpolates timers between answers | A field missing becomes a plausible default (DQ-04); an unknown map counts as the Rift |
 | The League client | No ranks, records or timeline; the status page says so; the overlay shows the rest | Lookups wait; the overlay never waits on them | A record in another shape shows nothing for that player, not a guess |
-| Data Dragon | The last patch on disk is used; combat stats and next items wait | Loaded in the background | Growth of 0 since 16.5.1 is borrowed from 16.4.1 |
+| Data Dragon | The last patch on disk is used; combat stats and next items wait, and a marked spell shows letters | Loaded in the background | Growth of 0 since 16.5.1 is borrowed from 16.4.1 |
 | The engine | The app restarts it, up to 5 times in 10 minutes; a crash report is written | The page keeps the last state and counts its timers down | A crash on one estimator stops the whole answer until fixed (as on 2026-10-29) |
 | The web view | The app reloads the page when its process stops | (not measured on the Mac) | — |
 | GitHub | Games and reports wait on the Mac; the next round retries; open recordings are closed after 20 minutes | — | A refused token stops the round; the status page says so |

@@ -17,6 +17,8 @@
   --series-2: #eb6834;
   --good: #006300;
   --bad: #d03b3b;
+  /* Time the player was dead, but for the deaths while outnumbered, which take the text's color. */
+  --dead: #8f8d85;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -35,6 +37,7 @@
     --series-2: #d95926;
     --good: #0ca30c;
     --bad: #e66767;
+    --dead: #6d6c65;
   }
 }
 
@@ -53,6 +56,7 @@
   --series-2: #d95926;
   --good: #0ca30c;
   --bad: #e66767;
+  --dead: #6d6c65;
 }
 
 body {
@@ -305,6 +309,142 @@ body {
 .summary-moments li[data-side="enemy"] .summary-moment-key,
 .chart-legend-item[data-side="enemy"] .summary-moment-key {
   background: var(--series-2);
+}
+
+/* The last game's deaths, off the Rift, and the games before it. */
+.deaths h2 {
+  margin-bottom: 6px;
+  font-size: 25px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.deaths h2:last-child {
+  margin-bottom: 0;
+}
+
+.deaths-told {
+  margin: 0 0 14px;
+  color: var(--text-secondary);
+  font-size: 15px;
+}
+
+.deaths-told strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.death-span {
+  fill: var(--dead);
+}
+
+.death-span[data-outnumbered="true"] {
+  fill: var(--text-primary);
+}
+
+.death-loss {
+  fill: var(--text-secondary);
+}
+
+.death-count,
+.bar-value {
+  fill: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+.deaths-legend .chart-legend-item::before,
+.earlier-games-legend .chart-legend-item::before {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--dead);
+  content: "";
+}
+
+.deaths-legend .chart-legend-item[data-key="outnumbered"]::before {
+  background: var(--text-primary);
+}
+
+.deaths-legend .chart-legend-item[data-key="loss"]::before {
+  height: 8px;
+  border-radius: 0;
+  background: var(--text-secondary);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+.earlier-games-legend .chart-legend-item[data-key="win"]::before {
+  background: var(--series-1);
+}
+
+.earlier-games-legend .chart-legend-item[data-key="loss"]::before {
+  background: var(--series-2);
+}
+
+.deaths-table {
+  width: 100%;
+  margin-top: 14px;
+  border-collapse: collapse;
+}
+
+.deaths-table td {
+  padding: 7px 12px 7px 0;
+  border-top: 1px solid var(--gridline);
+  font-variant-numeric: tabular-nums;
+}
+
+.deaths-table td:first-child,
+.deaths-table td:last-child {
+  color: var(--text-secondary);
+}
+
+.deaths-table td:first-child {
+  width: 52px;
+}
+
+.deaths-table td:nth-child(2) {
+  width: 68px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.deaths-table td:nth-child(3) {
+  width: 278px;
+}
+
+.earlier-games .chart-tooltip {
+  width: max-content;
+}
+
+.bar-target {
+  fill: transparent;
+}
+
+.earlier-game[data-result="win"] .bar {
+  fill: var(--series-1);
+}
+
+.earlier-game[data-result="loss"] .bar {
+  fill: var(--series-2);
+}
+
+/* A card that is closed until its title is opened. */
+.summary-fold summary {
+  cursor: pointer;
+}
+
+.summary-fold summary h2 {
+  display: inline;
+}
+
+.summary-fold[open] summary {
+  margin-bottom: 8px;
+}
+
+.summary-fold summary:focus-visible {
+  outline: 2px solid var(--series-1);
+  outline-offset: 2px;
 }
 
 .sparkline {

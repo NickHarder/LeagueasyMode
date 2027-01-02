@@ -106,12 +106,19 @@ class DataDragonChampions(RiotPayloadModel):
     data: dict[str, DataDragonChampion]
 
 
+class DataDragonImage(RiotPayloadModel):
+    """Where Data Dragon has the picture of something."""
+
+    file_name: str = Field(default="", alias="full")
+
+
 class DataDragonSummonerSpell(RiotPayloadModel):
     """One summoner spell of Data Dragon's `summoner.json`."""
 
     spell_id: str = Field(alias="id")
     name: str = ""
     cooldown: list[float] = Field(default_factory=list)
+    image: DataDragonImage = Field(default_factory=DataDragonImage)
 
 
 class DataDragonSummonerSpells(RiotPayloadModel):
@@ -548,6 +555,10 @@ def create_system_tls_context() -> ssl.SSLContext:
     return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 
 
+class DataDragonUnreachableError(Exception):
+    """Data Dragon gave no answer at all: no connection, or none in time."""
+
+
 class DataDragonClient:
     """Asks Data Dragon for its list of patches and for a patch's files."""
 
@@ -632,6 +643,23 @@ class DataDragonClient:
             The file, or None on any error status, a timeout or no connection.
         """
         try:
+            return await self.answer_to(path)
+        except DataDragonUnreachableError:
+            return None
+
+    async def answer_to(self, path: str) -> bytes | None:
+        """Return one file of Data Dragon, telling one it does not have from no answer.
+
+        Args:
+            path: The file's path.
+
+        Returns:
+            The file, or None on any error status.
+
+        Raises:
+            DataDragonUnreachableError: When no answer came, or none in time.
+        """
+        try:
             async with self.session.get(
                 self.base_url + path,
                 ssl=self.tls_context if self.tls_context is not None else True,
@@ -643,7 +671,7 @@ class DataDragonClient:
                 return await response.read()
         except (aiohttp.ClientError, TimeoutError, ssl.SSLError) as error:
             logger.warning("Data Dragon did not answer %s: %s", path, type(error).__name__)
-            return None
+            raise DataDragonUnreachableError(path) from error
 
 
 async def load_patch_stats(

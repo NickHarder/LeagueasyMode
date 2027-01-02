@@ -1,12 +1,14 @@
 """Finished recordings of invented games with the end-of-game numbers the trends are read from."""
 
 import datetime
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
 from pydantic import JsonValue
 
 from game_payloads import all_game_data, game_start_event
+from games_with_deaths import Downtimes, answer_at, answers_until
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH
 from leagueasymode.recorder import END_OF_GAME_STATS_PATH
@@ -78,8 +80,12 @@ def write_finished_game(
     has_final_numbers: bool = True,
     is_damaged: bool = False,
     is_compressed: bool = True,
+    downtimes_by_champion: Mapping[str, Downtimes] | None = None,
 ) -> Path:
-    """Write the invented game number `number`, an hour after the one before it."""
+    """Write the invented game number `number`, an hour after the one before it.
+
+    With `downtimes_by_champion` it is an ARAM: Mayhem whose answers follow those deaths to 2:30;
+    without, it has the one answer at its end."""
     started_at = FIRST_GAME_AT + datetime.timedelta(hours=number)
     own_game_id = 7_300_000_000 + number if game_id is None else game_id
     writer = RecordingWriter(directory / f"game-{number:03d}.jsonl")
@@ -109,9 +115,17 @@ def write_finished_game(
                 ),
             )
         )
+    for answer in (
+        answers_until(150.0, downtimes_by_champion) if downtimes_by_champion is not None else ()
+    ):
+        writer.write_snapshot(received_at_seconds=1.0, payload=answer)
     writer.write_snapshot(
         received_at_seconds=1.0,
-        payload=all_game_data(float(duration_seconds), [game_start_event()], game_mode=game_mode),
+        payload=(
+            answer_at(float(duration_seconds), downtimes_by_champion)
+            if downtimes_by_champion is not None
+            else all_game_data(float(duration_seconds), [game_start_event()], game_mode=game_mode)
+        ),
     )
     for path, payload in resources:
         writer.write_client_resource(received_at_seconds=2.0, path=path, payload=payload)

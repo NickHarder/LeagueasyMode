@@ -41,6 +41,17 @@ export interface WinSwing {
   readonly moments: readonly string[];
 }
 
+/** One of the player's deaths, off the Rift, and how many were alive on each side just before it. */
+export interface SummaryDeath {
+  readonly died_at_seconds: number;
+  readonly back_at_seconds: number;
+  readonly ally_count: number;
+  readonly enemy_count: number;
+  /** How long the player's side had been the smaller one; null when it was not. */
+  readonly outnumbered_seconds: number | null;
+  readonly has_come_back_to_it: boolean;
+}
+
 /** One estimator's score on the game. */
 export interface SummaryScore {
   readonly estimator: string;
@@ -61,6 +72,8 @@ export interface GameSummary {
   readonly gold_lead_true: readonly SummaryPoint[];
   readonly moments: readonly SummaryMoment[];
   readonly swings: readonly WinSwing[];
+  /** Oldest first; null where they are not told, as on the Rift. */
+  readonly deaths: readonly SummaryDeath[] | null;
   readonly scores: readonly SummaryScore[];
 }
 
@@ -119,6 +132,18 @@ function isWinSwing(value: unknown): value is WinSwing {
   );
 }
 
+function isSummaryDeath(value: unknown): value is SummaryDeath {
+  return (
+    isRecord(value) &&
+    typeof value["died_at_seconds"] === "number" &&
+    typeof value["back_at_seconds"] === "number" &&
+    typeof value["ally_count"] === "number" &&
+    typeof value["enemy_count"] === "number" &&
+    (value["outnumbered_seconds"] === null || typeof value["outnumbered_seconds"] === "number") &&
+    typeof value["has_come_back_to_it"] === "boolean"
+  );
+}
+
 function isScoreLine(value: unknown): value is SummaryScoreLine {
   return (
     isRecord(value) &&
@@ -150,6 +175,7 @@ export function isGameSummary(value: unknown): value is GameSummary {
     isArrayOf(value["gold_lead_true"], isSummaryPoint) &&
     isArrayOf(value["moments"], isSummaryMoment) &&
     isArrayOf(value["swings"], isWinSwing) &&
+    (value["deaths"] === null || isArrayOf(value["deaths"], isSummaryDeath)) &&
     isArrayOf(value["scores"], isSummaryScore)
   );
 }

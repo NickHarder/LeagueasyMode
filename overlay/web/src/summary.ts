@@ -9,6 +9,9 @@
  */
 
 import { caseSectionElement } from "./case_file.js";
+import { formatClock } from "./clock_text.js";
+import { deathSections } from "./deaths_section.js";
+import { htmlElement, sectionElement, svgElement } from "./page_elements.js";
 import {
   type GameSummary,
   type SummaryMoment,
@@ -16,8 +19,6 @@ import {
   isGameSummary,
 } from "./summary_state.js";
 
-const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
-const SECONDS_PER_MINUTE = 60;
 const PERCENT = 100;
 const ONE_THOUSAND = 1000;
 const MINUS_SIGN = "−";
@@ -55,14 +56,6 @@ interface LineChart {
   readonly markedMinutes: readonly number[];
 }
 
-/** Return a game time as minutes and seconds: "31:24". */
-export function formatClock(seconds: number): string {
-  const wholeSeconds = Math.max(0, Math.round(seconds));
-  const minutes = Math.floor(wholeSeconds / SECONDS_PER_MINUTE);
-  const remainder = wholeSeconds % SECONDS_PER_MINUTE;
-  return `${String(minutes)}:${String(remainder).padStart(2, "0")}`;
-}
-
 /** Return a chance as a whole percentage: "64%". */
 export function formatPercent(chance: number): string {
   return `${(chance * PERCENT).toFixed(0)}%`;
@@ -93,32 +86,6 @@ export function goldTicks(values: readonly number[]): number[] {
     ticks.push(tick);
   }
   return ticks;
-}
-
-function svgElement<Name extends keyof SVGElementTagNameMap>(
-  name: Name,
-  attributes: Readonly<Record<string, string | number>>,
-): SVGElementTagNameMap[Name] {
-  const element = document.createElementNS(SVG_NAMESPACE, name);
-  for (const [attribute, value] of Object.entries(attributes)) {
-    element.setAttribute(attribute, String(value));
-  }
-  return element;
-}
-
-function htmlElement<Name extends keyof HTMLElementTagNameMap>(
-  name: Name,
-  className: string,
-  text?: string,
-): HTMLElementTagNameMap[Name] {
-  const element = document.createElement(name);
-  if (className !== "") {
-    element.className = className;
-  }
-  if (text !== undefined) {
-    element.textContent = text;
-  }
-  return element;
 }
 
 /** Draw a line chart, with its crosshair and tooltip, and a table of its values beneath. */
@@ -275,12 +242,6 @@ function tableViewElement(chart: LineChart): HTMLElement {
   return details;
 }
 
-function sectionElement(title: string, ...children: HTMLElement[]): HTMLElement {
-  const section = htmlElement("section", "summary-section");
-  section.append(htmlElement("h2", "", title), ...children);
-  return section;
-}
-
 function headerElement(summary: GameSummary): HTMLElement {
   const header = htmlElement("header", "summary-header");
   const resultText = summary.result === "win" ? "Victory" : summary.result === "loss" ? "Defeat" : "Game over";
@@ -342,6 +303,15 @@ function momentsLegendElement(): HTMLElement {
   return legend;
 }
 
+/** Return a card whose content shows once its title is opened. */
+function foldedSectionElement(title: string, ...children: HTMLElement[]): HTMLElement {
+  const details = htmlElement("details", "summary-section summary-fold");
+  const summary = htmlElement("summary", "");
+  summary.append(htmlElement("h2", "", title));
+  details.append(summary, ...children);
+  return details;
+}
+
 /** Draw the whole window from the last game. */
 export function renderSummary(root: HTMLElement, summary: GameSummary): void {
   const winSeries: ChartSeries = { name: "Win chance", points: summary.win_chance, colorVariable: "--series-1" };
@@ -376,8 +346,10 @@ export function renderSummary(root: HTMLElement, summary: GameSummary): void {
       ]
     : [];
   const swingSections = hasWinChance ? [sectionElement("What swung it", swingsElement(summary))] : [];
+  const deaths = deathSections(summary, fetchJson);
   root.replaceChildren(
     headerElement(summary),
+    ...deaths,
     caseSectionElement(fetchJson),
     ...winChanceSections,
     sectionElement(
@@ -394,7 +366,9 @@ export function renderSummary(root: HTMLElement, summary: GameSummary): void {
       }),
     ),
     ...swingSections,
-    sectionElement("Key moments", momentsLegendElement(), momentsElement(summary.moments)),
+    deaths.length > 0
+      ? foldedSectionElement("Every kill and turret", momentsLegendElement(), momentsElement(summary.moments))
+      : sectionElement("Key moments", momentsLegendElement(), momentsElement(summary.moments)),
   );
 }
 

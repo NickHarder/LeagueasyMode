@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-01T18:29:02Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T00:32:28Z }
 ---
 
 # Users, moments and use cases
@@ -196,13 +196,15 @@ on another machine; the How to use page and the releases say so.
 - **What they would open today:** League's scoreboard (Tab): items, KDA and creep score, no rank,
   no record, no lane-by-lane gold; or an Overwolf app's overview.
 - **Time available:** the whole death timer; a second or two on Tab.
-- **What they do with it:** decide where to go when they respawn, whom to help, whom to avoid.
+- **What they do with it:** decide where to go when they respawn, whom to help, whom to avoid;
+  in ARAM, whether to walk out at once or wait for the team.
 
 ### M-07: After the game
 
 - **Clock time:** the post-game screen.
 - **30 seconds before:** the game ended.
-- **The question:** "how did it go, minute by minute, and what swung it?"
+- **The question:** "how did it go, minute by minute, and what swung it?"; in ARAM, "which of my
+  deaths were a fight I should not have taken?"
 - **What they would open today:** the client's post-game stats.
 - **Time available:** a minute or two.
 - **What they do with it:** queue again, a little wiser, or roast a friend.
@@ -225,7 +227,8 @@ is scored from the post-game timeline, so it has no value until the owner's game
 - **Why this and not the alternative:** a lookup site needs a browser, the names typed, and
   minutes; League's scoreboard has no rank or record; an Overwolf app's overview does not run on a
   Mac. Here it is the Tab overview, both teams at the left edge beside League's own scoreboard,
-  on Tab only.
+  on Tab only. Off the Rift it is how many of their last games in this mode each player won, and
+  neither ranks nor item gold, which are of the Rift or misled there (the owner, 2027-01-01).
 - **Refusal behaviors:** an enemy the client has no games for shows nothing, not a guess; never
   a bare "Unranked" after 3:00.
 - **Several turns or chained tools:** no.
@@ -273,14 +276,16 @@ is scored from the post-game timeline, so it has no value until the owner's game
 
 - **Moments:** M-03, M-04.
 - **Questions:** when each objective spawns; how long the enemies are down; whether they can
-  contest.
+  contest; off the Rift, how many are alive on each side, now or at your return.
 - **Data and where it lives:** the game's event feed and death timers; estimators 10 and 11.
 - **Required latency:** within a second; the minute-before callout on time.
 - **What a wrong answer costs:** an objective given or a team caught; the team's.
 - **Why this and not the alternative:** the scoreboard has death timers but not spawn times, and
   needs Tab held.
 - **Refusal behaviors:** off the Rift, no Rift timers; one callout per fight, after it, with at
-  least two enemies down.
+  least two enemies down, and off the Rift not on screen, where one count says it. That count shows
+  only from a gap of two players: ahead, or at your return while you are dead; never while you are
+  alive and behind (the owner chose the first two mock-ups and not the third, 2027-01-01).
 - **Several turns or chained tools:** no.
 - **Guarded today by:** `tests/test_objectives.py`, `tests/test_callouts.py`,
   `tests/test_contests.py`, the strip's browser tests.
@@ -336,16 +341,18 @@ is scored from the post-game timeline, so it has no value until the owner's game
 ### UC-08: How did the game go
 
 - **Moment:** M-07.
-- **Questions:** the game minute by minute; what swung it; a line to roast a friend.
+- **Questions:** the game minute by minute; what swung it; off the Rift, how long you were dead and
+  which deaths came while you were outnumbered, against your games before; a line to roast a friend.
 - **Data and where it lives:** the recording and the client's post-game timeline.
 - **Required latency:** the window ready when the post-game screen is.
 - **What a wrong answer costs:** a wrong lesson; the player's.
 - **Why this and not the alternative:** the client's post-game screen gives totals, not the
   turning points.
-- **Refusal behaviors:** nothing about a player outside the game.
+- **Refusal behaviors:** nothing about a player outside the game; no deaths told when not all were
+  followed; no "usual for you" from fewer than three games.
 - **Several turns or chained tools:** no.
-- **Guarded today by:** `tests/test_game_summary.py`, the summary page's browser tests, the roast
-  tests.
+- **Guarded today by:** `tests/test_game_summary.py`, `tests/test_deaths.py`, the summary page's
+  browser tests, the roast tests.
 - **Metric:** [DR-01](metrics/DR-01.md), games scored: no game recorded and sent, no game to tell.
 
 ### UC-09: Only what holds on this map
@@ -358,12 +365,13 @@ is scored from the post-game timeline, so it has no value until the owner's game
 - **What a wrong answer costs:** noise that teaches the player to ignore the overlay ("reset for
   obj even in aram"); the player's.
 - **Why this and not the alternative:** the Rift's overlay shown everywhere.
-- **Refusal behaviors:** off the Rift, no roles, no Rift timers but the inhibitors' (4:10 on ARAM's
+- **Refusal behaviors:** off the Rift, nothing at a glance but the count, an inhibitor down and the
+  spells the player marked; no roles, no Rift timers but the inhibitors' (4:10 on ARAM's
   map, as all 32 that came back in the 38 recorded games of ARAM: Mayhem took; marked "~" on another
   map, where no game has confirmed their respawn time), no team call about objectives or a
   reset, no estimate tuned on the Rift.
 - **Several turns or chained tools:** no.
-- **Guarded today by:** `tests/test_other_maps.py`, the off-the-Rift browser tests,
+- **Guarded today by:** `tests/test_other_maps.py`, `tests/test_off_rift_page.py`,
   `tests/test_roast_team_calls.py`.
 - **Metric:** [NS-01](metrics/NS-01.md) counts its games; the drivers are Rift-only.
 
@@ -376,6 +384,9 @@ is scored from the post-game timeline, so it has no value until the owner's game
   a recording shows a field that does.
 - **Reading the screen for vision or cooldowns:** the owner rules it out (AP-01).
 - **Enemy camp respawn timers by default:** the plan's caution on Riot's 25.17 change; off.
+- **A warning while alive and outnumbered:** in the 38 recorded games of ARAM: Mayhem they had been
+  two behind for three seconds before only 35 of their 402 deaths; offered as a mock-up on 2027-01-01 and not
+  chosen.
 - **Every detail on screen all game:** behind Tab or ⌥ since 2026-10-29 ("maybe extra details
   onyl show if i hit tab"); "Details only while Tab or ⌥ is held" off brings them back.
 

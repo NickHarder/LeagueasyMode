@@ -13,8 +13,8 @@ from leagueasymode.inference.combat_stats import combat_stats_of, move_speed_of
 from leagueasymode.inference.cooldowns import (
     enemies_in_strip_order,
     has_learned_ultimate,
-    marked_spell_names,
     player_ultimate_rank,
+    spells_to_mark,
 )
 from leagueasymode.inference.gold import GOLD_RULES, GoldRules, PlayerKey, player_key
 from leagueasymode.inference.intel import (
@@ -142,7 +142,7 @@ def player_cards(
             queue_record=(
                 None
                 if snapshot.game_data.is_summoners_rift
-                else _queue_record(player, player_records, intel_rules)
+                else _queue_record(player, player_records)
             ),
             gold=gold_estimates.get(player_key(player)) if gold_estimates is not None else None,
             level_estimate=(
@@ -165,7 +165,7 @@ def player_cards(
             enemy_slot=enemy_slots.get(player_key(player)),
             ultimate_rank=player_ultimate_rank(player, patch_stats),
             has_learned_ultimate=has_learned_ultimate(player.raw_champion_name, player.level),
-            marked_spell_names=(marked_spell_names(player) if player.team != ally_team else []),
+            marked_spells=(spells_to_mark(player, patch_stats) if player.team != ally_team else []),
             location=_location(
                 snapshot,
                 player,
@@ -378,14 +378,13 @@ def _intel(
 
 
 def _queue_record(
-    player: ScoreboardPlayer, player_records: PlayerRecords | None, rules: IntelRules
+    player: ScoreboardPlayer, player_records: PlayerRecords | None
 ) -> QueueRecord | None:
     """Return a player's recent games in this game's mode, matched as their intel is.
 
     Args:
         player: The player.
         player_records: Each player's record; None while unknown.
-        rules: The intel's hand-set thresholds.
 
     Returns:
         The record; None when the player has none, or this game's queue is not known.
@@ -393,7 +392,7 @@ def _queue_record(
     game_record = player_records.get(player_key(player)) if player_records is not None else None
     if game_record is None or game_record.queue_id <= 0:
         return None
-    return queue_record_of(game_record.record, game_record.champion_id, game_record.queue_id, rules)
+    return queue_record_of(game_record.record, game_record.queue_id)
 
 
 def _item_gold(player: ScoreboardPlayer, item_catalog: ItemCatalog | None) -> int | None:
@@ -451,7 +450,7 @@ def numbers_window(snapshot: GameSnapshot) -> NumbersWindow | None:
         side: sorted(
             card.respawns_at_game_time_seconds
             for card in cards
-            if card.side == side and card.respawns_at_game_time_seconds is not None
+            if card.side == side and card.is_dead and card.respawns_at_game_time_seconds is not None
         )
         for side in ("ally", "enemy")
     }
@@ -507,7 +506,10 @@ def enemies_down_text(enemy_count: int) -> str:
 
 
 def _respawns_at_seconds(player: ScoreboardPlayer, game_time_seconds: float) -> float | None:
-    """Return when a dead player respawns, or None for a living one.
+    """Return when a killed player respawns, or None for one who was not.
+
+    The timer runs from the kill on, also for Karthus, Sion and Kog'Maw, whom the game calls alive
+    for the seconds in which they act on.
 
     Args:
         player: The player.
@@ -516,7 +518,7 @@ def _respawns_at_seconds(player: ScoreboardPlayer, game_time_seconds: float) -> 
     Returns:
         The game time of the respawn, or None.
     """
-    if not player.is_dead:
+    if not player.is_dead and player.respawn_timer_seconds <= 0:
         return None
     return game_time_seconds + max(player.respawn_timer_seconds, 0.0)
 

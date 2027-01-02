@@ -136,14 +136,19 @@ WEB_ASSET_PACKAGE: Final = "leagueasymode.overlay_web"
 WEB_ASSETS: Final = {
     "/": ("index.html", "text/html"),
     "/overlay.js": ("overlay.js", "text/javascript"),
+    "/clock_text.js": ("clock_text.js", "text/javascript"),
+    "/off_rift.js": ("off_rift.js", "text/javascript"),
     "/state.js": ("state.js", "text/javascript"),
     "/layout.js": ("layout.js", "text/javascript"),
     "/speech.js": ("speech.js", "text/javascript"),
+    "/spell_pictures.js": ("spell_pictures.js", "text/javascript"),
     "/marking.js": ("marking.js", "text/javascript"),
     "/roast_card.js": ("roast_card.js", "text/javascript"),
     "/overlay.css": ("overlay.css", "text/css"),
     "/summary.html": ("summary.html", "text/html"),
     "/summary.js": ("summary.js", "text/javascript"),
+    "/deaths_section.js": ("deaths_section.js", "text/javascript"),
+    "/page_elements.js": ("page_elements.js", "text/javascript"),
     "/summary_state.js": ("summary_state.js", "text/javascript"),
     "/summary.css": ("summary.css", "text/css"),
     "/trends.html": ("trends.html", "text/html"),
@@ -234,7 +239,7 @@ def create_overlay_application(
         if summary_text is None:
             return web.json_response({"message": "no game recorded yet"}, status=404)
         try:
-            kept_summary: JsonValue = json.loads(summary_text)
+            kept_summary = _with_every_field(json.loads(summary_text))
         except ValueError:
             # A cut file is no summary: the window shows none, as before any game.
             return web.json_response({"message": "the last game's summary is damaged"}, status=404)
@@ -266,6 +271,7 @@ def create_overlay_application(
     _add_the_last_games_case(application, engine, summary_path)
     application.router.add_get("/history", history)
     _add_trends(application, engine, trends_keeper)
+    _add_spell_pictures(application, engine)
     application.router.add_get("/state", state)
     application.router.add_get("/events", events)
     application.router.add_post("/marks", mark)
@@ -274,6 +280,29 @@ def create_overlay_application(
     _add_game_sending(application, send_games)
     _add_problem_reports(application, make_report)
     return application
+
+
+def _add_spell_pictures(application: web.Application, engine: OverlayEngine) -> None:
+    """Serve the summoner spells' pictures (`/spell-pictures/SummonerFlash.png`) the engine has.
+
+    From memory, so that no request names a file.
+
+    Args:
+        application: The overlay's application.
+        engine: The engine, which loads each patch's pictures.
+    """
+
+    async def spell_picture(request: web.Request) -> web.Response:
+        picture = engine.spell_picture(request.match_info["picture_id"])
+        if picture is None:
+            return web.json_response({"message": "no such picture yet"}, status=404)
+        return web.Response(
+            body=picture,
+            content_type="image/png",
+            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+        )
+
+    application.router.add_get("/spell-pictures/{picture_id:[A-Za-z0-9_]+}.png", spell_picture)
 
 
 def _add_problem_reports(
@@ -346,7 +375,7 @@ def _add_trends(
                 is_game_running=lambda: engine.current_state.is_game_running
             )
             if trends_keeper is not None
-            else trends_of([], unread_count=0, is_waiting=False)
+            else trends_of([], unread_recording_names=[], is_waiting=False)
         )
         return web.json_response(text=current_trends.model_dump_json())
 
@@ -783,6 +812,18 @@ def _text_or_none(file_path: Path | None) -> str | None:
     except UnicodeDecodeError:
         logger.warning("could not read %s: it is not UTF-8 text", file_path.name)
         return None
+
+
+def _with_every_field(summary: JsonValue) -> JsonValue:
+    """Return the last game's summary with the fields that came after the build that wrote it.
+
+    Args:
+        summary: The summary, as `last-game.json` holds it, maybe written by an older build.
+
+    Returns:
+        The summary, null for each field it lacks.
+    """
+    return {"deaths": None, **summary} if isinstance(summary, dict) else summary
 
 
 def _without_the_win_chance(summary: JsonValue) -> JsonValue:

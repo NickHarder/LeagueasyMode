@@ -61,7 +61,7 @@ def zeds_marks(answer: JsonValue) -> tuple[list[str], CooldownTimer | None, Cool
     patch_stats = fixture_patch_stats()
     flash_timer = marked_cooldown(snapshot, zed_card.enemy_slot, "flash", patch_stats)
     other_timer = marked_cooldown(snapshot, zed_card.enemy_slot, "summoner", patch_stats)
-    return zed_card.marked_spell_names, flash_timer, other_timer
+    return [spell.name for spell in zed_card.marked_spells], flash_timer, other_timer
 
 
 def test_a_summoner_spell_is_known_by_its_raw_name() -> None:

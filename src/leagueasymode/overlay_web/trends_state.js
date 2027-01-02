@@ -28,11 +28,13 @@ function hasTrendNumbers(value) {
 }
 function isTrendRow(value) {
     return (isRecord(value) &&
+        typeof value["recording_name"] === "string" &&
         typeof value["started_at"] === "string" &&
         typeof value["champion"] === "string" &&
         typeof value["mode"] === "string" &&
         typeof value["has_won"] === "boolean" &&
         typeof value["duration_seconds"] === "number" &&
+        isNumberOrNull(value["outnumbered_deaths"]) &&
         hasTrendNumbers(value));
 }
 function isTrendGroup(value) {
@@ -59,6 +61,7 @@ export function isGameTrends(value) {
         isArrayOf(value["by_mode"], isTrendGroup) &&
         isArrayOf(value["left_out"], isLeftOutCount) &&
         typeof value["unread_count"] === "number" &&
+        (value["newest_unread_recording_name"] === null || typeof value["newest_unread_recording_name"] === "string") &&
         typeof value["is_waiting"] === "boolean");
 }
 /** Return a count with its noun: "1 game", "12 games". */

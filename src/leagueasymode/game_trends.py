@@ -6,10 +6,12 @@ last game's summary holds one game, and the accuracy history holds the estimator
 neither can be asked. Reading a recording takes the better part of a second, so each is read once
 and what it says is kept, a line a game, in `game-trends.jsonl` in the application's directory
 (`LEAGUEASYMODE_GAME_TRENDS` moves it). A line that cannot be read costs only its own game, which
-is read from its recording again; a game whose recording is gone stays.
+is read from its recording again; a game whose recording is gone stays. A line an older build kept,
+before a number was added, is read from its recording again too, once, for that number.
 
-Nothing is read until the page (`/trends.html`) asks, and nothing during a game: the page then
-shows what is kept, and the rest is read once the game is over.
+Nothing is read until a page asks, the trends' own (`/trends.html`) or the post-game window
+(`/summary.html`), which holds the last game's deaths against those of the games before it; and
+nothing during a game: the page then shows what is kept, and the rest is read once the game is over.
 
 Left out, and counted on the page: remakes and Practice Tool games, games whose end-of-game stats
 never came, copies with the doctor's damage signs (`doctor.py`), whose numbers are not the game's,
@@ -34,13 +36,16 @@ from leagueasymode.finished_games import finished_recordings_in, read_finished_g
 from leagueasymode.recorder import END_OF_GAME_STATS_PATH
 from leagueasymode.recording.file_format import RecordingFormatError
 from leagueasymode.roast.end_of_game import quick_game_roast
-from leagueasymode.scoring import counts_toward_thresholds
+from leagueasymode.scoring import counts_toward_thresholds, read_your_deaths
 
 SECONDS_PER_MINUTE: Final = 60.0
 LAST_GAMES_COUNT: Final = 10
 UNKNOWN_MODE: Final = "Unknown mode"
 LAST_GAMES_NAME: Final = "Last 10 games"
 ALL_GAMES_NAME: Final = "All games"
+# Raised when a game's line gains a number, so that the games kept without it are read again:
+# 2 added the deaths while outnumbered.
+KEPT_FACTS_VERSION: Final = 2
 
 type LeftOutReason = Literal["not_a_full_game", "no_final_numbers", "damaged", "unreadable"]
 # In the order the page tells them.
@@ -68,6 +73,9 @@ class PlayedGame(BaseModel):
     has_won: bool
     duration_seconds: int
     deaths: int
+    # How many of them came while your side had fewer alive than theirs; None where nobody counts
+    # them, as on the Rift, and while only an older build has read the game.
+    outnumbered_deaths: int | None = None
     # Shares from 0 to 1; None when the team did no damage or got no kill.
     damage_share: float | None
     kill_participation: float | None
@@ -81,6 +89,17 @@ class KeptGame(BaseModel):
     recording_name: str
     left_out: LeftOutReason | None
     played: PlayedGame | None
+    # Which numbers the line was kept with; the lines of builds before this field do not say.
+    facts_version: int = 1
+
+    @property
+    def lacks_a_number(self) -> bool:
+        """Whether an older build kept this game, without a number a line has now.
+
+        Returns:
+            True for a game to read again; never for one that is left out.
+        """
+        return self.played is not None and self.facts_version < KEPT_FACTS_VERSION
 
 
 class TrendRow(BaseModel):
@@ -88,12 +107,15 @@ class TrendRow(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    # By which the post-game window finds the last game among the others.
+    recording_name: str
     started_at: AwareDatetime
     champion: str
     mode: str
     has_won: bool
     duration_seconds: int
     deaths_per_minute: float
+    outnumbered_deaths: int | None
     damage_share: float | None
     kill_participation: float | None
 
@@ -140,6 +162,9 @@ class GameTrends(BaseModel):
     # Finished recordings still to be read, and whether they wait for the game on now to end.
     unread_count: int
     is_waiting: bool
+    # The newest of those, read first: the post-game window waits while it is newer than a game it
+    # would show. Recordings are named by when they began, so their names sort by time.
+    newest_unread_recording_name: str | None
 
 
 class TrendsKeeper:
@@ -171,8 +196,12 @@ class TrendsKeeper:
         recording_paths = await asyncio.to_thread(
             finished_recordings_in, self._recordings_directory
         )
+        # The newest first: the post-game window waits for the last game and the few before it.
         unread_paths = [
-            path for path in recording_paths if path.name not in self._games_by_recording
+            path
+            for path in reversed(recording_paths)
+            if (kept_game := self._games_by_recording.get(path.name)) is None
+            or kept_game.lacks_a_number
         ]
         is_waiting = is_game_running()
         is_reading = self._reading is not None and not self._reading.done()
@@ -181,7 +210,7 @@ class TrendsKeeper:
         return await asyncio.to_thread(
             trends_of,
             list(self._games_by_recording.values()),
-            unread_count=len(unread_paths),
+            unread_recording_names=[path.name for path in unread_paths],
             is_waiting=is_waiting and bool(unread_paths),
         )
 
@@ -203,11 +232,15 @@ class TrendsKeeper:
         for recording_path in recording_paths:
             if is_game_running():
                 return
-            game = await asyncio.to_thread(read_kept_game, recording_path)
+            read_game = await asyncio.to_thread(read_kept_game, recording_path)
+            game = _with_what_was_kept(read_game, self._games_by_recording.get(recording_path.name))
+            other_games = [
+                kept_game
+                for name, kept_game in self._games_by_recording.items()
+                if name != recording_path.name
+            ]
             try:
-                await asyncio.to_thread(
-                    save_kept_games, self._trends_path, [*self._games_by_recording.values(), game]
-                )
+                await asyncio.to_thread(save_kept_games, self._trends_path, [*other_games, game])
             except OSError as error:
                 # A full or read-only disk costs the next engine the reading, not this page.
                 logger.warning("could not keep the trends: %s", type(error).__name__)
@@ -274,36 +307,43 @@ def read_kept_game(recording_path: Path) -> KeptGame:
         return _left_out(recording_path, "unreadable")
 
 
-def trends_of(kept_games: Sequence[KeptGame], *, unread_count: int, is_waiting: bool) -> GameTrends:
+def trends_of(
+    kept_games: Sequence[KeptGame], *, unread_recording_names: Sequence[str], is_waiting: bool
+) -> GameTrends:
     """Return the trends over the games kept.
 
     Args:
         kept_games: What each recording says.
-        unread_count: How many finished recordings are still to be read.
+        unread_recording_names: The finished recordings still to be read, newest first.
         is_waiting: Whether those wait for the game on now to end.
 
     Returns:
         The trends.
     """
-    newest_first = sorted(
-        _each_game_once([game.played for game in kept_games if game.played is not None]),
-        key=lambda game: game.started_at,
+    named_games = sorted(
+        _each_game_once(
+            [(game.recording_name, game.played) for game in kept_games if game.played is not None]
+        ),
+        key=lambda named_game: named_game[1].started_at,
         reverse=True,
     )
+    newest_first = [game for _, game in named_games]
     left_out_counts = Counter(game.left_out for game in kept_games)
     return GameTrends(
         games=[
             TrendRow(
+                recording_name=recording_name,
                 started_at=game.started_at,
                 champion=game.champion,
                 mode=game.mode,
                 has_won=game.has_won,
                 duration_seconds=game.duration_seconds,
                 deaths_per_minute=_deaths_per_minute(game),
+                outnumbered_deaths=game.outnumbered_deaths,
                 damage_share=game.damage_share,
                 kill_participation=game.kill_participation,
             )
-            for game in newest_first
+            for recording_name, game in named_games
         ],
         all_games=_group_of(ALL_GAMES_NAME, newest_first),
         last_games=(
@@ -318,8 +358,9 @@ def trends_of(kept_games: Sequence[KeptGame], *, unread_count: int, is_waiting: 
             for reason in LEFT_OUT_REASONS
             if left_out_counts[reason]
         ],
-        unread_count=unread_count,
+        unread_count=len(unread_recording_names),
         is_waiting=is_waiting,
+        newest_unread_recording_name=next(iter(unread_recording_names), None),
     )
 
 
@@ -357,9 +398,11 @@ def _kept_game_of(recording_path: Path) -> KeptGame:
         or duration_seconds <= 0
     ):
         return _left_out(recording_path, "no_final_numbers")
+    your_deaths = read_your_deaths(recording_path)
     return KeptGame(
         recording_name=recording_path.name,
         left_out=None,
+        facts_version=KEPT_FACTS_VERSION,
         played=PlayedGame(
             game_id=None if checkup.is_copy else roast.game.ledger.game_id or None,
             started_at=finished_game.started_at,
@@ -368,6 +411,11 @@ def _kept_game_of(recording_path: Path) -> KeptGame:
             has_won=own_player.won,
             duration_seconds=duration_seconds,
             deaths=deaths,
+            outnumbered_deaths=(
+                None
+                if your_deaths is None
+                else sum(1 for death in your_deaths if death.is_outnumbered)
+            ),
             damage_share=damage_share if isinstance(damage_share, float) else None,
             kill_participation=(
                 kill_participation if isinstance(kill_participation, float) else None
@@ -389,19 +437,41 @@ def _left_out(recording_path: Path, reason: LeftOutReason) -> KeptGame:
     return KeptGame(recording_name=recording_path.name, left_out=reason, played=None)
 
 
-def _each_game_once(games: Sequence[PlayedGame]) -> list[PlayedGame]:
+def _with_what_was_kept(read_game: KeptGame, kept_game: KeptGame | None) -> KeptGame:
+    """Return what to keep of a recording just read, when an older build had kept its game.
+
+    Args:
+        read_game: What the recording says now.
+        kept_game: What was kept of it; None for a recording read the first time.
+
+    Returns:
+        What it says now; what was kept, and not asked for again, when it can be read no more.
+    """
+    if kept_game is None or kept_game.played is None or read_game.left_out != "unreadable":
+        return read_game
+    return kept_game.model_copy(update={"facts_version": KEPT_FACTS_VERSION})
+
+
+def _each_game_once(named_games: Sequence[tuple[str, PlayedGame]]) -> list[tuple[str, PlayedGame]]:
     """Return the games, one that two recordings hold only once.
 
     Two engines running at the same time each record the game.
 
     Args:
-        games: The games.
+        named_games: The games, each with its recording's name.
 
     Returns:
         Each game with an id once, and every game without one.
     """
-    game_by_id = {game.game_id: game for game in games if game.game_id is not None}
-    return [*game_by_id.values(), *(game for game in games if game.game_id is None)]
+    game_by_id = {
+        game.game_id: (recording_name, game)
+        for recording_name, game in named_games
+        if game.game_id is not None
+    }
+    return [
+        *game_by_id.values(),
+        *(named_game for named_game in named_games if named_game[1].game_id is None),
+    ]
 
 
 def _groups_by(

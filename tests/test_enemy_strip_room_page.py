@@ -42,7 +42,8 @@ MINIMAP_TOP_SHARE: Final = 0.78
 LINE_COUNTS: Final = """() => {
     const counts = {};
     const lines = document.querySelectorAll('#enemy-strip :is(.item-lead, .camp-timers, '
-        + '.enemy-row > :not(.enemy-role, .enemy-name, .enemy-level, .enemy-gold))');
+        + '.enemy-row > :not(.enemy-role, .enemy-name, .enemy-level, .enemy-gold, '
+        + '.enemy-number, .enemy-times))');
     for (const line of lines) {
         const kind = line.className.split(' ').at(-1);
         counts[kind] = (counts[kind] ?? 0) + 1;
@@ -203,13 +204,20 @@ async def test_a_wide_strip_brought_in_from_the_left_edge_stays_above_the_minima
 
 async def test_off_the_rift_a_strip_kept_low_keeps_its_details_too(tmp_path: Path) -> None:
     # Moved in ARAM, where the minimap layer never shows: the window's bottom edge is its limit.
+    # Since 2027-01-01 the lines under a row wait there for "Detailed enemy rows", turned on here,
+    # and the item-gold lead does not show (the owner's mock-up 4); before, they showed by default.
     async with open_pushed_page(tmp_path, OWNERS_WIDTH, OWNERS_HEIGHT) as (page, _engine):
         await hold_details(page, is_held=True)
-        in_aram = everyday_state(layout=moved_strip(0.6)).model_copy(
+        detailed = OverlayPreferences(detailed_enemy_rows=True)
+        in_aram = everyday_state(preferences=detailed, layout=moved_strip(0.6)).model_copy(
             update={"is_summoners_rift": False, "dragon": None, "camp_timers": []}
         )
         await push_state(page, in_aram)
-        lines = {kind: count for kind, count in EVERYDAY_LINES.items() if kind != "camp-timers"}
+        lines = {
+            kind: count
+            for kind, count in EVERYDAY_LINES.items()
+            if kind not in {"camp-timers", "items"}
+        }
         assert await page.evaluate(LINE_COUNTS) == lines
         assert (await strip_box(page))[3] <= OWNERS_HEIGHT + 0.5
 

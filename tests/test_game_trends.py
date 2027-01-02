@@ -8,6 +8,7 @@ from typing import Final
 import aiohttp
 import pytest
 
+from games_with_deaths import TWICE_OUTNUMBERED
 from leagueasymode import game_trends as game_trends_module
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.game_api import GameApiClient
@@ -28,7 +29,9 @@ SCHEMA_PATH: Final = Path(__file__).parents[1] / "overlay" / "web" / "game_trend
 
 def trends_from(recording_paths: list[Path]) -> GameTrends:
     return trends_of(
-        [read_kept_game(path) for path in recording_paths], unread_count=0, is_waiting=False
+        [read_kept_game(path) for path in recording_paths],
+        unread_recording_names=[],
+        is_waiting=False,
     )
 
 
@@ -131,6 +134,52 @@ def test_games_that_say_nothing_are_left_out_and_counted(tmp_path: Path) -> None
     ]
 
 
+def test_a_game_says_how_many_of_your_deaths_came_outnumbered(tmp_path: Path) -> None:
+    trends = trends_from(
+        [
+            write_finished_game(tmp_path, 0),
+            write_finished_game(tmp_path, 1, downtimes_by_champion=TWICE_OUTNUMBERED),
+        ]
+    )
+    assert [(row.recording_name, row.outnumbered_deaths) for row in trends.games] == [
+        ("game-001.jsonl.xz", 2),
+        # On the Rift nobody counts them.
+        ("game-000.jsonl.xz", None),
+    ]
+
+
+async def test_a_game_kept_by_an_older_build_is_read_again_for_what_it_did_not_keep(
+    tmp_path: Path,
+) -> None:
+    trends_path = tmp_path / "game-trends.jsonl"
+    paths = [
+        write_finished_game(tmp_path, number, downtimes_by_champion=TWICE_OUTNUMBERED)
+        for number in range(3)
+    ]
+    await read_every_game(TrendsKeeper(trends_path, tmp_path))
+    # As build 280 kept them: neither the count nor the version is on the line.
+    old_lines = [json.loads(line) for line in trends_path.read_bytes().splitlines()]
+    for old_line in old_lines:
+        del old_line["facts_version"]
+        del old_line["played"]["outnumbered_deaths"]
+    trends_path.write_text("".join(json.dumps(old_line) + "\n" for old_line in old_lines))
+    # One recording is gone and one is damaged since: what their lines say stays.
+    paths[0].unlink()
+    paths[1].write_bytes(b"junk")
+    trends = await read_every_game(TrendsKeeper(trends_path, tmp_path))
+    assert [(row.recording_name, row.outnumbered_deaths) for row in trends.games] == [
+        ("game-002.jsonl.xz", 2),
+        ("game-001.jsonl.xz", None),
+        ("game-000.jsonl.xz", None),
+    ]
+    assert trends.left_out == []
+    # And none is read a third time.
+    next_trends = await TrendsKeeper(trends_path, tmp_path).current_trends(
+        is_game_running=lambda: False
+    )
+    assert next_trends.unread_count == 0
+
+
 def test_no_game_gives_no_average(tmp_path: Path) -> None:
     trends = trends_from([])
     assert trends.games == []
@@ -167,13 +216,14 @@ async def test_each_recording_is_read_once_and_kept(
     write_finished_game(recordings_directory, 2, is_compressed=False)
     first_keeper = TrendsKeeper(trends_path, recordings_directory)
     assert (await read_every_game(first_keeper)).all_games.game_count == 2
-    assert read_names == ["game-000.jsonl.xz", "game-001.jsonl.xz"]
+    # The newest first, since the post-game window waits for the last game and the few before it.
+    assert read_names == ["game-001.jsonl.xz", "game-000.jsonl.xz"]
     # The next engine finds both kept, one of them with its recording gone, and reads the new one.
     paths[0].unlink()
     write_finished_game(recordings_directory, 3)
     next_trends = await read_every_game(TrendsKeeper(trends_path, recordings_directory))
     assert next_trends.all_games.game_count == 3
-    assert read_names == ["game-000.jsonl.xz", "game-001.jsonl.xz", "game-003.jsonl.xz"]
+    assert read_names == ["game-001.jsonl.xz", "game-000.jsonl.xz", "game-003.jsonl.xz"]
 
 
 async def test_a_damaged_line_of_the_kept_games_costs_only_its_own_game(tmp_path: Path) -> None:
@@ -230,7 +280,7 @@ async def test_a_game_that_starts_stops_the_reading_after_the_recording_in_hand(
     # The game starts while the first recording is read.
     await keeper.current_trends(is_game_running=lambda: bool(read_names))
     await asyncio.sleep(0.5)
-    assert read_names == ["game-000.jsonl.xz"]
+    assert read_names == ["game-002.jsonl.xz"]
 
 
 async def test_trends_that_cannot_be_kept_still_show(

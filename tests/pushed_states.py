@@ -50,6 +50,7 @@ from leagueasymode.overlay_state import (
     QueueRecord,
     RankedStanding,
     RegionChance,
+    SpellToMark,
     TeamGold,
     TeamItemGold,
     WardEstimate,
@@ -81,9 +82,9 @@ EVERY_OPTION: Final = OverlayPreferences(
     click_to_mark=True,
     detailed_enemy_rows=True,
     show_experimental_estimates=True,
-    show_queue_records=True,
     show_ultimate_count=True,
 )
+TEAM_SIDES: Final[tuple[Literal["ally", "enemy"], ...]] = ("ally", "enemy")
 ROLES: Final = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
 ALLY_CHAMPIONS: Final = ("Garen", "Lee Sin", "Ahri", "Jinx", "Thresh")
 # Long names on purpose: the longest a row has to hold.
@@ -95,6 +96,14 @@ ENEMY_CHAMPIONS: Final = (
     "Renata Glasc",
 )
 OTHER_SUMMONER_SPELLS: Final = ("Teleport", "Smite", "Ignite", "Heal", "Exhaust")
+SPELL_PICTURE_IDS: Final = {
+    "Flash": "SummonerFlash",
+    "Teleport": "SummonerTeleport",
+    "Smite": "SummonerSmite",
+    "Ignite": "SummonerDot",
+    "Heal": "SummonerHeal",
+    "Exhaust": "SummonerExhaust",
+}
 SHOWN_CALLOUTS: Final[tuple[tuple[CalloutKind, str], ...]] = (
     ("numbers_window", "2 enemies down for 0:24: you outnumber them"),
     ("suggestion", "Baron up, 2 enemies down for 0:24: take it"),
@@ -112,24 +121,11 @@ CAMP_PLACES: Final = (
     ("their red", 7100.0, 10900.0),
     ("their krugs", 6400.0, 12100.0),
 )
-# An ARAM's players: their level, their games in its queue and how many they won, their streak, and
-# their games on their champion and how many of those they won. The spread is the recorded games':
-# most have not had their champion lately, a few have hardly played the queue.
-ARAM_PLAYERS: Final[dict[str, tuple[tuple[int, int, int, int, int, int], ...]]] = {
-    "ally": (
-        (6, 21, 12, 4, 1, 1),
-        (5, 19, 9, -1, 0, 0),
-        (6, 20, 11, 1, 3, 2),
-        (7, 3, 1, -2, 0, 0),
-        (6, 0, 0, 0, 0, 0),
-    ),
-    "enemy": (
-        (6, 20, 6, -5, 1, 0),
-        (5, 17, 10, 2, 0, 0),
-        (5, 21, 14, 3, 2, 1),
-        (6, 16, 8, -1, 0, 0),
-        (5, 12, 7, 1, 1, 0),
-    ),
+# An ARAM's players: their level, their games in its queue and how many they won. The spread is the
+# recorded games': a few have hardly played the queue.
+ARAM_PLAYERS: Final[dict[str, tuple[tuple[int, int, int], ...]]] = {
+    "ally": ((6, 21, 12), (5, 19, 9), (6, 20, 11), (7, 3, 1), (6, 0, 0)),
+    "enemy": ((6, 20, 6), (5, 17, 10), (5, 21, 14), (6, 16, 8), (5, 12, 7)),
 }
 # What each widget covers, as [left, top, right, bottom], by its id; the two strips that span the
 # window's width by what they hold, which is all of them that shows. A widget not showing is left
@@ -217,6 +213,14 @@ async def hold_details(page: Page, *, is_held: bool) -> None:
     await page.evaluate(f"window.leagueasymodeSetDetailsHeld({'true' if is_held else 'false'})")
 
 
+def spells_to_mark(slot: int) -> list[SpellToMark]:
+    """An enemy's Flash and their other spell, each with its picture."""
+    return [
+        SpellToMark(name=name, picture_id=SPELL_PICTURE_IDS[name])
+        for name in ("Flash", OTHER_SUMMONER_SPELLS[slot])
+    ]
+
+
 def quiet_state(
     game_time_seconds: float,
     preferences: OverlayPreferences | None = None,
@@ -249,7 +253,7 @@ def quiet_state(
                     respawns_at_game_time_seconds=None,
                     item_gold=6200,
                     enemy_slot=slot + 1,
-                    marked_spell_names=["Flash", OTHER_SUMMONER_SPELLS[slot]],
+                    marked_spells=spells_to_mark(slot),
                     ultimate_rank=2,
                     has_learned_ultimate=True,
                 )
@@ -347,7 +351,7 @@ def grandmaster_intel(league_points: int) -> PlayerIntel:
 
 def aram_card(slot: int, side: Literal["ally", "enemy"]) -> PlayerCard:
     """A player of an ARAM: Mayhem at about 6:00, three in five of whom played the Rift lately."""
-    level, game_count, win_count, streak, champion_games, champion_wins = ARAM_PLAYERS[side][slot]
+    level, game_count, win_count = ARAM_PLAYERS[side][slot]
     has_rift_games = slot % 2 == 0
     return PlayerCard(
         champion_name=(ALLY_CHAMPIONS if side == "ally" else ENEMY_CHAMPIONS)[slot],
@@ -371,17 +375,9 @@ def aram_card(slot: int, side: Literal["ally", "enemy"]) -> PlayerCard:
             usual_position="",
             is_off_role=False,
         ),
-        queue_record=QueueRecord(
-            recent_game_count=game_count,
-            recent_win_count=win_count,
-            streak=streak,
-            champion_game_count=champion_games,
-            champion_win_count=champion_wins,
-            is_main_champion=champion_games >= 3,
-            is_one_trick=False,
-        ),
+        queue_record=QueueRecord(recent_game_count=game_count, recent_win_count=win_count),
         enemy_slot=slot + 1 if side == "enemy" else None,
-        marked_spell_names=["Flash", OTHER_SUMMONER_SPELLS[slot]] if side == "enemy" else [],
+        marked_spells=spells_to_mark(slot) if side == "enemy" else [],
     )
 
 
@@ -397,6 +393,39 @@ def aram_state(preferences: OverlayPreferences | None = None) -> OverlayState:
         ],
         team_item_gold=TeamItemGold(ally_item_gold=21000, enemy_item_gold=20600),
         preferences=preferences or OverlayPreferences(),
+    )
+
+
+def aram_state_with_dead(
+    *,
+    allies_back_at: dict[int, float] | None = None,
+    enemies_back_at: dict[int, float] | None = None,
+    acting_on: frozenset[tuple[Literal["ally", "enemy"], int]] = frozenset(),
+    game_time_seconds: float = 360.0,
+) -> OverlayState:
+    """The ARAM of `aram_state` with some players dead, and when each is back, by their place.
+
+    You are the third of your team, place 2. Those in `acting_on` were killed and still act, as
+    Karthus, Sion and Kog'Maw do: League calls them alive, with the respawn timer running.
+    """
+    back_at_by_side = {"ally": allies_back_at or {}, "enemy": enemies_back_at or {}}
+    state = aram_state()
+    return state.model_copy(
+        update={
+            "game_time_seconds": game_time_seconds,
+            "players": [
+                aram_card(slot, side).model_copy(
+                    update={
+                        "is_dead": (
+                            slot in back_at_by_side[side] and (side, slot) not in acting_on
+                        ),
+                        "respawns_at_game_time_seconds": back_at_by_side[side].get(slot),
+                    }
+                )
+                for side in TEAM_SIDES
+                for slot in range(5)
+            ],
+        }
     )
 
 
@@ -498,7 +527,7 @@ def busiest_enemy_card(slot: int, game_time_seconds: float) -> PlayerCard:
             reach_bot_seconds=10,
         ),
         enemy_slot=slot + 1,
-        marked_spell_names=["Flash", OTHER_SUMMONER_SPELLS[slot]],
+        marked_spells=spells_to_mark(slot),
         ultimate_rank=3,
         has_learned_ultimate=True,
         is_roaming=True,
@@ -573,6 +602,7 @@ def worst_case_state(game_time_seconds: float = 1800.0) -> OverlayState:
                 spell=spell,
                 spell_name=label,
                 label=label,
+                picture_id=SPELL_PICTURE_IDS.get("Flash" if spell == "flash" else label),
                 marked_at_game_time_seconds=game_time_seconds - 5,
                 ready_at_game_time_seconds=game_time_seconds + 200,
             )

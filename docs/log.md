@@ -4,8 +4,54 @@ What changed in this project and why, newest first. A commit shows the differenc
 gives the reason. The `handoff` skill adds to it at every checkpoint, and the `write-okf-concept`
 skill has the format.
 
+## 2027-01-02
+
+- A marked summoner spell shows League's own picture and the time left, where it showed a letter.
+  The owner asked: "Instead of F shouldn't it show a symbol since flash isn't always f". The
+  pictures come from Riot's Data Dragon with the rest of the patch, once a patch, and the letters
+  stand until they are there. The buttons of "Click to mark spells" show them too. An ultimate stays
+  an R: each champion's picture is their own, and no one would know 170 of them at a glance.
+  Two readers then looked for faults. Fixed since: the pictures on disk waited for the missing ones
+  to be fetched, up to 45 seconds on a network that does not answer, and now each shows as it comes;
+  three spells whose pictures Data Dragon lacks would have kept the others away the whole patch; and
+  after a game without pictures the next one showed letters for its first minute.
+- The owner asked what else their games say that is worth showing, "for example if I lose most games
+  after 40 mins there should be something that says to push to end at 35 mins". Their 92 games of
+  ARAM: Mayhem (76 with a timeline) and 5,570 other players' results were searched, about 1,640
+  comparisons in all, and each finding was then recomputed by a second reader who tried to refute
+  it. There is no minute after which they start to lose, so no such reminder. Nothing held for
+  champions, classes, summoner spells, augments, team make-up, time of day or the game after a loss
+  either, so nothing is shown on those. Two things held, drawn for the owner and not built. One:
+  with three or more players more alive and ten seconds or more until the next enemy is back (2.9
+  times a game), a building fell or the game ended within 30 seconds 100 of 153 times in won games
+  and 22 of 70 in lost ones, and still at the same place and the same turrets standing (29 points,
+  15 to 46). Two: all 151 nexus turrets and 65 of 66 nexuses fell while that side's inhibitor was
+  down (the other 1.5 seconds after, which is within the timeline's rounding), and no nexus turret
+  came back. Riot refuses apps that "dictate player decisions", so either would name the fact and
+  give no order. Augment win rates may not be shown at all.
+
 ## 2027-01-01
 
+- Off the Rift the overlay says less, and what it says is one count. The owner asked whether it
+  "actually helps us and isn't just noise", was shown six mock-ups drawn from their own recorded
+  games with what 76 games (37 recorded, 39 from the match history) say for and against each, and
+  answered "1,2,4,5,6". So: an
+  enemy's row shows at a glance only while a spell marked on them runs; "Alive 3 v 1, next back
+  0:07" stands in place of the pill and the callout that said the same with two times; "Back in
+  0:06, 2 v 5" in the last ten seconds of a death; and with Tab held, no ranks and no item gold,
+  which named the side with more spent gold in 371 of 714 minutes, but each player's wins in the
+  mode. The third, a warning while alive and outnumbered, was not chosen and is not built. The
+  count at your return changes the rule that nothing extra shows while you are dead, for that one
+  count alone. The Rift is as it was.
+- The sixth mock-up is the post-game window off the Rift: it opens with how long the player was dead
+  and which deaths came while they were outnumbered, against the games before, and the list of every
+  kill is folded away. League's `isDead` is no measure of it: Karthus, Sion and Kog'Maw act on after
+  they die and read as alive for seconds, so a death runs on the respawn timer
+  (`src/leagueasymode/inference/deaths.py`). The games kept for the trends by an older build lack the
+  new number, so each is read from its recording once more. The count of who is alive goes by the
+  timer too, since a review found it open for a lead that was gone as soon as such a champion fell.
+- "Records in this mode" is no longer a switch: off the Rift those records always show, and no
+  rank or Rift record does. A choice kept in an older `preferences.json` stays there, unread.
 - Eight ways the game's or the client's answers might be read wrongly were looked into against the
   48 recorded games before anything was changed. Three were no fault: a player keeps one identity
   through another champion's form and a scoreboard in another order (99,313 answers), a feed that

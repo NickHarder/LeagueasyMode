@@ -3,7 +3,7 @@
 If you are picking this work up, human or model: read this file top to bottom first. The `handoff` skill
 refreshes it; it describes the current state.
 
-Last updated: 2027-01-01, on `claude/exciting-wozniak-a1u8l8` at `6d07c2b`. The whole-project review
+Last updated: 2027-01-02, on `claude/exciting-wozniak-a1u8l8`, on top of `194951d`. The whole-project review
 and the work on it were merged into `main` on 2026-12-22 (`eeb66cb`, build 270). The second round
 followed that day (`5578086`, pull request 129, build 274, which the owner has installed): "Open with League",
 older missed games asked for by number, what ARAM: Mayhem's recordings showed to be wrong, and the
@@ -11,7 +11,10 @@ gold, experience and position estimates repaired on the sound games. On 2026-12-
 to have the fights and the win chance trained instead of guessed (`ef42a36`, pull request 130, build
 276). The same day the owner asked for the app to train them itself after each game, and approved
 it (`acdaa3c`, pull request 131, build 278). On 2027-01-01 six faults in how the game's answers
-are read were fixed and reviewed; the owner asked for their merge once the checks are green (item 1).
+are read were fixed, reviewed and merged (`c0915e3`, pull request 132, build 280, installed). On
+2027-01-02 the owner asked for marked spells to show League's own pictures and for that to be merged
+with what shows off the Rift and the post-game window there, which they had chosen from mock-ups
+(`docs/log.md`, 2027-01-01 and 01-02).
 
 ## Where things stand
 
@@ -23,7 +26,7 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 2539 tests (168 more in Chromium, run 2027-01-01), secrets; about 3 minutes | `make gate` (run 2027-01-01); `uv run pytest -m browser` |
+| Gate | Green: lint, 2588 tests (237 more in Chromium, run 2027-01-02), secrets; about 3 minutes | `make gate` (run 2027-01-02); `uv run pytest -m browser` |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
 | Real game data | 48 games in the recordings repository, the newest of 2026-12-27 (a Practice Tool game; the newest real one is of 2026-11-15): 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 3 Practice Tool; and 46 fetched games beside them. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
 | Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |
@@ -34,7 +37,10 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 | Experimental estimates | Win chance (in game and post-game), likely places, jungle path, estimated control wards: hidden unless "Show experimental estimates" is on | `tests/test_unproven_estimates.py` |
 | Structures | Turrets and inhibitors read by the names real games send; ARAM's inhibitors respawn 4:10 (32 of 32 seen) | `src/leagueasymode/inference/structure_names.py`; `tests/test_other_maps.py` |
 | Overlay | Quiet at a glance; details and the Tab overview only while Tab or Option is held; grey and dim when the engine has gone; no widget over another or outside the window in the busiest state | `tests/test_overlay_page.py`, `tests/test_pushed_states_page.py` |
-| New, off by default | "Records in this mode" and "Count the ultimates learned" in Settings; and a trends page over every recorded game, linked from "Last game…" | `tests/test_pushed_states_page.py`, `tests/test_trends_page.py` |
+| Off the Rift | Nothing at a glance but the count of who is alive (two or more ahead, or behind at your return), an inhibitor down and the spells you marked; held, the numbers that mark, respawns and each player's wins in the mode | `tests/test_off_rift_page.py` |
+| Marked spells | A summoner spell's own picture and the time left, on both maps and on the buttons of "Click to mark spells"; the letters while the picture is not there | `tests/test_spell_pictures.py`, `tests/test_spell_pictures_page.py` |
+| After a game off the Rift | The window opens with the time dead, the deaths while outnumbered and the 11 games before; the same verdict as League's own timeline for 382 of 390 deaths | `tests/test_deaths.py`, `tests/test_summary_deaths_page.py` |
+| New, off by default | "Count the ultimates learned" in Settings; and a trends page over every recorded game, linked from "Last game…" | `tests/test_pushed_states_page.py`, `tests/test_trends_page.py` |
 | Recording and sending | Each game recorded and sent to the private repository; a leftover name no longer withholds a game; the server address, the spectator key and any JWT are blanked; two engines never write one recording, and none outlives the app | `tests/test_sender.py`, `tests/test_anonymize.py`, `tests/test_parent_watch.py`, `tests/test_recording_ownership.py` |
 | Games played without the app | Fetched from the League client's match history once the client is open and no game runs, and sent to `missed-games/`: result, stats and timeline, nothing live. On the owner's Mac build 270 fetched 21 games on 2026-12-22 and all arrived. The client lists only about the latest 21 games: older ones are asked for by the numbers the recordings on the Mac hold, and on 2026-12-27 build 274 fetched all 25 of them, of 2026-10-28 to 11-14, each with its timeline. Games of 2026-11-15 to 12-14, if any, are named nowhere and stay out of reach | `tests/test_missed_games_run.py`, `tests/test_missed_games_by_id.py`; `docs/references/recordings.md` |
 | A round of sending that failed | Tried again after 1, 5 and 15 minutes, then every 30, never in a game | `tests/test_sending_retries.py` |
@@ -92,12 +98,10 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    names `pip-audit` must now name `dependency-audit / pip-audit`.
 12. **Compare Riot's root certificate** once with Riot's own `riotgames.pem` (fingerprint in
    `src/leagueasymode/riot_tls.py`).
-13. **Three choices on ARAM: Mayhem.** Turn "Records in this mode" on by default (355 of 357 players
-   have such games to show, against 172 of 380 with Rift games). Replace "Item gold", a coin flip
-   there, by a lead worked out from kills and assists (right in 567 of 714 minutes). Start an enemy's
-   snowball timer by itself when it hits, which the rule under "Settled" on marks asks for. A
-   fourth: time a Flash an augment renamed by Flash's own cooldown, or leave its mark refused? ("Item
-   gold" leans to your team by 921 gold there: an enemy's items show as your team last saw them.)
+13. **Three choices on ARAM: Mayhem.** Show a gold lead worked out from kills and assists (right in
+   567 of 714 minutes), now that "Item gold", a coin flip there, is gone? Start an enemy's snowball
+   timer by itself when it hits, which the rule under "Settled" on marks asks for. Time a Flash an
+   augment renamed by Flash's own cooldown, or leave its mark refused?
 14. **Three choices on the Rift.** "Vi went back · returns ~0:24" is wrong for enemies: in 26 of 28
    cases they were out on the map when their new item showed, and 15 of 148 such trips were shopping
    while dead. Say "seen with new items", or drop it? Hide the camp timers with the jungle path they
@@ -105,6 +109,10 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    worse than always naming one half (38% against 44%)?
 15. **A win chance for ARAM: Mayhem**, trained on its own games and behind "Show experimental
     estimates" as the Rift's is: offered on 2026-12-27 and not answered.
+16. **Two additions to the boxes off the Rift**, drawn on 2027-01-02 and not built: the next building
+    to hit beside "Alive 5 v 2" when three or more ahead for ten seconds or more, and the two nexus
+    turrets beside an inhibitor's time, "Nexus open" once both are gone. What their games say for
+    each, and what else was looked for and not found: `docs/log.md`, 2027-01-02.
 
 ## Where everything is
 
@@ -133,8 +141,11 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
 
 - The numbers of "Fight now" and the win chance are the trained ones (the owner, 2026-12-27), though
   the win chance is a little worse on the five Rift games recorded, all lost: `docs/log.md`.
+- A marked summoner spell shows League's own picture, not a letter (the owner, 2027-01-02: "Instead
+  of F shouldn't it show a symbol"); an ultimate stays an R.
 - An overlay on the Mac, not a second screen; League's local APIs, plus each patch's champion and
-  item stats from Riot's Data Dragon, fetched once a patch and kept on disk (the owner, 2026-10-08:
+  item stats and its pictures of the summoner spells from Riot's Data Dragon, fetched once a patch and
+  kept on disk (the owner, 2026-10-08:
   "pull the info from an API and then store it and refresh on patches / updates"). The plan, and
   the owner's messages of 2026-10-08.
 - This season's spawn times: Voidgrubs 8:00, Herald 15:00, Baron 20:00 (the owner, 2026-10-08).
@@ -172,7 +183,11 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
   the player is dead (the owner, 2026-10-29: "maybe extra details onyl show if i hit tab"; "if it
   is goign to take my eyes off fights, it needs to be wort while info"; then, with the overview
   over ARAM's augment cards, "i should only show when i tab"). The Tab overview stands at the left
-  edge, clear of League's scoreboard, augments and shop in the middle; `docs/log.md`.
+  edge, clear of League's scoreboard, augments and shop in the middle; `docs/log.md`. One exception
+  since 2027-01-01, off the Rift: how many will be alive on each side when you are back, in the last
+  ten seconds of a death and only when it is two or more against you.
+- Off the Rift, what shows at a glance and with Tab is what the owner chose from mock-ups on
+  2027-01-01 ("1,2,4,5,6"); the third, a warning while alive and outnumbered, was left out.
 - No kit eval suite for now (the owner, 2026-10-29: "Do we need evals? You can run it if you
   want"; Claude advised against it). The product is deterministic code with no model in the loop
   but the opt-in Claude's take; pytest and the browser tests guard behavior, and the accuracy
@@ -214,7 +229,11 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
 - A spell one of ARAM: Mayhem's augments gives an enemy cannot be timed (no file has its cooldown):
   its mark is refused, a Flash the augment renamed included.
 - Two engines at once (`leagueasymode record` beside the app) each record the game, and it is counted
-  twice. A lock against that could cost a game and was taken out (`docs/log.md`, 2026-12-22).
+  twice; the post-game window may then leave out the games before it. A lock against that could cost a game and was taken out (`docs/log.md`, 2026-12-22).
+- Going back to build 280 loses, from "All your games", each game whose recording was deleted by
+  hand: that build cannot read the lines kept since, and writes the file anew from the recordings.
+- A death that began while the game was silent (a reconnect) is told as shorter in the post-game
+  window, and may be told as not outnumbered. None of the owner's deaths in 48 recordings was one.
 - A strip in a small window (1280 x 692) leaves out some "last seen" lines to stay off the minimap;
   which line goes first is the owner's to say.
 - The first try on a Mac (the owner, 2026-10-28, an Apple silicon MacBook Pro, League

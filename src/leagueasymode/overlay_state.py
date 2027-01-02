@@ -167,24 +167,16 @@ class PlayerIntel(BaseModel):
 
 
 class QueueRecord(BaseModel):
-    """What a player's recent games in this game's mode say, in a game off Summoner's Rift.
+    """How many of their recent games in this game's mode a player won, off Summoner's Rift.
 
-    Counted as `PlayerIntel` counts the games on the Rift, from the same match history: in an
-    ARAM: Mayhem, those in ARAM: Mayhem, whichever of its queues each was in, and no other.
+    Counted from the same match history as `PlayerIntel`: in an ARAM: Mayhem, the games in ARAM:
+    Mayhem, whichever of its queues each was in, and no other.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     recent_game_count: int
     recent_win_count: int
-    # Wins in a row from the latest game when positive, losses when negative.
-    streak: int
-    champion_game_count: int
-    champion_win_count: int
-    # Whether this game's champion is the one they played most (in at least three games), and
-    # whether most of many games were on it.
-    is_main_champion: bool
-    is_one_trick: bool
 
 
 class GoldEstimate(BaseModel):
@@ -323,6 +315,16 @@ class PositionEstimate(BaseModel):
     reach_bot_seconds: float
 
 
+class SpellToMark(BaseModel):
+    """One of an enemy's summoner spells, as the button that marks it shows it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    # Which picture it has, served at `/spell-pictures/<picture_id>.png`; None without one.
+    picture_id: str | None
+
+
 class PlayerCard(BaseModel):
     """One player as the scoreboard shows them: side, role, level, and when they are back."""
 
@@ -342,6 +344,7 @@ class PlayerCard(BaseModel):
     role_confidence: Literal["given", "likely", "guess", "unknown"] = "unknown"
     level: int
     is_dead: bool
+    # Set from the kill on, so also while Karthus, Sion or Kog'Maw acts on and `is_dead` is False.
     respawns_at_game_time_seconds: float | None
     # The patch price of everything in the inventory; None until the item catalog is known.
     item_gold: int | None = None
@@ -376,7 +379,7 @@ class PlayerCard(BaseModel):
     enemy_slot: int | None = None
     # For an enemy: the spells a "flash" and a "summoner" mark name, in that order; empty for an
     # ally. An enemy without Flash has their first spell marked as "flash".
-    marked_spell_names: list[str] = Field(default_factory=list)
+    marked_spells: list[SpellToMark] = Field(default_factory=list)
     # The rank of their ultimate from their level: 0 before it is learned; None while the patch's
     # files are unknown, or for an ultimate that ranks like a basic ability.
     ultimate_rank: int | None = None
@@ -434,8 +437,11 @@ class CooldownTimer(BaseModel):
     cooldown_id: str
     champion_name: str
     spell: Literal["flash", "summoner", "ultimate"]
-    # The spell's name ("Flash", "Teleport", or "ultimate"), and the widget's short label for it.
+    # The spell's name ("Flash", "Teleport", or "ultimate"); which picture it has, served at
+    # `/spell-pictures/<picture_id>.png`, None for an ultimate; and the widget's short label for
+    # it, shown without a picture.
     spell_name: str
+    picture_id: str | None = None
     label: str
     marked_at_game_time_seconds: float
     ready_at_game_time_seconds: float
@@ -696,9 +702,6 @@ class OverlayPreferences(BaseModel):
     # games (an independent review, 2026-11-04: a win chance no better than a coin flip, likely
     # places right 25% to 38% of the time).
     show_experimental_estimates: bool = False
-    # Off the Rift, as in ARAM, the overview's record is of the mode being played and not of
-    # their games on the Rift; off until the owner has seen it.
-    show_queue_records: bool = False
     # How many of each team have learned their ultimate, beside the team's name in the overview;
     # off until the owner has seen it.
     show_ultimate_count: bool = False

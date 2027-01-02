@@ -4,7 +4,7 @@ title: The macOS overlay app
 description: What the menu bar app does, how to run it from a clone, how to build, release and open the app that carries its own engine, its update check, how it opens at login or with League's client, and the steps for the tracer bullet's test on a Mac over League in each display mode.
 tags: [macos, overlay, tracer-bullet]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-27T18:14:23Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T05:13:14Z }
 sources:
   - id: build-update
     resource: ../../overlay/macos/Sources/OverlayCore/BuildUpdate.swift
@@ -87,14 +87,15 @@ Each hot key checks that a press is its own, since every one hears all of the ap
 
 **Marking an enemy's spell:** hold ⌃⌥, press 1 to 5 for an enemy by their place in the enemy strip
 (on the Rift in role order: 1 top, 2 jungle, 3 mid, 4 bottom, 5 support; in ARAM, where nobody has
-a role, 1 is the top row), then F for their Flash, D for their other summoner spell or R for their
+a role, the number before their name), then F for their Flash, D for their other summoner spell or R for their
 ultimate, within three seconds. Every key carries ⌃⌥, so marking never takes a key League uses, and
 the app holds the marking keys only while a game runs, so that outside one they are another app's
 again (`MarkHotKeys`). The app posts the mark to the engine's `/marks`, which starts the timer shown
 on that enemy's row.[^cooldown-marking]
 
 **Or with a click.** With "Click to mark spells" on in Settings (off unless turned on), each
-living enemy's row has three buttons, their Flash, their other summoner spell and R, and a press
+living enemy's row has three buttons, their Flash and their other summoner spell by their pictures
+(their names while a picture is not there) and R, and a press
 on one posts the same mark, naming the enemy by the same place in the strip, which the engine
 puts on each card (`enemy_slot`). The page tells the app where the buttons are
 (`ClickRegions`); the panel looks where the pointer is 30 times a second, takes the mouse only
@@ -106,8 +107,8 @@ Quitting the app asks the engine to stop; the engine closes the game it is recor
 **Details on a key:** at a glance the overlay shows the timers, the newest two callouts that ask for
 an action now (objective soon, numbers window, a laner missing, the jungler's start and place at
 4:00, an inhibitor open, a marked spell back, a suggestion; only these are spoken) and one short
-line an enemy (the owner: "if it is goign to take my eyes off fights, it needs to be wort while
-info"); while Tab or Option is held, and only then, it shows the rest, the other callouts included,
+line an enemy, off the Rift only while a spell marked on them runs (the owner: "if it is goign to
+take my eyes off fights, it needs to be wort while info"); while Tab or Option is held, and only then, it shows the rest, the other callouts included,
 the spell buttons of "Click to mark spells" included, so at a glance the overlay takes no click at
 all (the owner, 2026-10-29: "thers still too much visual clutter and it messes with my mouse. maybe
 extra details onyl show if i hit tab"). The panel looks 20 times a second whether either key is down
@@ -117,8 +118,9 @@ League's scoreboard as well. Whether macOS lets an app read Tab's state without 
 permission is to be seen on the Mac; Option needs none. "Details only while Tab or ⌥ is held" in
 Settings, on by default, turns this off.[^details-key] Holding the key also shows the Tab overview
 at the left edge of the window, clear of League's own scoreboard, augments and shop in the middle:
-your team above the enemy's, each player's rank, recent record, games and win rate on their
-champion, tags and item gold, and on the Rift each lane's item-gold lead beside your laner (the owner,
+your team above the enemy's: on the Rift each player's rank, recent record, games and win rate on
+their champion, tags and item gold, and each lane's item-gold lead beside your laner; elsewhere how
+many of their last games in this mode each player won (the owner,
 with Mobalytics' "Player Overview" in mind: "When tabbed we can show the detailed stats"); it is a
 fifth movable widget. Callouts that reach into its rows wrap where the room beside it is too narrow
 for them, unless that would make them higher than the window; callouts wholly above or below it stay
@@ -462,7 +464,7 @@ The question it answers: does macOS let the overlay draw over League cleanly?
    - what the menu's "League:" line says, and in windowed mode whether the overlay fits the
      game's picture, its top edge level with the picture's;
    - whether ⌃⌥⌘L hides and shows it;
-   - whether a mark (⌃⌥3 then ⌃⌥F) puts "F 5:00" on the mid laner's row, and whether League
+   - whether a mark (⌃⌥3 then ⌃⌥F) puts Flash's picture and "5:00" on the mid laner's row, and whether League
      ignores the keys.
 4. After the game, and a few minutes on the client's end-of-game screen while the timeline
    comes, open "Status…" from the menu, choose "Copy report" and paste the report into a

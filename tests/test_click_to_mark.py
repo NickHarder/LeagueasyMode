@@ -51,9 +51,9 @@ def test_each_enemy_card_names_the_spells_its_buttons_mark() -> None:
     players = (*DEFAULT_PLAYERS[:9], lux)
     state = compute_overlay_state(all_game_data(600.0, players=players))
     lux_card = next(card for card in state.players if card.champion_name == "Lux")
-    assert lux_card.marked_spell_names == ["Flash", "Exhaust"]
+    assert [spell.name for spell in lux_card.marked_spells] == ["Flash", "Exhaust"]
     ally_card = next(card for card in state.players if card.side == "ally")
-    assert ally_card.marked_spell_names == []
+    assert ally_card.marked_spells == []
 
 
 def test_clicking_to_mark_is_off_until_the_player_turns_it_on() -> None:

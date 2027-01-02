@@ -75,8 +75,9 @@
               <td>Hold <kbd>Tab</kbd> or <kbd>⌥</kbd></td>
               <td>Hold <kbd>Tab</kbd> or <kbd>Alt</kbd></td>
               <td>Shows the details while held: win and fight chances, gold, the You panel, each
-                enemy's second line, every callout and the spell buttons. The key still goes to
-                League, so Tab shows its scoreboard too.</td>
+                enemy's second line, every callout and the spell buttons; in ARAM and its Mayhem,
+                the enemies' rows with their numbers. The key still goes to League, so Tab shows
+                its scoreboard too.</td>
             </tr>
             <tr>
               <td><kbd>⌃⌥⌘R</kbd></td>
@@ -89,7 +90,8 @@
               <td><kbd>⌃⌥1</kbd> to <kbd>⌃⌥5</kbd></td>
               <td><kbd>Ctrl + Alt + 1</kbd> to <kbd>Ctrl + Alt + 5</kbd></td>
               <td>Picks an enemy by their row in the overlay: on the Rift 1 top, 2 jungle, 3 mid,
-                4 bot, 5 support; in ARAM, where nobody has a role, 1 is the top row.</td>
+                4 bot, 5 support; in ARAM, where nobody has a role, the number before their name,
+                which shows as soon as you hold ⌃⌥.</td>
             </tr>
             <tr>
               <td><kbd>⌃⌥F</kbd></td>
@@ -119,8 +121,8 @@
             <tr>
               <td>A click</td>
               <td>A click</td>
-              <td>With <strong>Click to mark spells</strong> on in Settings: a click on an
-                enemy's Flash, other spell or R button does the same in one go. The buttons show
+              <td>With <strong>Click to mark spells</strong> on in Settings: a click on the
+                picture of an enemy's Flash or other spell, or on their R, does the same in one go. The buttons show
                 while you hold Tab or ⌥, and the overlay takes the clicks on them only then; the
                 rest of the time every click, a right click to move too, goes to League.</td>
             </tr>
@@ -160,8 +162,7 @@
             League's own scoreboard in the middle, your team above the enemy's, each player's rank,
             recent record, games and win rate on their champion, tags (one-trick, main, off-role, a
             streak) and item gold, and on the Rift each lane's item-gold lead beside your laner.
-            With <strong>Records in this mode</strong> on in Settings, the record in ARAM is of
-            their games in that mode, not of those on the Rift. With <strong>Count the ultimates
+            With <strong>Count the ultimates
             learned</strong> on, each team's name says how many of its players have learned theirs
             by their level, not how many are ready. Move it like any widget.</li>
           <li><strong>Enemy strip</strong>, a line per enemy: role, their ultimate's rank beside
@@ -192,13 +193,32 @@
             of the champion's name, where each unseen enemy likely is (larger and darker when
             likelier; none for an enemy your team sees).</li>
         </ul>
+      </section>
+
+      <section class="summary-section" id="off-the-rift">
+        <h2>In ARAM, its Mayhem and the other modes</h2>
         <p class="summary-detail">
-          On ARAM, its Mayhem, Arena and other maps no one has a role (no TOP, JGL and the rest),
-          and the Rift's dragon, objectives, jungle and
-          minimap layer hide, and so do the estimates of unspent gold, levels, trips to base and the
-          win chance until they are tuned on those maps' games; the enemy strip and fights stay.
-          Inhibitors coming back still show, marked <strong>~</strong> until their respawn time
-          there is confirmed.
+          Off Summoner's Rift the overlay shows less, and most of the time nothing at all.
+        </p>
+        <ul>
+          <li><strong>Alive 3 v 1</strong>, at the top: your team is two players or more ahead, and
+            when their next one is back.</li>
+          <li><strong>Back in 0:06 2 v 5</strong>, in red: in the last ten seconds before you are
+            back, when you come back to at least two more of them than of you.</li>
+          <li><strong>Your inhib 2:32</strong>: an inhibitor coming back. In ARAM and its Mayhem the
+            time is exact; on other maps it is marked <strong>~</strong>.</li>
+          <li><strong>An enemy's row</strong>, at the right, only while a spell you marked on them
+            is running: their number, their name, and the spell's picture beside the time left (an
+            ultimate is an R).</li>
+          <li><strong>While you hold Tab or ⌥</strong>: every enemy with the number that marks them
+            and when they are back, your team's chance in a fight now, how much of their damage is
+            physical or magic, and at the left edge how many of their last games in this mode each
+            player won ("12 of 21"; blank when the app knows of none).</li>
+        </ul>
+        <p class="summary-detail">
+          No one has a role there, and the Rift's dragon, objectives, jungle and minimap layer
+          hide, and so do ranks, item gold, and the estimates of unspent gold, levels, trips to
+          base and the win chance.
         </p>
       </section>
 
@@ -230,7 +250,9 @@
             <code>io.github.nickharder.leagueasymode.open-with-league.plist</code> in
             <code>~/Library/LaunchAgents</code> (in Finder: Go, Go to Folder…).</li>
           <li><strong>Open engine log</strong>, <strong>How to use…</strong>, <strong>Last
-            game…</strong> (after a game: how it went, minute by minute; <strong>All your
+            game…</strong> (after a game: how it went, minute by minute; in ARAM and its Mayhem,
+            first how long you were dead and which deaths came while you were outnumbered;
+            <strong>All your
             games</strong> there compares your last games with all of them),
             <strong>Settings…</strong> (what the overlay shows, and its Layout: sliders that
             place and size each widget exactly, fade their backgrounds so the game shows through, and fit
