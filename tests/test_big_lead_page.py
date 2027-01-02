@@ -256,18 +256,18 @@ async def test_time_is_up_at_once_when_your_team_loses_the_lead_to_deaths(tmp_pa
 async def test_time_is_up_is_taken_back_when_you_die_or_more_of_them_do(tmp_path: Path) -> None:
     async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
         opened = moment(360.0, THREE_DOWN)
-        up = moment(376.0, THREE_DOWN)
-        assert await said_at(page, opened, up, moment(377.0, THREE_DOWN, {2: 400.0})) == [
+        warned = moment(376.0, THREE_DOWN)
+        assert await said_at(page, opened, warned, moment(377.0, THREE_DOWN, {2: 400.0})) == [
             "outer turret",
             TIMES_UP,
             None,
         ]
         # Even again in eight seconds it stays; in more the lead is a new one.
         a_little_later = {**THREE_DOWN, 3: 385.0}
-        assert (await said_at(page, opened, up, moment(377.0, a_little_later)))[2] == TIMES_UP
+        assert (await said_at(page, opened, warned, moment(377.0, a_little_later)))[2] == TIMES_UP
         much_later = {0: 400.0, 1: 400.0, 2: 400.0, 3: 401.0}
         assert await said_at(
-            page, opened, up, moment(377.0, much_later), moment(396.5, much_later)
+            page, opened, warned, moment(377.0, much_later), moment(396.5, much_later)
         ) == ["outer turret", TIMES_UP, "outer turret", TIMES_UP]
 
 

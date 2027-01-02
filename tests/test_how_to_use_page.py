@@ -79,7 +79,11 @@ async def test_the_page_says_how_an_enemy_is_picked_where_nobody_has_a_role() ->
 async def test_the_page_explains_what_the_boxes_off_the_rift_name() -> None:
     # In the overlay's own words, so that a player who looks one up finds it.
     text = re.sub(r"<[^>]+>", "", " ".join((await page_text()).split()))
-    assert "names the next building you can hit: inhib turret. It stays until" in text
+    # The clock and the two badges since the owner chose them (2027-01-02); the name stands alone.
+    assert "Alive 4 v 1 even in 0:17, at the top:" in text
+    assert "inhib turret beside it, in ARAM and its Mayhem: the next building you can hit" in text
+    assert "Time for inhib turret, in green:" in text
+    assert "Time\u2019s up, in red:" in text
     assert "the box reads Nexus open, or Your nexus open" in text
 
 

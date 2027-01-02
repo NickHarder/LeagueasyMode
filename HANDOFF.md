@@ -3,7 +3,7 @@
 If you are picking this work up, human or model: read this file top to bottom first. The `handoff` skill
 refreshes it; it describes the current state.
 
-Last updated: 2027-01-02, on `claude/exciting-wozniak-a1u8l8`, on top of `2d2eb33`. The whole-project review
+Last updated: 2027-01-02, on `claude/exciting-wozniak-a1u8l8`, on top of `8a22105`. The whole-project review
 and the work on it were merged into `main` on 2026-12-22 (`eeb66cb`, build 270). The second round
 followed that day (`5578086`, pull request 129, build 274, which the owner has installed): "Open with League",
 older missed games asked for by number, what ARAM: Mayhem's recordings showed to be wrong, and the
@@ -15,7 +15,10 @@ are read were fixed, reviewed and merged (`c0915e3`, pull request 132, build 280
 2027-01-02 marked spells got League's own pictures, merged with what shows off the Rift and the
 post-game window there, which the owner had chosen from mock-ups (`2d2eb33`, pull request 133, build
 282). The same day they chose two more for the boxes off the Rift, "Nexus open" and the next building
-to hit: "Build both, then merge when green" (`docs/log.md`, 2027-01-01 and 01-02).
+to hit: "Build both, then merge when green" (`8a22105`, pull request 134, build 284). Then, also
+chosen from drawings: how long a big lead lasts and when its time is up, in the same box, and a card
+after the game on what the big leads took: "Build the fact wording with the card, then merge when
+green" (`docs/log.md`, 2027-01-01 and 01-02).
 
 ## Where things stand
 
@@ -38,9 +41,9 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 | Experimental estimates | Win chance (in game and post-game), likely places, jungle path, estimated control wards: hidden unless "Show experimental estimates" is on | `tests/test_unproven_estimates.py` |
 | Structures | Turrets and inhibitors read by the names real games send; ARAM's inhibitors respawn 4:10 (32 of 32 seen) | `src/leagueasymode/inference/structure_names.py`; `tests/test_other_maps.py` |
 | Overlay | Quiet at a glance; details and the Tab overview only while Tab or Option is held; grey and dim when the engine has gone; no widget over another or outside the window in the busiest state | `tests/test_overlay_page.py`, `tests/test_pushed_states_page.py` |
-| Off the Rift | Nothing at a glance but the count of who is alive (two or more ahead, with the next building to hit from three; or behind at your return), an inhibitor down with its nexus turrets, and the spells you marked; held, the numbers that mark, respawns and each player's wins in the mode | `tests/test_off_rift_page.py`, `tests/test_howling_abyss.py` |
+| Off the Rift | Nothing at a glance but the count of who is alive (two or more ahead, with when it is even, and from three the next building to hit, "Time for" it and "Time's up"; or behind at your return), an inhibitor down with its nexus turrets, and the spells you marked; held, the numbers that mark, respawns and each player's wins in the mode | `tests/test_off_rift_page.py`, `tests/test_big_lead_page.py`, `tests/test_howling_abyss.py` |
 | Marked spells | A summoner spell's own picture and the time left, on both maps and on the buttons of "Click to mark spells"; the letters while the picture is not there | `tests/test_spell_pictures.py`, `tests/test_spell_pictures_page.py` |
-| After a game off the Rift | The window opens with the time dead, the deaths while outnumbered and the 11 games before; the same verdict as League's own timeline for 382 of 390 deaths | `tests/test_deaths.py`, `tests/test_summary_deaths_page.py` |
+| After a game off the Rift | The window opens with the time dead, the deaths while outnumbered and the 11 games before; the same verdict as League's own timeline for 382 of 390 deaths. Under it what your team's big leads took and when you stayed too long | `tests/test_deaths.py`, `tests/test_summary_deaths_page.py`, `tests/test_big_leads.py`, `tests/test_summary_leads_page.py` |
 | New, off by default | "Count the ultimates learned" in Settings; and a trends page over every recorded game, linked from "Last game…" | `tests/test_pushed_states_page.py`, `tests/test_trends_page.py` |
 | Recording and sending | Each game recorded and sent to the private repository; a leftover name no longer withholds a game; the server address, the spectator key and any JWT are blanked; two engines never write one recording, and none outlives the app | `tests/test_sender.py`, `tests/test_anonymize.py`, `tests/test_parent_watch.py`, `tests/test_recording_ownership.py` |
 | Games played without the app | Fetched from the League client's match history once the client is open and no game runs, and sent to `missed-games/`: result, stats and timeline, nothing live. On the owner's Mac build 270 fetched 21 games on 2026-12-22 and all arrived. The client lists only about the latest 21 games: older ones are asked for by the numbers the recordings on the Mac hold, and on 2026-12-27 build 274 fetched all 25 of them, of 2026-10-28 to 11-14, each with its timeline. Games of 2026-11-15 to 12-14, if any, are named nowhere and stay out of reach | `tests/test_missed_games_run.py`, `tests/test_missed_games_by_id.py`; `docs/references/recordings.md` |
@@ -110,9 +113,10 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    worse than always naming one half (38% against 44%)?
 15. **A win chance for ARAM: Mayhem**, trained on its own games and behind "Show experimental
     estimates" as the Rift's is: offered on 2026-12-27 and not answered.
-16. **Play ARAM: Mayhem with the two newest additions** and say whether they help: the next building
-    beside "Alive 5 v 2", and the nexus turrets beside an inhibitor's time. Tried on the 38 recorded
-    games only, never in a live one.
+16. **Play ARAM: Mayhem with the newest additions** and say whether they help: "even in", the next
+    building, "Time for" and "Time's up" beside "Alive 5 v 2", and the nexus turrets beside an
+    inhibitor's time. Tried on the 38 recorded games only, never in a live one. The card under the
+    deaths after each game counts how often you stayed too long, against the 11 games before.
 
 ## Where everything is
 
@@ -188,7 +192,9 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
   ten seconds of a death and only when it is two or more against you.
 - Off the Rift, what shows at a glance and with Tab is what the owner chose from mock-ups on
   2027-01-01 ("1,2,4,5,6"); the third, a warning while alive and outnumbered, was left out. The next
-  building to hit and "Nexus open" came with a second choice, on 2027-01-02 ("Build both").
+  building to hit and "Nexus open" came with a second choice, on 2027-01-02 ("Build both"), and
+  "even in", "Time for" and "Time's up" with a third that day, in words that state a fact: Riot
+  refuses apps that "dictate player decisions" ("Build the fact wording with the card").
 - No kit eval suite for now (the owner, 2026-10-29: "Do we need evals? You can run it if you
   want"; Claude advised against it). The product is deterministic code with no model in the loop
   but the opt-in Claude's take; pytest and the browser tests guard behavior, and the accuracy
@@ -231,10 +237,13 @@ In `AGENTS.md`. Also: a raw recording (it holds other players' names); only `ano
   its mark is refused, a Flash the augment renamed included.
 - Two engines at once (`leagueasymode record` beside the app) each record the game, and it is counted
   twice; the post-game window may then leave out the games before it. A lock against that could cost a game and was taken out (`docs/log.md`, 2026-12-22).
-- Going back to build 280 loses, from "All your games", each game whose recording was deleted by
+- Going back to build 284 or an older one loses, from "All your games", each game whose recording was deleted by
   hand: that build cannot read the lines kept since, and writes the file anew from the recordings.
 - A death that began while the game was silent (a reconnect) is told as shorter in the post-game
   window, and may be told as not outnumbered. None of the owner's deaths in 48 recordings was one.
+- "Stayed too long" is read from who died and what fell, never from where you were: the game gives
+  no positions. The numbers behind "Time for" and "Time's up" were picked on the same 76 games they
+  were counted on.
 - A strip in a small window (1280 x 692) leaves out some "last seen" lines to stay off the minimap;
   which line goes first is the owner's to say.
 - The first try on a Mac (the owner, 2026-10-28, an Apple silicon MacBook Pro, League
