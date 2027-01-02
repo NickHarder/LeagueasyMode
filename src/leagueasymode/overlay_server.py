@@ -350,7 +350,7 @@ def _add_trends(
                 is_game_running=lambda: engine.current_state.is_game_running
             )
             if trends_keeper is not None
-            else trends_of([], unread_count=0, is_waiting=False)
+            else trends_of([], unread_recording_names=[], is_waiting=False)
         )
         return web.json_response(text=current_trends.model_dump_json())
 

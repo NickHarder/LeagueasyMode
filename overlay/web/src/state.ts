@@ -213,6 +213,7 @@ export interface PlayerCard {
   readonly role_confidence: "given" | "likely" | "guess" | "unknown";
   readonly level: number;
   readonly is_dead: boolean;
+  /** Set from the kill on, so also while Karthus, Sion or Kog'Maw acts on and `is_dead` is false. */
   readonly respawns_at_game_time_seconds: number | null;
   readonly item_gold: number | null;
   readonly finished_item_names: readonly string[];

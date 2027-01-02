@@ -21,6 +21,12 @@ ANSWER_STEP_SECONDS: Final = 0.5
 # When someone died and when they are back, in game seconds.
 type Downtimes = Sequence[tuple[float, float]]
 
+# Ahri, the player here, dies twice while Garen is down, and once while nobody is.
+TWICE_OUTNUMBERED: Final[dict[str, Downtimes]] = {
+    "Ahri": [(20.0, 30.0), (50.0, 60.0), (90.0, 100.0)],
+    "Garen": [(15.0, 55.0)],
+}
+
 
 def seed_at(seed: PlayerSeed, downtimes: Downtimes, game_time_seconds: float) -> PlayerSeed:
     """The player's line of the scoreboard at one moment."""

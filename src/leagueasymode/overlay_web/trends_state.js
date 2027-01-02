@@ -61,6 +61,7 @@ export function isGameTrends(value) {
         isArrayOf(value["by_mode"], isTrendGroup) &&
         isArrayOf(value["left_out"], isLeftOutCount) &&
         typeof value["unread_count"] === "number" &&
+        (value["newest_unread_recording_name"] === null || typeof value["newest_unread_recording_name"] === "string") &&
         typeof value["is_waiting"] === "boolean");
 }
 /** Return a count with its noun: "1 game", "12 games". */

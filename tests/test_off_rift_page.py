@@ -13,6 +13,7 @@ from typing import Final
 import pytest
 from playwright.async_api import Page, expect
 
+from browser_pages import APP_VOICE_STAND_IN
 from leagueasymode.overlay_state import (
     Callout,
     CooldownTimer,
@@ -141,8 +142,8 @@ async def test_no_count_shows_when_less_than_two_ahead_or_alive_and_behind(
 
 
 async def test_a_lead_gone_within_three_seconds_never_opens_the_box(tmp_path: Path) -> None:
-    # In 76 recorded games a box at every lead of two flashed up for under two seconds 3.7 times a
-    # game; opened only for a lead the respawns leave standing three seconds, 1.5 times.
+    # In the 38 recorded games of Mayhem a box at every lead of two flashed up for under two seconds
+    # 2.7 times a game; opened only for a lead the respawns leave standing three seconds, once.
     async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
         enemies_back_at = {1: 362.5, 2: 380.0}
         await push_state(page, aram_state_with_dead(enemies_back_at=enemies_back_at))
@@ -156,6 +157,104 @@ async def test_a_lead_gone_within_three_seconds_never_opens_the_box(tmp_path: Pa
             ),
         )
         assert await pill_texts(page) == [["alive", "Alive 4 v 2 next back 0:03"]]
+
+
+@pytest.mark.parametrize(
+    ("enemy_back_at", "texts"),
+    [(362.9, []), (363.2, [["alive", "Alive 5 v 3 next back 0:04"]])],
+)
+async def test_a_lead_opens_the_box_only_when_it_lasts_three_seconds(
+    tmp_path: Path, enemy_back_at: float, texts: list[list[str]]
+) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        await push_state(page, aram_state_with_dead(enemies_back_at={1: enemy_back_at, 2: 380.0}))
+        assert await pill_texts(page) == texts
+
+
+@pytest.mark.parametrize(
+    ("your_return_at", "texts"),
+    [(370.9, []), (369.8, [["return", "Back in 0:10 3 v 5"]])],
+)
+async def test_what_you_come_back_to_shows_in_the_last_ten_seconds(
+    tmp_path: Path, your_return_at: float, texts: list[list[str]]
+) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        allies_back_at = {0: 390.0, 1: 390.0, 2: your_return_at}
+        await push_state(page, aram_state_with_dead(allies_back_at=allies_back_at))
+        assert await pill_texts(page) == texts
+
+
+async def test_a_killed_player_who_still_acts_counts_as_down(tmp_path: Path) -> None:
+    # Karthus, Sion and Kog'Maw act on for seconds after they are killed, and League calls them
+    # alive meanwhile: the box opened with "5 v 3" and was gone when they fell down.
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        own_side = aram_state_with_dead(
+            allies_back_at={0: 390.0},
+            enemies_back_at={1: 380.0, 2: 385.0},
+            acting_on=frozenset({("ally", 0)}),
+        )
+        await push_state(page, own_side)
+        assert await pill_texts(page) == []
+        # One of theirs who acts on is down too, and is back when their timer says.
+        their_side = aram_state_with_dead(
+            enemies_back_at={1: 380.0, 2: 385.0}, acting_on=frozenset({("enemy", 1)})
+        )
+        await push_state(page, their_side)
+        assert await pill_texts(page) == [["alive", "Alive 5 v 3 next back 0:20"]]
+        await hold_details(page, is_held=True)
+        assert (await enemy_row_texts(page))[1] == ["2", "Nunu & Willump", "0:20"]
+        second_row = page.locator("#enemy-strip .enemy-row").nth(1)
+        await expect(second_row).to_have_attribute("data-dead", "true")
+
+
+async def test_what_you_come_back_to_counts_a_killed_player_who_still_acts_as_down(
+    tmp_path: Path,
+) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        own_side = aram_state_with_dead(
+            allies_back_at={0: 390.0, 1: 390.0, 2: 368.0}, acting_on=frozenset({("ally", 1)})
+        )
+        await push_state(page, own_side)
+        assert await pill_texts(page) == [["return", "Back in 0:08 3 v 5"]]
+        # 3 v 4 with theirs down: one behind, which is not worth a box.
+        their_side = aram_state_with_dead(
+            allies_back_at={0: 390.0, 1: 390.0, 2: 368.0},
+            enemies_back_at={3: 395.0},
+            acting_on=frozenset({("enemy", 3)}),
+        )
+        await push_state(page, their_side)
+        assert await pill_texts(page) == []
+
+
+async def test_a_marked_spell_that_is_ready_is_still_called_out_off_the_rift(
+    tmp_path: Path,
+) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        ready = Callout(
+            callout_id="cooldown_ready:Zed:flash",
+            kind="cooldown_ready",
+            text="Twisted Fate's Flash is up",
+            shown_until_game_time_seconds=372.0,
+        )
+        await push_state(page, aram_state().model_copy(update={"callouts": [ready]}))
+        await expect(page.locator("#callouts .callout")).to_have_text([ready.text])
+
+
+async def test_the_count_of_enemies_down_is_spoken_though_it_does_not_show(tmp_path: Path) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        await page.evaluate(APP_VOICE_STAND_IN)
+        enemies_down = Callout(
+            callout_id="numbers_window:360",
+            kind="numbers_window",
+            text="2 enemies down for 0:12",
+            shown_until_game_time_seconds=372.0,
+        )
+        state = aram_state(OverlayPreferences(speak_callouts=True))
+        await push_state(page, state)
+        await push_state(page, state.model_copy(update={"callouts": [enemies_down]}))
+        await page.wait_for_function("window.spokenCallouts.length > 0")
+        assert await page.evaluate("window.spokenCallouts") == [enemies_down.text]
+        await expect(page.locator("#callouts .callout")).to_have_count(0)
 
 
 async def test_an_open_box_stays_until_the_lead_is_gone(tmp_path: Path) -> None:

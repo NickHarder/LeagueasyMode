@@ -4,7 +4,7 @@ title: Architecture
 description: How LeagueasyMode is built, from League's local APIs through the Python engine to the overlay drawn over the game, with its trust boundaries, failure behavior, deviations from the plan, and each capability traced to a use case, an audit finding and a key metric.
 tags: [architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2026-12-22T15:18:47Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T00:32:28Z }
 ---
 
 # Architecture
@@ -44,7 +44,8 @@ only one real recording exists, cancelled at 0:00 (DQ-01), so every estimator is
 until the owner's games arrive.
 
 Since the owner's first real games the design leans hard toward restraint. At a glance the overlay
-shows timers, the newest two callouts that ask for an action, and one short line an enemy; the
+shows timers, the newest two callouts that ask for an action, and on the Rift one short line an
+enemy (elsewhere the count of who is alive and the spells marked); the
 details, the Tab overview and the spell buttons show only while Tab or Option is held or the player
 is dead, and only then does the window take a click. Off Summoner's Rift, the Rift's timers,
 roles and models are left out. These came from the owner's own words, not the plan, and the

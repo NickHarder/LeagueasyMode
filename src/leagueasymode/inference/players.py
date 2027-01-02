@@ -450,7 +450,7 @@ def numbers_window(snapshot: GameSnapshot) -> NumbersWindow | None:
         side: sorted(
             card.respawns_at_game_time_seconds
             for card in cards
-            if card.side == side and card.respawns_at_game_time_seconds is not None
+            if card.side == side and card.is_dead and card.respawns_at_game_time_seconds is not None
         )
         for side in ("ally", "enemy")
     }
@@ -506,7 +506,10 @@ def enemies_down_text(enemy_count: int) -> str:
 
 
 def _respawns_at_seconds(player: ScoreboardPlayer, game_time_seconds: float) -> float | None:
-    """Return when a dead player respawns, or None for a living one.
+    """Return when a killed player respawns, or None for one who was not.
+
+    The timer runs from the kill on, also for Karthus, Sion and Kog'Maw, whom the game calls alive
+    for the seconds in which they act on.
 
     Args:
         player: The player.
@@ -515,7 +518,7 @@ def _respawns_at_seconds(player: ScoreboardPlayer, game_time_seconds: float) -> 
     Returns:
         The game time of the respawn, or None.
     """
-    if not player.is_dead:
+    if not player.is_dead and player.respawn_timer_seconds <= 0:
         return None
     return game_time_seconds + max(player.respawn_timer_seconds, 0.0)
 

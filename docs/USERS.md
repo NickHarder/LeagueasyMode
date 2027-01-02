@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-02T00:00:16Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T00:32:28Z }
 ---
 
 # Users, moments and use cases
@@ -384,8 +384,8 @@ is scored from the post-game timeline, so it has no value until the owner's game
   a recording shows a field that does.
 - **Reading the screen for vision or cooldowns:** the owner rules it out (AP-01).
 - **Enemy camp respawn timers by default:** the plan's caution on Riot's 25.17 change; off.
-- **A warning while alive and outnumbered:** in the owner's recorded games they had been two behind
-  for three seconds before only 11.5% of their deaths; offered as a mock-up on 2027-01-01 and not
+- **A warning while alive and outnumbered:** in the 38 recorded games of ARAM: Mayhem they had been
+  two behind for three seconds before only 35 of their 402 deaths; offered as a mock-up on 2027-01-01 and not
   chosen.
 - **Every detail on screen all game:** behind Tab or ⌥ since 2026-10-29 ("maybe extra details
   onyl show if i hit tab"); "Details only while Tab or ⌥ is held" off brings them back.

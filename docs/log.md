@@ -8,7 +8,8 @@ skill has the format.
 
 - Off the Rift the overlay says less, and what it says is one count. The owner asked whether it
   "actually helps us and isn't just noise", was shown six mock-ups drawn from their own recorded
-  games with what 76 of those games say for and against each, and answered "1,2,4,5,6". So: an
+  games with what 76 games (37 recorded, 39 from the match history) say for and against each, and
+  answered "1,2,4,5,6". So: an
   enemy's row shows at a glance only while a spell marked on them runs; "Alive 3 v 1, next back
   0:07" stands in place of the pill and the callout that said the same with two times; "Back in
   0:06, 2 v 5" in the last ten seconds of a death; and with Tab held, no ranks and no item gold,
@@ -21,9 +22,10 @@ skill has the format.
   kill is folded away. League's `isDead` is no measure of it: Karthus, Sion and Kog'Maw act on after
   they die and read as alive for seconds, so a death runs on the respawn timer
   (`src/leagueasymode/inference/deaths.py`). The games kept for the trends by an older build lack the
-  new number, so each is read from its recording once more.
-- "Records in this mode" is no longer a switch: off the Rift those records always show, and nothing
-  else of a player's past does. A choice kept in an older `preferences.json` stays there, unread.
+  new number, so each is read from its recording once more. The count of who is alive goes by the
+  timer too, since a review found it open for a lead that was gone as soon as such a champion fell.
+- "Records in this mode" is no longer a switch: off the Rift those records always show, and no
+  rank or Rift record does. A choice kept in an older `preferences.json` stays there, unread.
 - Eight ways the game's or the client's answers might be read wrongly were looked into against the
   48 recorded games before anything was changed. Three were no fault: a player keeps one identity
   through another champion's form and a scoreboard in another order (99,313 answers), a feed that

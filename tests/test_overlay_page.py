@@ -19,7 +19,7 @@ import pytest
 from playwright.async_api import Page, expect
 from pydantic import JsonValue, TypeAdapter
 
-from browser_pages import open_page
+from browser_pages import APP_VOICE_STAND_IN, open_page
 from data_dragon_fixtures import FIXTURE_VERSIONS, fake_data_dragon
 from game_payloads import (
     CHAMPION_IDS,
@@ -484,15 +484,6 @@ async def test_an_enemy_reaching_level_six_is_on_their_row_not_a_pop_up(tmp_path
         await expect(zed_row).to_contain_text("R1", timeout=5000)
         await expect(page.locator('#callouts .callout[data-kind="level_spike"]')).to_have_count(0)
         await expect(page.locator('#callouts .callout[data-kind="item_soon"]')).to_have_count(0)
-
-
-# Stands in for the macOS app's voice: what the page hands it is kept to be read back.
-APP_VOICE_STAND_IN: Final = """
-window.spokenCallouts = [];
-window.webkit = {messageHandlers: {leagueasymodeSpeak: {
-    postMessage: (text) => window.spokenCallouts.push(text),
-}}};
-"""
 
 
 async def test_a_new_callout_is_spoken_once_when_the_player_turned_speech_on(

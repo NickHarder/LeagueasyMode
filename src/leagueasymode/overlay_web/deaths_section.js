@@ -214,7 +214,7 @@ async function tellEarlierGames(recordingName, fetchJson, tell) {
     const games = gamesUpTo(recordingName, trends);
     const lastGame = games[games.length - 1];
     const earlierGames = games.slice(0, -1);
-    if (earlierGames.length < MOST_EARLIER_GAMES && trends.unread_count > 0) {
+    if (isOneStillToBeRead(games, trends)) {
         window.setTimeout(() => {
             void tellEarlierGames(recordingName, fetchJson, tell);
         }, trends.is_waiting ? WAITING_REFRESH_MILLISECONDS : READING_REFRESH_MILLISECONDS);
@@ -222,6 +222,16 @@ async function tellEarlierGames(recordingName, fetchJson, tell) {
     else if (lastGame !== undefined && earlierGames.length >= FEWEST_EARLIER_GAMES) {
         tell(lastGame, earlierGames);
     }
+}
+/**
+ * Return whether a recording still to be read may hold one of the games to show: while they are
+ * too few, any; then one that began after the oldest of them. They are read newest first.
+ */
+function isOneStillToBeRead(games, trends) {
+    const newestUnreadName = trends.newest_unread_recording_name;
+    const oldestGame = games[0];
+    return (newestUnreadName !== null &&
+        (games.length <= MOST_EARLIER_GAMES || oldestGame === undefined || newestUnreadName > oldestGame.recording_name));
 }
 /** Return the last game and the games of its mode before it, oldest first; none without it. */
 function gamesUpTo(recordingName, trends) {
@@ -275,7 +285,10 @@ function earlierGamesElement(games) {
         group.addEventListener("pointerenter", () => {
             tooltip.replaceChildren(htmlElement("div", "chart-tooltip-time", `${game.champion}, ${dayText(game.started_at)}`), htmlElement("div", "", `${countedText(game.outnumbered_deaths, "death")} while outnumbered, ${resultText(game)}`));
             tooltip.hidden = false;
-            tooltip.style.left = `${String((middle / CHART_WIDTH) * PERCENT)}%`;
+            // Shifted by its own share, so that it ends at the chart's edges and never past them.
+            const share = `${String((middle / CHART_WIDTH) * PERCENT)}%`;
+            tooltip.style.left = share;
+            tooltip.style.transform = `translateX(-${share})`;
         });
         group.addEventListener("pointerleave", () => {
             tooltip.hidden = true;

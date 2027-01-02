@@ -413,6 +413,10 @@ body {
   width: 278px;
 }
 
+.earlier-games .chart-tooltip {
+  width: max-content;
+}
+
 .bar-target {
   fill: transparent;
 }

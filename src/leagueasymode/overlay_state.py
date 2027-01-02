@@ -334,6 +334,7 @@ class PlayerCard(BaseModel):
     role_confidence: Literal["given", "likely", "guess", "unknown"] = "unknown"
     level: int
     is_dead: bool
+    # Set from the kill on, so also while Karthus, Sion or Kog'Maw acts on and `is_dead` is False.
     respawns_at_game_time_seconds: float | None
     # The patch price of everything in the inventory; None until the item catalog is known.
     item_gold: int | None = None

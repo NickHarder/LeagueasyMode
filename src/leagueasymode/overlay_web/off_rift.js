@@ -6,27 +6,31 @@
  * and who is back when.
  */
 import { formatCountdown } from "./clock_text.js";
-// A count shows from a gap of this many players. With one more or one fewer the recorded games
+// A count shows from a gap of this many players. With one more or one fewer the owner's games
 // went much as an even fight.
 const NOTABLE_GAP = 2;
-// A lead opens the count only when the respawns known then leave it standing this long. Over 76
-// recorded games that is 1.5 boxes a game gone again within two seconds, and 3.7 without it.
+// A lead opens the count only when the respawns known then leave it standing this long. Over the 38
+// recorded games of ARAM: Mayhem one box a game is gone again within two seconds, and 2.7 without it.
 const LEAD_LASTS_SECONDS = 3;
-// How long before your return the count you come back to shows. Over the same games, ten seconds
-// ahead, you were at least two behind just after your return 89 times of the 100 it said so; it
-// then showed 1.4 times a game. Twenty ahead it is 85 of 100, and half as often.
+// How long before your return the count you come back to shows. In those games, ten seconds ahead,
+// it showed 1.7 times a game and you were at least two behind a second after your return 52 times of
+// 64; twenty ahead 53 of 69, five ahead 52 of 60.
 const RETURN_SHOWN_SECONDS = 10;
 // Who is back this soon after you is taken to come back with you. Counted at your own instant, the
-// box was right 82 times in 100: "1 v 5" a moment before an ally stands beside you.
+// box was right 52 times of 71: "1 v 5" a moment before an ally stands beside you.
 const BACK_TOGETHER_SECONDS = 1;
 // Arena lists eight teams or more, where "yours against the rest" counts nothing.
 const LARGEST_TEAM = 5;
 const PERCENT = 100;
 const EVEN_SHARE = 0.5;
-/** Return whether a player is dead at a time, going by the respawn known now. */
+/**
+ * Return whether a player is down at a time, going by the respawn known now. The timer decides, not
+ * `is_dead`: Karthus, Sion and Kog'Maw act on after they are killed, and League calls them alive
+ * until they fall.
+ */
 function isDownAt(card, atGameTimeSeconds) {
     const respawnsAtSeconds = card.respawns_at_game_time_seconds;
-    return card.is_dead && (respawnsAtSeconds === null || respawnsAtSeconds > atGameTimeSeconds);
+    return respawnsAtSeconds !== null && respawnsAtSeconds > atGameTimeSeconds;
 }
 /** Return how many of a side are alive at a time, going by the respawns known now. */
 function aliveOf(players, side, atGameTimeSeconds) {
@@ -49,7 +53,7 @@ function isBetweenTwoTeams(players) {
  * two more enemies than allies would be alive.
  */
 export function returnCount(players, gameTimeSeconds) {
-    const yourReturnSeconds = players.find((card) => card.is_you && card.is_dead)?.respawns_at_game_time_seconds ?? null;
+    const yourReturnSeconds = players.find((card) => card.is_you)?.respawns_at_game_time_seconds ?? null;
     if (yourReturnSeconds === null || !isBetweenTwoTeams(players)) {
         return null;
     }
@@ -127,14 +131,15 @@ export function numberedRowElement(card, nameElement, markedSpellsElement, gameT
     const row = document.createElement("div");
     row.className = "enemy-row";
     row.dataset["numbered"] = "true";
-    row.dataset["dead"] = card.is_dead ? "true" : "false";
+    const isDown = isDownAt(card, gameTimeSeconds);
+    row.dataset["dead"] = isDown ? "true" : "false";
     const timesElement = document.createElement("span");
     timesElement.className = "enemy-times";
     if (markedSpellsElement !== null) {
         timesElement.append(markedSpellsElement);
     }
     const respawnsAtSeconds = card.respawns_at_game_time_seconds;
-    if (!isGlance && card.is_dead && respawnsAtSeconds !== null) {
+    if (!isGlance && isDown && respawnsAtSeconds !== null) {
         timesElement.append(textElement("enemy-respawn", formatCountdown(respawnsAtSeconds - gameTimeSeconds)));
     }
     row.append(textElement("enemy-number", String(card.enemy_slot ?? "")), nameElement, timesElement);

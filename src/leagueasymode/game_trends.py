@@ -162,6 +162,9 @@ class GameTrends(BaseModel):
     # Finished recordings still to be read, and whether they wait for the game on now to end.
     unread_count: int
     is_waiting: bool
+    # The newest of those, read first: the post-game window waits while it is newer than a game it
+    # would show. Recordings are named by when they began, so their names sort by time.
+    newest_unread_recording_name: str | None
 
 
 class TrendsKeeper:
@@ -207,7 +210,7 @@ class TrendsKeeper:
         return await asyncio.to_thread(
             trends_of,
             list(self._games_by_recording.values()),
-            unread_count=len(unread_paths),
+            unread_recording_names=[path.name for path in unread_paths],
             is_waiting=is_waiting and bool(unread_paths),
         )
 
@@ -304,12 +307,14 @@ def read_kept_game(recording_path: Path) -> KeptGame:
         return _left_out(recording_path, "unreadable")
 
 
-def trends_of(kept_games: Sequence[KeptGame], *, unread_count: int, is_waiting: bool) -> GameTrends:
+def trends_of(
+    kept_games: Sequence[KeptGame], *, unread_recording_names: Sequence[str], is_waiting: bool
+) -> GameTrends:
     """Return the trends over the games kept.
 
     Args:
         kept_games: What each recording says.
-        unread_count: How many finished recordings are still to be read.
+        unread_recording_names: The finished recordings still to be read, newest first.
         is_waiting: Whether those wait for the game on now to end.
 
     Returns:
@@ -353,8 +358,9 @@ def trends_of(kept_games: Sequence[KeptGame], *, unread_count: int, is_waiting: 
             for reason in LEFT_OUT_REASONS
             if left_out_counts[reason]
         ],
-        unread_count=unread_count,
+        unread_count=len(unread_recording_names),
         is_waiting=is_waiting,
+        newest_unread_recording_name=next(iter(unread_recording_names), None),
     )
 
 

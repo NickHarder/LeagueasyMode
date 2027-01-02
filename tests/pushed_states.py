@@ -383,11 +383,13 @@ def aram_state_with_dead(
     *,
     allies_back_at: dict[int, float] | None = None,
     enemies_back_at: dict[int, float] | None = None,
+    acting_on: frozenset[tuple[Literal["ally", "enemy"], int]] = frozenset(),
     game_time_seconds: float = 360.0,
 ) -> OverlayState:
     """The ARAM of `aram_state` with some players dead, and when each is back, by their place.
 
-    You are the third of your team, place 2.
+    You are the third of your team, place 2. Those in `acting_on` were killed and still act, as
+    Karthus, Sion and Kog'Maw do: League calls them alive, with the respawn timer running.
     """
     back_at_by_side = {"ally": allies_back_at or {}, "enemy": enemies_back_at or {}}
     state = aram_state()
@@ -397,7 +399,9 @@ def aram_state_with_dead(
             "players": [
                 aram_card(slot, side).model_copy(
                     update={
-                        "is_dead": slot in back_at_by_side[side],
+                        "is_dead": (
+                            slot in back_at_by_side[side] and (side, slot) not in acting_on
+                        ),
                         "respawns_at_game_time_seconds": back_at_by_side[side].get(slot),
                     }
                 )

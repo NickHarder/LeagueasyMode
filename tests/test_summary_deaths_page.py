@@ -10,6 +10,7 @@ import itertools
 import json
 import os
 import re
+import time
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any, Final
@@ -19,6 +20,8 @@ import pytest
 from playwright.async_api import Page, expect
 
 from browser_pages import open_page, shown_texts, too_faint
+from games_with_deaths import TWICE_OUTNUMBERED
+from leagueasymode import game_trends as game_trends_module
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.game_summary import GameSummary, SummaryDeath, SummaryMoment, SummaryPoint
@@ -27,10 +30,12 @@ from leagueasymode.game_trends import (
     KeptGame,
     PlayedGame,
     TrendsKeeper,
+    read_kept_game,
     save_kept_games,
 )
 from leagueasymode.overlay_server import create_overlay_application
 from local_servers import serve, unused_local_url
+from trend_games import FIRST_GAME_AT, write_finished_game
 
 pytestmark = pytest.mark.browser
 
@@ -393,3 +398,88 @@ async def test_every_text_about_your_deaths_can_be_read(tmp_path: Path, color_sc
         assert {text.place for text in texts} >= {"text.death-count", "text.bar-value"}
         assert too_faint(texts) == []
         await keep_screenshot(page, f"post-game-deaths-{color_scheme}")
+
+
+async def test_the_games_before_are_up_to_eleven_of_the_same_mode(tmp_path: Path) -> None:
+    games = [
+        *(kept_game(f"earlier-{number:02}", number, 2, has_won=True) for number in range(13)),
+        # Another mode's games are played otherwise, and say nothing of this one.
+        kept_game("another-mode", 35, 9, has_won=False, mode="ARAM"),
+        kept_game(LAST_GAME, 40, 5, has_won=False),
+    ]
+    async with open_summary(tmp_path, summary_with(DEATHS), games) as page:
+        values = page.locator(".earlier-games .bar-value")
+        await expect(values).to_have_text([*(["2"] * 11), "5"])
+        await expect(page.locator(".deaths-told")).to_have_text(
+            re.compile(r"Your 11 games before: about 2 in a win\.$")
+        )
+
+
+@pytest.mark.parametrize("kept_count", [0, 14])
+async def test_the_games_before_wait_until_the_newest_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kept_count: int
+) -> None:
+    # Nothing is read until a page asks, so after a real game the last one never is; nor, when the
+    # window was not opened for a while, are the few before it. Drawn as soon as any eleven were
+    # known, the bars left those few out and called the rest "the 11 before it".
+    def read_slowly(recording_path: Path) -> KeptGame:
+        # As long as a whole recorded game takes, and a little more than the page waits to ask.
+        time.sleep(1.1)
+        return read_kept_game(recording_path)
+
+    monkeypatch.setattr(game_trends_module, "read_kept_game", read_slowly)
+    recordings_directory = tmp_path / "recordings"
+    recordings_directory.mkdir()
+    paths = [
+        write_finished_game(
+            recordings_directory,
+            number,
+            mode=MAYHEM,
+            champion=f"Champion {number}",
+            deaths=3,
+            downtimes_by_champion=TWICE_OUTNUMBERED,
+        )
+        for number in range(kept_count, kept_count + 4)
+    ]
+    games = [
+        kept_game(f"game-{number:03}.jsonl.xz", number, 7, has_won=True).model_copy(
+            update={
+                "played": PlayedGame(
+                    game_id=None,
+                    started_at=FIRST_GAME_AT + datetime.timedelta(hours=number),
+                    champion=f"Champion {number}",
+                    mode=MAYHEM,
+                    has_won=True,
+                    duration_seconds=1200,
+                    deaths=9,
+                    outnumbered_deaths=7,
+                    damage_share=0.2,
+                    kill_participation=0.5,
+                )
+            }
+        )
+        for number in range(kept_count)
+    ]
+    summary = summary_with(DEATHS).model_copy(update={"recording_name": paths[-1].name})
+    async with open_summary(tmp_path, summary, games) as page:
+        values = page.locator(".earlier-games .bar-value")
+        expected_values = ["7"] * min(8, kept_count) + ["2"] * 4
+        await expect(values).to_have_text(expected_values, timeout=15000)
+
+
+@pytest.mark.parametrize("window_width", [600, 700, 1400])
+async def test_what_a_bar_tells_under_the_pointer_stays_inside_its_card(
+    tmp_path: Path, window_width: int
+) -> None:
+    async with open_summary(tmp_path, summary_with(DEATHS), kept_games()) as page:
+        await page.set_viewport_size({"width": window_width, "height": 1000})
+        figure = await page.locator(".earlier-games .chart").bounding_box()
+        assert figure is not None
+        for index in (0, 5, 11):
+            await page.locator(".earlier-game").nth(index).hover()
+            tooltip = await page.locator(".earlier-games .chart-tooltip").bounding_box()
+            assert tooltip is not None
+            assert tooltip["x"] >= figure["x"]
+            assert tooltip["x"] + tooltip["width"] <= figure["x"] + figure["width"] + 1
+            # The game on one line and its count on the next.
+            assert tooltip["height"] < 60

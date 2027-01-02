@@ -8,7 +8,7 @@ from typing import Final
 import aiohttp
 import pytest
 
-from games_with_deaths import Downtimes
+from games_with_deaths import TWICE_OUTNUMBERED
 from leagueasymode import game_trends as game_trends_module
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.game_api import GameApiClient
@@ -29,7 +29,9 @@ SCHEMA_PATH: Final = Path(__file__).parents[1] / "overlay" / "web" / "game_trend
 
 def trends_from(recording_paths: list[Path]) -> GameTrends:
     return trends_of(
-        [read_kept_game(path) for path in recording_paths], unread_count=0, is_waiting=False
+        [read_kept_game(path) for path in recording_paths],
+        unread_recording_names=[],
+        is_waiting=False,
     )
 
 
@@ -130,13 +132,6 @@ def test_games_that_say_nothing_are_left_out_and_counted(tmp_path: Path) -> None
         LeftOutCount(reason="damaged", count=1),
         LeftOutCount(reason="unreadable", count=1),
     ]
-
-
-# Ahri, the player here, dies twice while Garen is down, and once while nobody is.
-TWICE_OUTNUMBERED: Final[dict[str, Downtimes]] = {
-    "Ahri": [(20.0, 30.0), (50.0, 60.0), (90.0, 100.0)],
-    "Garen": [(15.0, 55.0)],
-}
 
 
 def test_a_game_says_how_many_of_your_deaths_came_outnumbered(tmp_path: Path) -> None:

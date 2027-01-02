@@ -52,6 +52,8 @@ export interface GameTrends {
   readonly left_out: readonly LeftOutCount[];
   readonly unread_count: number;
   readonly is_waiting: boolean;
+  /** The newest recording still to be read; their names sort by when the games began. */
+  readonly newest_unread_recording_name: string | null;
 }
 
 // Each reason in words, for one recording and for more.
@@ -127,6 +129,7 @@ export function isGameTrends(value: unknown): value is GameTrends {
     isArrayOf(value["by_mode"], isTrendGroup) &&
     isArrayOf(value["left_out"], isLeftOutCount) &&
     typeof value["unread_count"] === "number" &&
+    (value["newest_unread_recording_name"] === null || typeof value["newest_unread_recording_name"] === "string") &&
     typeof value["is_waiting"] === "boolean"
   );
 }
