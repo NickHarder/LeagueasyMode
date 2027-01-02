@@ -14,9 +14,12 @@ export const MOMENT_KINDS = [
     "turret",
     "inhibitor",
 ];
+/** The buildings of a base on ARAM's map, in the order they fall. */
+export const FALLEN_BUILDINGS = ["outer_turret", "inhibitor_turret", "inhibitor", "nexus_turret", "nexus"];
 const SIDES = new Set(["ally", "enemy"]);
 const RESULTS = new Set(["win", "loss"]);
 const KNOWN_MOMENT_KINDS = new Set(MOMENT_KINDS);
+const KNOWN_BUILDINGS = new Set(FALLEN_BUILDINGS);
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -53,6 +56,28 @@ function isSummaryDeath(value) {
         (value["outnumbered_seconds"] === null || typeof value["outnumbered_seconds"] === "number") &&
         typeof value["has_come_back_to_it"] === "boolean");
 }
+function isFallenBuilding(value) {
+    return typeof value === "string" && KNOWN_BUILDINGS.has(value);
+}
+function isSummaryOverstay(value) {
+    return (isRecord(value) &&
+        typeof value["began_at_seconds"] === "number" &&
+        typeof value["ally_count"] === "number" &&
+        typeof value["enemy_count"] === "number" &&
+        typeof value["dead_count"] === "number" &&
+        typeof value["last_death_at_seconds"] === "number" &&
+        isArrayOf(value["buildings_lost"], isFallenBuilding));
+}
+function isSummaryLead(value) {
+    return (isRecord(value) &&
+        typeof value["opened_at_seconds"] === "number" &&
+        typeof value["ally_count"] === "number" &&
+        typeof value["enemy_count"] === "number" &&
+        isArrayOf(value["buildings"], isFallenBuilding) &&
+        (value["last_fell_at_seconds"] === null || typeof value["last_fell_at_seconds"] === "number") &&
+        typeof value["is_game_won"] === "boolean" &&
+        (value["overstay"] === null || isSummaryOverstay(value["overstay"])));
+}
 function isScoreLine(value) {
     return (isRecord(value) &&
         typeof value["estimator"] === "string" &&
@@ -80,6 +105,7 @@ export function isGameSummary(value) {
         isArrayOf(value["moments"], isSummaryMoment) &&
         isArrayOf(value["swings"], isWinSwing) &&
         (value["deaths"] === null || isArrayOf(value["deaths"], isSummaryDeath)) &&
+        (value["big_leads"] === null || isArrayOf(value["big_leads"], isSummaryLead)) &&
         isArrayOf(value["scores"], isSummaryScore));
 }
 function isGameAccuracy(value) {

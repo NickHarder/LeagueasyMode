@@ -26,6 +26,8 @@ export interface TrendRow extends TrendNumbers {
   readonly duration_seconds: number;
   /** Deaths while the player's side had fewer alive; null where nobody counts them. */
   readonly outnumbered_deaths: number | null;
+  /** How often the player stayed too long after a big lead; null where nobody counts it. */
+  readonly overstays: number | null;
 }
 
 /** Some of the games together: their record, and each number's average over them. */
@@ -94,6 +96,7 @@ function isTrendRow(value: unknown): value is TrendRow {
     typeof value["has_won"] === "boolean" &&
     typeof value["duration_seconds"] === "number" &&
     isNumberOrNull(value["outnumbered_deaths"]) &&
+    isNumberOrNull(value["overstays"]) &&
     hasTrendNumbers(value)
   );
 }

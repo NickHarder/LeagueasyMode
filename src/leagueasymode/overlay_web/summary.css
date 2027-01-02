@@ -311,7 +311,7 @@ body {
   background: var(--series-2);
 }
 
-/* The last game's deaths, off the Rift, and the games before it. */
+/* The last game's deaths, off the Rift, your team's big leads, and the games before it. */
 .deaths h2 {
   margin-bottom: 6px;
   font-size: 25px;
@@ -323,13 +323,15 @@ body {
   margin-bottom: 0;
 }
 
-.deaths-told {
+.deaths-told,
+.leads-told {
   margin: 0 0 14px;
   color: var(--text-secondary);
   font-size: 15px;
 }
 
-.deaths-told strong {
+.deaths-told strong,
+.leads-told strong {
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -382,28 +384,34 @@ body {
   background: var(--series-2);
 }
 
-.deaths-table {
+.deaths-table,
+.leads-table {
   width: 100%;
   margin-top: 14px;
   border-collapse: collapse;
 }
 
-.deaths-table td {
+.deaths-table td,
+.leads-table td {
   padding: 7px 12px 7px 0;
   border-top: 1px solid var(--gridline);
   font-variant-numeric: tabular-nums;
 }
 
 .deaths-table td:first-child,
-.deaths-table td:last-child {
+.deaths-table td:last-child,
+.leads-table td:first-child,
+.leads-table td:last-child {
   color: var(--text-secondary);
 }
 
-.deaths-table td:first-child {
+.deaths-table td:first-child,
+.leads-table td:first-child {
   width: 52px;
 }
 
-.deaths-table td:nth-child(2) {
+.deaths-table td:nth-child(2),
+.leads-table td:nth-child(2) {
   width: 68px;
   font-weight: 600;
   white-space: nowrap;
@@ -411,6 +419,15 @@ body {
 
 .deaths-table td:nth-child(3) {
   width: 278px;
+}
+
+.leads-table td:last-child {
+  padding-right: 0;
+  text-align: right;
+}
+
+.leads-table strong {
+  font-weight: 600;
 }
 
 .earlier-games .chart-tooltip {

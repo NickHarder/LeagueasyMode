@@ -58,8 +58,8 @@ class FollowedDeath:
 
 
 @dataclass(frozen=True)
-class _Downtime:
-    """When a player was down."""
+class Downtime:
+    """When a player was down: from their death until their respawn timer was out."""
 
     died_at_seconds: float
     back_at_seconds: float
@@ -70,7 +70,7 @@ class DeathFollower:
 
     def __init__(self) -> None:
         """Start with nobody down."""
-        self._downtimes: Final[dict[PlayerKey, list[_Downtime]]] = {}
+        self._downtimes: Final[dict[PlayerKey, list[Downtime]]] = {}
         # When each player not down now was last seen alive.
         self._alive_at_seconds: Final[dict[PlayerKey, float]] = {}
         self._last_snapshot: GameSnapshot | None = None
@@ -93,19 +93,45 @@ class DeathFollower:
             if _is_down(player):
                 back_at_seconds = game_time_seconds + player.respawn_timer_seconds
                 if is_followed_down:
-                    downtimes[-1] = _Downtime(downtimes[-1].died_at_seconds, back_at_seconds)
+                    downtimes[-1] = Downtime(downtimes[-1].died_at_seconds, back_at_seconds)
                 else:
                     alive_at_seconds = self._alive_at_seconds.pop(key, 0.0)
                     died_at_seconds = _died_at_seconds(snapshot, player, alive_at_seconds)
-                    downtimes.append(_Downtime(died_at_seconds, back_at_seconds))
+                    downtimes.append(Downtime(died_at_seconds, back_at_seconds))
             else:
                 if is_followed_down:
                     # Back when the timer said, a moment ago; a revive is sooner than that.
                     last = downtimes[-1]
-                    downtimes[-1] = _Downtime(
+                    downtimes[-1] = Downtime(
                         last.died_at_seconds, min(last.back_at_seconds, game_time_seconds)
                     )
                 self._alive_at_seconds[key] = game_time_seconds
+
+    def last_snapshot(self) -> GameSnapshot | None:
+        """Return the last answer followed.
+
+        Returns:
+            The answer; None before one that names the players.
+        """
+        return self._last_snapshot
+
+    def every_downtime(self) -> dict[PlayerKey, list[Downtime]] | None:
+        """Return when each player was down, oldest first.
+
+        Returns:
+            Each player's times; None where they are not told, as `your_deaths` has it, and when
+            the scoreboard counts another number of anyone's deaths than were followed.
+        """
+        snapshot = self._last_snapshot
+        if snapshot is None or not _is_told(snapshot):
+            return None
+        is_every_death_followed = all(
+            len(self._downtimes[player_key(player)]) == player.scores.deaths
+            for player in snapshot.players
+        )
+        if not is_every_death_followed:
+            return None
+        return {key: list(downtimes) for key, downtimes in self._downtimes.items()}
 
     def your_deaths(self) -> list[FollowedDeath] | None:
         """Return the deaths of the player on this machine, oldest first.
@@ -192,10 +218,10 @@ def _died_at_seconds(
 
 
 def _followed_death(
-    downtime: _Downtime,
+    downtime: Downtime,
     returned_at_seconds: float,
     your_team: str,
-    others: Mapping[PlayerKey, Sequence[_Downtime]],
+    others: Mapping[PlayerKey, Sequence[Downtime]],
     end_seconds: float,
 ) -> FollowedDeath:
     """Return one of your deaths, with who was alive and since when.
@@ -245,7 +271,7 @@ def _followed_death(
 
 
 def _alive_counts(
-    your_team: str, others: Mapping[PlayerKey, Sequence[_Downtime]], game_time_seconds: float
+    your_team: str, others: Mapping[PlayerKey, Sequence[Downtime]], game_time_seconds: float
 ) -> tuple[int, int]:
     """Return how many were alive on each side at a moment you were.
 

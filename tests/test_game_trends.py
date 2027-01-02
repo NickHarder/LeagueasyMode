@@ -8,7 +8,7 @@ from typing import Final
 import aiohttp
 import pytest
 
-from games_with_deaths import TWICE_OUTNUMBERED
+from games_with_deaths import FIVE_FALL, THREE_DOWN, TWICE_OUTNUMBERED
 from leagueasymode import game_trends as game_trends_module
 from leagueasymode.engine import OverlayEngine
 from leagueasymode.game_api import GameApiClient
@@ -146,6 +146,37 @@ def test_a_game_says_how_many_of_your_deaths_came_outnumbered(tmp_path: Path) ->
         # On the Rift nobody counts them.
         ("game-000.jsonl.xz", None),
     ]
+
+
+def test_a_game_says_how_often_you_stayed_too_long_after_a_big_lead(tmp_path: Path) -> None:
+    trends = trends_from(
+        [
+            write_finished_game(tmp_path, 0),
+            write_finished_game(tmp_path, 1, downtimes_by_champion=THREE_DOWN),
+            write_finished_game(tmp_path, 2, downtimes_by_champion={**THREE_DOWN, **FIVE_FALL}),
+        ]
+    )
+    assert [(row.recording_name, row.overstays) for row in trends.games] == [
+        ("game-002.jsonl.xz", 1),
+        ("game-001.jsonl.xz", 0),
+        # On the Rift nobody counts them.
+        ("game-000.jsonl.xz", None),
+    ]
+
+
+async def test_a_game_build_284_kept_is_read_again_for_the_overstays_it_did_not_keep(
+    tmp_path: Path,
+) -> None:
+    trends_path = tmp_path / "game-trends.jsonl"
+    write_finished_game(tmp_path, 0, downtimes_by_champion={**THREE_DOWN, **FIVE_FALL})
+    await read_every_game(TrendsKeeper(trends_path, tmp_path))
+    old_line = json.loads(trends_path.read_text())
+    assert old_line["facts_version"] == 3
+    old_line["facts_version"] = 2
+    del old_line["played"]["overstays"]
+    trends_path.write_text(json.dumps(old_line) + "\n")
+    trends = await read_every_game(TrendsKeeper(trends_path, tmp_path))
+    assert [row.overstays for row in trends.games] == [1]
 
 
 async def test_a_game_kept_by_an_older_build_is_read_again_for_what_it_did_not_keep(

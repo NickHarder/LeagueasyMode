@@ -8,6 +8,7 @@ From a recorded game, once its timeline has come:
 - the moments of the feed, from your side: kills, monsters, turrets and inhibitors;
 - the minutes that moved the win chance most, with what happened in each;
 - off Summoner's Rift, each of your deaths: how long it lasted and how many were alive on each side;
+- on the Howling Abyss, your team's big leads: what each took, and when you stayed too long;
 - every estimator's score on the game.
 
 The page (`/summary.html`, phase 6.4) reads it as JSON from `/summary`;
@@ -23,7 +24,9 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict
 
 from leagueasymode.game_state import GameEvent, GameSnapshot
+from leagueasymode.inference.big_leads import BigLead, Overstay
 from leagueasymode.inference.gold import CHAMPION_KILL_EVENT, OTHER_TEAM, TURRET_KILLED_EVENT
+from leagueasymode.inference.howling_abyss import NextBuilding
 from leagueasymode.inference.objectives import (
     BARON_KILL_EVENT,
     DRAGON_KILL_EVENT,
@@ -36,6 +39,7 @@ from leagueasymode.scoring import (
     EstimatorScore,
     RecordedGame,
     ally_result,
+    has_a_nexus_fallen,
     timeline_gold_leads,
 )
 
@@ -93,6 +97,40 @@ class SummaryDeath(BaseModel):
     has_come_back_to_it: bool
 
 
+class SummaryOverstay(BaseModel):
+    """What it cost to stay after a big lead until they were back (`inference/big_leads.py`)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # When the overlay's box said that the time was up, and who was alive then.
+    began_at_seconds: float
+    ally_count: int
+    enemy_count: int
+    # How many of your team died within twenty seconds, you among them, and when the last one did.
+    dead_count: int
+    last_death_at_seconds: float
+    # What your team lost before you were back, oldest first, the nexus too.
+    buildings_lost: list[NextBuilding]
+
+
+class SummaryLead(BaseModel):
+    """One big lead of your team, on the Howling Abyss (`inference/big_leads.py`)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    opened_at_seconds: float
+    # Who was alive as it opened, you among yours unless you were dead.
+    ally_count: int
+    enemy_count: int
+    # What your team took with it, oldest first, the nexus too; and when the last of these fell.
+    buildings: list[NextBuilding]
+    last_fell_at_seconds: float | None
+    # Whether the game was won with it, also by their surrender.
+    is_game_won: bool
+    # None when you did not stay too long after it.
+    overstay: SummaryOverstay | None
+
+
 class WinSwing(BaseModel):
     """A minute that moved the win chance, and what happened in it."""
 
@@ -138,6 +176,8 @@ class GameSummary(BaseModel):
     # Oldest first. None on the Rift, for a game not followed from its first death on, and as the
     # engine serves a summary that an older build wrote.
     deaths: list[SummaryDeath] | None = None
+    # Oldest first. None off the Howling Abyss, and otherwise as the deaths.
+    big_leads: list[SummaryLead] | None = None
     scores: list[SummaryScore]
 
 
@@ -202,6 +242,7 @@ def game_summary(
                 for death in game.your_deaths
             ]
         ),
+        big_leads=None if game.big_leads is None else _summary_leads(game, game.big_leads),
         scores=[
             SummaryScore(
                 estimator=score.estimator,
@@ -212,6 +253,105 @@ def game_summary(
             )
             for score in scores
         ],
+    )
+
+
+def _summary_leads(game: RecordedGame, leads: Sequence[BigLead]) -> list[SummaryLead]:
+    """Return your team's big leads, the one that won the game with the nexus it took.
+
+    The live feed has no entry for a nexus, so that it fell is read from the game's details: won
+    or lost, and not by a surrender.
+
+    Args:
+        game: The recorded game.
+        leads: Its big leads.
+
+    Returns:
+        The leads, in their order.
+    """
+    has_won = ally_result(game)
+    has_nexus_fallen = has_a_nexus_fallen(game)
+    end_seconds = game.minute_snapshots[-1].game_data.game_time_seconds
+    return [
+        _summary_lead(
+            lead,
+            end_seconds,
+            is_game_won=lead.is_until_the_end and has_won is True,
+            has_nexus_fallen=has_nexus_fallen,
+            is_game_lost=has_won is False,
+        )
+        for lead in leads
+    ]
+
+
+def _summary_lead(
+    lead: BigLead,
+    end_seconds: float,
+    *,
+    is_game_won: bool,
+    is_game_lost: bool,
+    has_nexus_fallen: bool,
+) -> SummaryLead:
+    """Return one lead as the window tells it.
+
+    Args:
+        lead: The lead.
+        end_seconds: When the game ended.
+        is_game_won: Whether your team won the game with it.
+        is_game_lost: Whether your team lost the game.
+        has_nexus_fallen: Whether the game ended with a nexus.
+
+    Returns:
+        The lead.
+    """
+    has_taken_the_nexus = is_game_won and has_nexus_fallen
+    last_fall_seconds = (
+        end_seconds
+        if has_taken_the_nexus
+        else max((fallen.fell_at_seconds for fallen in lead.buildings), default=None)
+    )
+    nexus: list[NextBuilding] = ["nexus"]
+    return SummaryLead(
+        opened_at_seconds=lead.opened_at_seconds,
+        ally_count=lead.ally_count,
+        enemy_count=lead.enemy_count,
+        buildings=[
+            *(fallen.building for fallen in lead.buildings),
+            *(nexus if has_taken_the_nexus else []),
+        ],
+        last_fell_at_seconds=last_fall_seconds,
+        is_game_won=is_game_won,
+        overstay=(
+            None
+            if lead.overstay is None
+            else _summary_overstay(
+                lead.overstay,
+                has_lost_the_nexus=(
+                    lead.overstay.is_until_the_end and is_game_lost and has_nexus_fallen
+                ),
+            )
+        ),
+    )
+
+
+def _summary_overstay(overstay: Overstay, *, has_lost_the_nexus: bool) -> SummaryOverstay:
+    """Return what staying too long cost, as the window tells it.
+
+    Args:
+        overstay: What it cost.
+        has_lost_the_nexus: Whether your nexus fell before you were back.
+
+    Returns:
+        The same, with the nexus.
+    """
+    nexus: list[NextBuilding] = ["nexus"]
+    return SummaryOverstay(
+        began_at_seconds=overstay.began_at_seconds,
+        ally_count=overstay.ally_count,
+        enemy_count=overstay.enemy_count,
+        dead_count=overstay.dead_count,
+        last_death_at_seconds=overstay.last_death_at_seconds,
+        buildings_lost=[*overstay.buildings_lost, *(nexus if has_lost_the_nexus else [])],
     )
 
 

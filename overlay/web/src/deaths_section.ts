@@ -1,6 +1,7 @@
 /**
  * The player's deaths in the post-game window, off the Rift: how long they were down, which deaths
- * came while their side had fewer alive, and the same count in the games before this one.
+ * came while their side had fewer alive, and the same count in the games before this one. Between
+ * the two comes the card on their team's big leads (`leads_section.ts`).
  *
  * League's end screen counts the deaths alone. The owner chose this page from a mock-up drawn from
  * one of their own games (2027-01-01). The deaths come with the summary; the games before come from
@@ -9,6 +10,7 @@
  */
 
 import { formatClock } from "./clock_text.js";
+import { leadsElement, tellEarlierOverstays } from "./leads_section.js";
 import { htmlElement, sectionElement, svgElement } from "./page_elements.js";
 import { type GameSummary, type SummaryDeath, type SummaryMoment } from "./summary_state.js";
 import { type GameTrends, type TrendRow, dayText, isGameTrends } from "./trends_state.js";
@@ -51,7 +53,8 @@ interface CountedGame extends TrendRow {
 type JsonFetcher = (path: string) => Promise<unknown>;
 
 /**
- * Return the sections on the player's deaths; none for a game whose deaths are not told.
+ * Return the sections on the player's deaths and their team's big leads; none for a game whose
+ * deaths are not told.
  *
  * The games before the last one are added once they are known.
  */
@@ -62,11 +65,16 @@ export function deathSections(summary: GameSummary, fetchJson: JsonFetcher): HTM
   }
   const told = htmlElement("p", "deaths-told");
   const section = deathsElement(summary, deaths, told);
+  const leadsSection = leadsElement(summary.big_leads);
   void tellEarlierGames(summary.recording_name, fetchJson, (lastGame, earlierGames) => {
     told.append(` ${usualText(earlierGames)}`);
-    section.after(earlierGamesElement([...earlierGames, lastGame]));
+    (leadsSection ?? section).after(earlierGamesElement([...earlierGames, lastGame]));
+    const overstayCounts = earlierGames.flatMap((game) => game.overstays ?? []);
+    if (leadsSection !== null && overstayCounts.length >= FEWEST_EARLIER_GAMES) {
+      tellEarlierOverstays(leadsSection, overstayCounts);
+    }
   });
-  return [section];
+  return leadsSection === null ? [section] : [section, leadsSection];
 }
 
 function isOutnumbered(death: SummaryDeath): boolean {

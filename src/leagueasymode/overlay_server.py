@@ -149,6 +149,7 @@ WEB_ASSETS: Final = {
     "/summary.html": ("summary.html", "text/html"),
     "/summary.js": ("summary.js", "text/javascript"),
     "/deaths_section.js": ("deaths_section.js", "text/javascript"),
+    "/leads_section.js": ("leads_section.js", "text/javascript"),
     "/page_elements.js": ("page_elements.js", "text/javascript"),
     "/summary_state.js": ("summary_state.js", "text/javascript"),
     "/summary.css": ("summary.css", "text/css"),
@@ -824,7 +825,7 @@ def _with_every_field(summary: JsonValue) -> JsonValue:
     Returns:
         The summary, null for each field it lacks.
     """
-    return {"deaths": None, **summary} if isinstance(summary, dict) else summary
+    return {"deaths": None, "big_leads": None, **summary} if isinstance(summary, dict) else summary
 
 
 def _without_the_win_chance(summary: JsonValue) -> JsonValue:

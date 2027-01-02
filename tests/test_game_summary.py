@@ -15,17 +15,20 @@ from game_payloads import (
     inhibitor_killed_event,
     turret_killed_event,
 )
-from games_with_deaths import Downtimes, answers_until
+from games_with_deaths import FIVE_FALL, THREE_DOWN, Downtimes, answers_until
 from leagueasymode.game_state import GameSnapshot
 from leagueasymode.game_summary import (
     GameSummary,
     SummaryDeath,
+    SummaryLead,
     SummaryMoment,
+    SummaryOverstay,
     SummaryPoint,
     feed_moments,
     game_summary,
     win_swings,
 )
+from leagueasymode.recorder import GAME_DETAILS_PATH_TEMPLATE
 from leagueasymode.recording.writer import RecordingWriter
 from leagueasymode.scoring import read_recorded_game, score_game
 from recorded_games import game_timeline, usual_gold, write_scored_recording
@@ -161,6 +164,125 @@ def test_off_the_rift_the_summary_tells_each_of_your_deaths(tmp_path: Path) -> N
 def test_on_the_rift_the_summary_tells_no_deaths(tmp_path: Path) -> None:
     # "3 v 4" says little of a death in a side lane.
     assert summary_of(tmp_path).deaths is None
+
+
+def lead_summaries(
+    tmp_path: Path,
+    downtimes: dict[str, Downtimes],
+    *,
+    end_seconds: float,
+    winning_team_id: int | None,
+    has_surrendered: bool = False,
+) -> list[SummaryLead]:
+    """The big leads of an invented game in which their outer turret falls at 0:30."""
+    writer = RecordingWriter(tmp_path / "game.jsonl")
+    writer.write_started(
+        started_at=datetime.datetime(2026, 11, 6, tzinfo=datetime.UTC),
+        recorder_version="test",
+        poll_interval_seconds=0.5,
+    )
+    fall = turret_killed_event(900, 30.0, "Turret_TChaos_L1_P3_353_0", "Garen Main")
+    answers = answers_until(end_seconds, downtimes, other_events=[fall])
+    for number, answer in enumerate(answers):
+        writer.write_snapshot(received_at_seconds=number / 2, payload=answer)
+    writer.write_client_resource(
+        received_at_seconds=100.0,
+        path=GAME_DETAILS_PATH_TEMPLATE.format(game_id=7_300_000_000),
+        payload={
+            "teams": [
+                {"teamId": team_id, "win": "Win" if team_id == winning_team_id else "Fail"}
+                for team_id in ((100, 200) if winning_team_id is not None else ())
+            ],
+            "participants": [
+                {"participantId": number, "stats": {"gameEndedInSurrender": has_surrendered}}
+                for number in range(1, 11)
+            ],
+        },
+    )
+    writer.write_ended(received_at_seconds=100.0, reason="game ended")
+    recording = writer.close()
+    summary = game_summary(recording.name, read_recorded_game(recording), [])
+    assert summary.big_leads is not None
+    return summary.big_leads
+
+
+def test_in_aram_the_summary_tells_each_big_lead_and_what_staying_cost(tmp_path: Path) -> None:
+    assert lead_summaries(
+        tmp_path, {**THREE_DOWN, **FIVE_FALL}, end_seconds=100.0, winning_team_id=100
+    ) == [
+        SummaryLead(
+            opened_at_seconds=22.0,
+            ally_count=5,
+            enemy_count=2,
+            buildings=["outer_turret"],
+            last_fell_at_seconds=30.0,
+            # Won, but long after it.
+            is_game_won=False,
+            overstay=SummaryOverstay(
+                began_at_seconds=47.0,
+                ally_count=5,
+                enemy_count=2,
+                dead_count=5,
+                last_death_at_seconds=54.0,
+                buildings_lost=[],
+            ),
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("winning_team_id", "has_surrendered", "buildings", "last_fell_at", "is_game_won"),
+    [
+        # The feed has no entry for a nexus: that it fell is read from how the game ended.
+        pytest.param(100, False, ["outer_turret", "nexus"], 40.0, True, id="won"),
+        pytest.param(100, True, ["outer_turret"], 30.0, True, id="won by their surrender"),
+        pytest.param(200, False, ["outer_turret"], 30.0, False, id="lost"),
+        pytest.param(None, False, ["outer_turret"], 30.0, False, id="the result is not known"),
+    ],
+)
+def test_a_lead_the_game_ends_in_took_the_nexus_when_it_was_won_without_a_surrender(
+    tmp_path: Path,
+    winning_team_id: int | None,
+    buildings: list[str],
+    last_fell_at: float,
+    *,
+    has_surrendered: bool,
+    is_game_won: bool,
+) -> None:
+    (lead,) = lead_summaries(
+        tmp_path,
+        THREE_DOWN,
+        end_seconds=40.0,
+        winning_team_id=winning_team_id,
+        has_surrendered=has_surrendered,
+    )
+    assert (lead.buildings, lead.last_fell_at_seconds, lead.is_game_won) == (
+        buildings,
+        last_fell_at,
+        is_game_won,
+    )
+
+
+@pytest.mark.parametrize(
+    ("winning_team_id", "has_surrendered", "buildings_lost"),
+    [(200, False, ["nexus"]), (200, True, []), (100, False, [])],
+)
+def test_an_overstay_the_game_was_lost_in_cost_the_nexus(
+    tmp_path: Path, winning_team_id: int, buildings_lost: list[str], *, has_surrendered: bool
+) -> None:
+    (lead,) = lead_summaries(
+        tmp_path,
+        {**THREE_DOWN, **FIVE_FALL},
+        end_seconds=70.0,
+        winning_team_id=winning_team_id,
+        has_surrendered=has_surrendered,
+    )
+    assert lead.overstay is not None
+    assert lead.overstay.buildings_lost == buildings_lost
+
+
+def test_on_the_rift_the_summary_tells_no_big_leads(tmp_path: Path) -> None:
+    assert summary_of(tmp_path).big_leads is None
 
 
 def moment_at(game_time_seconds: float, text: str) -> SummaryMoment:

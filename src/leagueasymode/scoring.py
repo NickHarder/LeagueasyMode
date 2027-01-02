@@ -75,6 +75,7 @@ from leagueasymode.data_dragon import PatchStats
 from leagueasymode.game_state import GameSnapshot, RiotPayloadModel
 from leagueasymode.giving_way import never_gives_way, until_asked
 from leagueasymode.inference.backs import BackTracker
+from leagueasymode.inference.big_leads import BigLead, big_leads
 from leagueasymode.inference.build_path import next_item
 from leagueasymode.inference.clues import ClueTracker
 from leagueasymode.inference.combat_stats import DEFAULT_MOVE_SPEED, estimated_combat_stats
@@ -359,6 +360,8 @@ class RecordedGame:
     contest_moments: Mapping[float, tuple[GameSnapshot, Mapping[PlayerKey, list[PositionClue]]]]
     # Your deaths, off the Rift; None where they are not told (`DeathFollower.your_deaths`).
     your_deaths: Sequence[FollowedDeath] | None = None
+    # Your team's big leads, on the Howling Abyss; None where they are not told (`big_leads`).
+    big_leads: Sequence[BigLead] | None = None
     # Each player's record, rebuilt from the client's recorded answers as the engine had it.
     player_records: PlayerRecords = field(default_factory=dict)
     # The hand-set thresholds the game was read with, which the scores use too.
@@ -377,6 +380,7 @@ class DetailsStats(RiotPayloadModel):
 
     # True for every participant of a remake (both recorded ones, ended at 1:15, say so).
     ended_in_early_surrender: bool = Field(default=False, alias="gameEndedInEarlySurrender")
+    ended_in_surrender: bool = Field(default=False, alias="gameEndedInSurrender")
     physical_damage_to_champions: int = Field(default=0, alias="physicalDamageDealtToChampions")
     magic_damage_to_champions: int = Field(default=0, alias="magicDamageDealtToChampions")
 
@@ -568,6 +572,7 @@ def read_recorded_game(
         fight_snapshots=fight_snapshots,
         contest_moments=contest_moments,
         your_deaths=death_follower.your_deaths(),
+        big_leads=big_leads(death_follower),
         player_records=player_records,
         tuning=tuning,
     )
@@ -588,14 +593,23 @@ def _note_trips(
             player_trips.append(last_back.shopped_at_game_time_seconds)
 
 
-def read_your_deaths(recording_path: Path) -> list[FollowedDeath] | None:
-    """Read your deaths alone from a recording, with no estimator run on it.
+@dataclass(frozen=True)
+class FollowedGame:
+    """What a game's answers say of it exactly, with no estimator run on them."""
+
+    # Oldest first; None where they are not told (`DeathFollower.your_deaths`, `big_leads`).
+    your_deaths: list[FollowedDeath] | None
+    big_leads: list[BigLead] | None
+
+
+def read_followed_game(recording_path: Path) -> FollowedGame:
+    """Read your deaths and your team's big leads alone from a recording.
 
     Args:
         recording_path: The recording.
 
     Returns:
-        The deaths, oldest first; None where they are not told (`DeathFollower.your_deaths`).
+        Both.
 
     Raises:
         RecordingFormatError: The file is not a recording this version can read.
@@ -604,7 +618,9 @@ def read_your_deaths(recording_path: Path) -> list[FollowedDeath] | None:
     death_follower = DeathFollower()
     for snapshot in _snapshots_of(recording_path):
         death_follower.update(snapshot)
-    return death_follower.your_deaths()
+    return FollowedGame(
+        your_deaths=death_follower.your_deaths(), big_leads=big_leads(death_follower)
+    )
 
 
 def _snapshots_of(recording_path: Path) -> Iterator[GameSnapshot]:
@@ -2354,6 +2370,26 @@ def ally_result(game: RecordedGame) -> bool | None:
         (team.win for team in details.teams if TEAM_BY_ID.get(team.team_id) == ally_team), None
     )
     return {"Win": True, "Fail": False}.get(ally_team_result or "")
+
+
+def has_a_nexus_fallen(game: RecordedGame) -> bool:
+    """Return whether the game ended with a nexus, and not in a surrender.
+
+    Args:
+        game: The recorded game.
+
+    Returns:
+        False for a surrender, and when the recording does not say.
+    """
+    details = _game_details(game)
+    return (
+        details is not None
+        and bool(details.participants)
+        and not any(
+            participant.stats.ended_in_surrender or participant.stats.ended_in_early_surrender
+            for participant in details.participants
+        )
+    )
 
 
 def _details_participants(game: RecordedGame) -> list[tuple[PlayerKey, DetailsParticipant]]:

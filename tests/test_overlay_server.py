@@ -532,7 +532,11 @@ async def test_the_last_games_summary_and_the_accuracy_history_are_served(tmp_pa
                 history = await history_response.json()
     assert no_game_status == 404
     # An older build's summary has no deaths, and the window is told so rather than left to guess.
-    assert summary == {"recording_name": "game.jsonl.xz", "deaths": None}
+    assert summary == {
+        "recording_name": "game.jsonl.xz",
+        "deaths": None,
+        "big_leads": None,
+    }
     assert history["games"][0]["scores"][0]["estimator"] == "roles"
 
 

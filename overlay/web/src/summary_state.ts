@@ -52,6 +52,36 @@ export interface SummaryDeath {
   readonly has_come_back_to_it: boolean;
 }
 
+/** The buildings of a base on ARAM's map, in the order they fall. */
+export const FALLEN_BUILDINGS = ["outer_turret", "inhibitor_turret", "inhibitor", "nexus_turret", "nexus"] as const;
+
+export type FallenBuilding = (typeof FALLEN_BUILDINGS)[number];
+
+/** What it cost to stay after a big lead until they were back. */
+export interface SummaryOverstay {
+  /** When the overlay's box said that the time was up, and who was alive then. */
+  readonly began_at_seconds: number;
+  readonly ally_count: number;
+  readonly enemy_count: number;
+  /** How many of the player's team died soon after, the player among them, and when the last did. */
+  readonly dead_count: number;
+  readonly last_death_at_seconds: number;
+  readonly buildings_lost: readonly FallenBuilding[];
+}
+
+/** One big lead of the player's team, and how many were alive on each side as it opened. */
+export interface SummaryLead {
+  readonly opened_at_seconds: number;
+  readonly ally_count: number;
+  readonly enemy_count: number;
+  /** What the team took with it, oldest first, and when the last of these fell. */
+  readonly buildings: readonly FallenBuilding[];
+  readonly last_fell_at_seconds: number | null;
+  readonly is_game_won: boolean;
+  /** Null when the player did not stay too long after it. */
+  readonly overstay: SummaryOverstay | null;
+}
+
 /** One estimator's score on the game. */
 export interface SummaryScore {
   readonly estimator: string;
@@ -74,6 +104,8 @@ export interface GameSummary {
   readonly swings: readonly WinSwing[];
   /** Oldest first; null where they are not told, as on the Rift. */
   readonly deaths: readonly SummaryDeath[] | null;
+  /** Oldest first; null where they are not told, as off the Howling Abyss. */
+  readonly big_leads: readonly SummaryLead[] | null;
   readonly scores: readonly SummaryScore[];
 }
 
@@ -94,6 +126,7 @@ export interface SummaryScoreLine {
 const SIDES: ReadonlySet<string> = new Set(["ally", "enemy"]);
 const RESULTS: ReadonlySet<string> = new Set(["win", "loss"]);
 const KNOWN_MOMENT_KINDS: ReadonlySet<string> = new Set(MOMENT_KINDS);
+const KNOWN_BUILDINGS: ReadonlySet<string> = new Set(FALLEN_BUILDINGS);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -144,6 +177,35 @@ function isSummaryDeath(value: unknown): value is SummaryDeath {
   );
 }
 
+function isFallenBuilding(value: unknown): value is FallenBuilding {
+  return typeof value === "string" && KNOWN_BUILDINGS.has(value);
+}
+
+function isSummaryOverstay(value: unknown): value is SummaryOverstay {
+  return (
+    isRecord(value) &&
+    typeof value["began_at_seconds"] === "number" &&
+    typeof value["ally_count"] === "number" &&
+    typeof value["enemy_count"] === "number" &&
+    typeof value["dead_count"] === "number" &&
+    typeof value["last_death_at_seconds"] === "number" &&
+    isArrayOf(value["buildings_lost"], isFallenBuilding)
+  );
+}
+
+function isSummaryLead(value: unknown): value is SummaryLead {
+  return (
+    isRecord(value) &&
+    typeof value["opened_at_seconds"] === "number" &&
+    typeof value["ally_count"] === "number" &&
+    typeof value["enemy_count"] === "number" &&
+    isArrayOf(value["buildings"], isFallenBuilding) &&
+    (value["last_fell_at_seconds"] === null || typeof value["last_fell_at_seconds"] === "number") &&
+    typeof value["is_game_won"] === "boolean" &&
+    (value["overstay"] === null || isSummaryOverstay(value["overstay"]))
+  );
+}
+
 function isScoreLine(value: unknown): value is SummaryScoreLine {
   return (
     isRecord(value) &&
@@ -176,6 +238,7 @@ export function isGameSummary(value: unknown): value is GameSummary {
     isArrayOf(value["moments"], isSummaryMoment) &&
     isArrayOf(value["swings"], isWinSwing) &&
     (value["deaths"] === null || isArrayOf(value["deaths"], isSummaryDeath)) &&
+    (value["big_leads"] === null || isArrayOf(value["big_leads"], isSummaryLead)) &&
     isArrayOf(value["scores"], isSummaryScore)
   );
 }

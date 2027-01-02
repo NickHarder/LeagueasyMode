@@ -138,6 +138,17 @@
           ],
           "title": "Outnumbered Deaths"
         },
+        "overstays": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Overstays"
+        },
         "damage_share": {
           "anyOf": [
             {
@@ -170,6 +181,7 @@
         "duration_seconds",
         "deaths_per_minute",
         "outnumbered_deaths",
+        "overstays",
         "damage_share",
         "kill_participation"
       ],

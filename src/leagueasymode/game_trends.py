@@ -36,7 +36,7 @@ from leagueasymode.finished_games import finished_recordings_in, read_finished_g
 from leagueasymode.recorder import END_OF_GAME_STATS_PATH
 from leagueasymode.recording.file_format import RecordingFormatError
 from leagueasymode.roast.end_of_game import quick_game_roast
-from leagueasymode.scoring import counts_toward_thresholds, read_your_deaths
+from leagueasymode.scoring import counts_toward_thresholds, read_followed_game
 
 SECONDS_PER_MINUTE: Final = 60.0
 LAST_GAMES_COUNT: Final = 10
@@ -44,8 +44,8 @@ UNKNOWN_MODE: Final = "Unknown mode"
 LAST_GAMES_NAME: Final = "Last 10 games"
 ALL_GAMES_NAME: Final = "All games"
 # Raised when a game's line gains a number, so that the games kept without it are read again:
-# 2 added the deaths while outnumbered.
-KEPT_FACTS_VERSION: Final = 2
+# 2 added the deaths while outnumbered, 3 the times you stayed too long after a big lead.
+KEPT_FACTS_VERSION: Final = 3
 
 type LeftOutReason = Literal["not_a_full_game", "no_final_numbers", "damaged", "unreadable"]
 # In the order the page tells them.
@@ -76,6 +76,9 @@ class PlayedGame(BaseModel):
     # How many of them came while your side had fewer alive than theirs; None where nobody counts
     # them, as on the Rift, and while only an older build has read the game.
     outnumbered_deaths: int | None = None
+    # How often you stayed too long after a big lead (`inference/big_leads.py`); None off the
+    # Howling Abyss, and while only an older build has read the game.
+    overstays: int | None = None
     # Shares from 0 to 1; None when the team did no damage or got no kill.
     damage_share: float | None
     kill_participation: float | None
@@ -116,6 +119,7 @@ class TrendRow(BaseModel):
     duration_seconds: int
     deaths_per_minute: float
     outnumbered_deaths: int | None
+    overstays: int | None
     damage_share: float | None
     kill_participation: float | None
 
@@ -340,6 +344,7 @@ def trends_of(
                 duration_seconds=game.duration_seconds,
                 deaths_per_minute=_deaths_per_minute(game),
                 outnumbered_deaths=game.outnumbered_deaths,
+                overstays=game.overstays,
                 damage_share=game.damage_share,
                 kill_participation=game.kill_participation,
             )
@@ -398,7 +403,7 @@ def _kept_game_of(recording_path: Path) -> KeptGame:
         or duration_seconds <= 0
     ):
         return _left_out(recording_path, "no_final_numbers")
-    your_deaths = read_your_deaths(recording_path)
+    followed_game = read_followed_game(recording_path)
     return KeptGame(
         recording_name=recording_path.name,
         left_out=None,
@@ -413,8 +418,13 @@ def _kept_game_of(recording_path: Path) -> KeptGame:
             deaths=deaths,
             outnumbered_deaths=(
                 None
-                if your_deaths is None
-                else sum(1 for death in your_deaths if death.is_outnumbered)
+                if followed_game.your_deaths is None
+                else sum(1 for death in followed_game.your_deaths if death.is_outnumbered)
+            ),
+            overstays=(
+                None
+                if followed_game.big_leads is None
+                else sum(1 for lead in followed_game.big_leads if lead.overstay is not None)
             ),
             damage_share=damage_share if isinstance(damage_share, float) else None,
             kill_participation=(
