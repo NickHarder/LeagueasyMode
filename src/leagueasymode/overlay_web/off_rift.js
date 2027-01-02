@@ -131,7 +131,7 @@ function isYouDownAt(players, gameTimeSeconds) {
 }
 /**
  * Return whether the enemy's next building is named: from your team at least three players ahead,
- * you alive, and ten seconds or more until the next enemy is back.
+ * you alive, and ten seconds or more until the next of their dead is back.
  *
  * @param isNamedAlready Whether it was a moment ago. Then it stays so until the lead is under
  *   three, also through a death of yours, while which it does not show (`buildingToHit`).
@@ -140,10 +140,11 @@ export function isNextBuildingNamed(players, gameTimeSeconds, isNamedAlready) {
     if (leadAt(players, gameTimeSeconds) < BUILDING_LEAD) {
         return false;
     }
-    const isNextBackSoon = players.some((card) => card.side === "enemy" &&
-        isDownAt(card, gameTimeSeconds) &&
-        (card.respawns_at_game_time_seconds ?? 0) < gameTimeSeconds + BUILDING_SECONDS);
-    return isNamedAlready || (!isNextBackSoon && !isYouDownAt(players, gameTimeSeconds));
+    const theirDead = players.filter((card) => card.side === "enemy" && isDownAt(card, gameTimeSeconds));
+    // With none of them dead, as in a custom game of five against two, there is nothing to name yet.
+    const isNextBackLater = theirDead.length > 0 &&
+        theirDead.every((card) => (card.respawns_at_game_time_seconds ?? 0) >= gameTimeSeconds + BUILDING_SECONDS);
+    return isNamedAlready || (isNextBackLater && !isYouDownAt(players, gameTimeSeconds));
 }
 /**
  * Return the enemy's next building; null while you are dead and can hit nothing, and when what

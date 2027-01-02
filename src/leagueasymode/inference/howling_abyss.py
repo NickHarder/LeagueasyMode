@@ -87,7 +87,8 @@ def _holds_every_fall(feed_as_sent: EventList) -> bool:
 def _base_of(snapshot: GameSnapshot, side: Side, *, is_inhibitor_down: bool) -> HowlingAbyssBase:
     """Return what still stands of one side's base.
 
-    A building that fell says that those before it are down, also when the feed lacks them.
+    A building that fell says that the turrets before it are down, also when the feed lacks them.
+    The inhibitor comes back, so only its own fall says that it is down.
 
     Args:
         snapshot: The game's state.

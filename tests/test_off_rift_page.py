@@ -413,6 +413,26 @@ async def test_their_next_building_is_not_named(
         assert await pill_texts(page) == [["alive", text]]
 
 
+async def test_in_a_game_of_five_against_two_nothing_is_named_before_one_of_them_is_down(
+    tmp_path: Path,
+) -> None:
+    # A custom game: three ahead with everyone alive, which opens no box and must name nothing, or
+    # the first death would open the box with a name under ten seconds from their return.
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        for enemies_back_at, texts in (
+            ({}, []),
+            ({0: 368.0}, [["alive", "Alive 5 v 1 next back 0:08"]]),
+        ):
+            state = aram_state_with_dead(enemies_back_at=enemies_back_at)
+            two_enemies = [
+                *(card for card in state.players if card.side == "ally"),
+                *[card for card in state.players if card.side == "enemy"][:2],
+            ]
+            uneven = state.model_copy(update={"players": two_enemies})
+            await push_state(page, with_bases(uneven))
+            assert await pill_texts(page) == texts
+
+
 async def test_their_next_building_stays_until_you_are_no_longer_three_ahead(
     tmp_path: Path,
 ) -> None:
