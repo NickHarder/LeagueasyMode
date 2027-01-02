@@ -2,7 +2,7 @@
 
 Every threshold the overlay was given by hand, not by a game's rules or a fit, lives in a rules
 model beside the code it tunes, its value the model's default: when a callout comes and what it
-needs (`inference/callouts.py`), the suggestions' windows (`inference/suggestions.py`), what makes
+needs (`inference/callouts.py`), what makes
 a main or a one-trick (`inference/intel.py`), whom the lookups read timelines for
 (`player_intel.py`), the jungle path's camp timings and weights (`inference/jungle_path.py`), the
 positions' (`inference/positions.py`), and the estimators' priors and the season's numbers that
@@ -44,7 +44,6 @@ from leagueasymode.inference.intel import IntelRules
 from leagueasymode.inference.jungle_path import CampRules
 from leagueasymode.inference.objectives import DragonRules
 from leagueasymode.inference.positions import PositionRules
-from leagueasymode.inference.suggestions import SuggestionRules
 from leagueasymode.inference.you import YouRules
 from leagueasymode.player_intel import LookupRules
 from leagueasymode.roast.rules import RoastRules
@@ -56,7 +55,6 @@ class Tuning(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     callouts: CalloutRules = Field(default_factory=CalloutRules)
-    suggestions: SuggestionRules = Field(default_factory=SuggestionRules)
     intel: IntelRules = Field(default_factory=IntelRules)
     lookups: LookupRules = Field(default_factory=LookupRules)
     jungle_path: CampRules = Field(default_factory=CampRules)
@@ -76,9 +74,10 @@ class Tuning(BaseModel):
 
 DEFAULT_TUNING: Final = Tuning()
 
-# The values a published version had and none reads any more, as `part.name`: the gold and the
-# experience are estimated in another way since. Any other unknown name is a misspelling.
-RETIRED_NAMES: Final = frozenset(
+# The values a published version had and none reads any more, as `part.name`. Any other unknown name
+# is a misspelling. First those of the gold and the experience, estimated in another way since: a
+# file that has one was written before the defaults below were repaired.
+NAMES_FROM_BEFORE_THE_REPAIRS: Final = frozenset(
     {
         "experience.solo_rate",
         "experience.duo_rate",
@@ -101,9 +100,23 @@ RETIRED_NAMES: Final = frozenset(
         "gold.tuning_bounds",
     }
 )
-# What the published versions that had those names wrote for values whose default is another now.
-# In a file with one of those names they are that version's, not the owner's: 2.55 times as wide a
-# band was right for the experience estimated then, not for today's.
+# Then those of what the overlay shows no more since 2027-01: callouts that name an action, where
+# a jungler is at 4:00, and what a hundred gold of armor buys.
+RETIRED_NAMES: Final = NAMES_FROM_BEFORE_THE_REPAIRS | {
+    "suggestions.shown_seconds",
+    "suggestions.objective_window_seconds",
+    "suggestions.shortest_usable_seconds",
+    "suggestions.jungler_objective_seconds",
+    "suggestions.fresh_buff_seconds",
+    "callouts.jungle_four_minutes_from_seconds",
+    "callouts.jungle_four_minutes_until_seconds",
+    "you.gold_per_armor",
+    "you.gold_per_magic_resist",
+    "you.gold_per_health",
+}
+# What the published versions that had the first of those names wrote for values whose default is
+# another now. In a file with one of them they are that version's, not the owner's: 2.55 times as
+# wide a band was right for the experience estimated then, not for today's.
 EARLIER_DEFAULTS: Final[Mapping[str, JsonValue]] = {
     "jungle_path.first_spawn_seconds": 90.0,
     "positions.moving_share": 0.8,
@@ -194,8 +207,8 @@ def _values_of_an_earlier_version(file_content: JsonValue) -> tuple[str, ...]:
         file_content: The file's content.
 
     Returns:
-        The values, as `part.name`: the names that are gone, and beside one of them the defaults
-        of the version that had it.
+        The values, as `part.name`: the names that are gone, and beside one from before the
+        repairs the defaults of the version that had it.
     """
     if not isinstance(file_content, dict):
         return ()
@@ -205,13 +218,16 @@ def _values_of_an_earlier_version(file_content: JsonValue) -> tuple[str, ...]:
         if isinstance(part, dict)
         for value_name, value in part.items()
     }
-    if RETIRED_NAMES.isdisjoint(file_values):
-        return ()
+    is_from_before_the_repairs = not NAMES_FROM_BEFORE_THE_REPAIRS.isdisjoint(file_values)
     return tuple(
         value_place
         for value_place, value in file_values.items()
         if value_place in RETIRED_NAMES
-        or (value_place in EARLIER_DEFAULTS and value == EARLIER_DEFAULTS[value_place])
+        or (
+            is_from_before_the_repairs
+            and value_place in EARLIER_DEFAULTS
+            and value == EARLIER_DEFAULTS[value_place]
+        )
     )
 
 
@@ -223,11 +239,11 @@ def _without_values(file_content: JsonValue, value_places: tuple[str, ...]) -> J
         value_places: The values to leave out, as `part.name`.
 
     Returns:
-        The rest, every part in it.
+        The rest, without a part all of whose values are left out: it may be gone as well.
     """
     if not isinstance(file_content, dict):
         return file_content
-    return {
+    kept_content = {
         part_name: {
             value_name: value
             for value_name, value in part.items()
@@ -236,6 +252,11 @@ def _without_values(file_content: JsonValue, value_places: tuple[str, ...]) -> J
         if isinstance(part, dict)
         else part
         for part_name, part in file_content.items()
+    }
+    return {
+        part_name: kept_part
+        for part_name, kept_part in kept_content.items()
+        if kept_part or not file_content[part_name]
     }
 
 

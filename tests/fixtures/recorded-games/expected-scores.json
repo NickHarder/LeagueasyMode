@@ -7,6 +7,12 @@
    "share_correct"
   ],
   [
+   "damage mix (theirs)",
+   1,
+   4.913498147258711,
+   "mean_absolute_error_points"
+  ],
+  [
    "gold earned",
    180,
    201.64444444444445,
@@ -91,5 +97,12 @@
    "brier_score"
   ]
  ],
- "game-2026-10-29T21-09-39Z-anonymized.jsonl.xz": []
+ "game-2026-10-29T21-09-39Z-anonymized.jsonl.xz": [
+  [
+   "damage mix (theirs)",
+   1,
+   9.672854538847528,
+   "mean_absolute_error_points"
+  ]
+ ]
 }

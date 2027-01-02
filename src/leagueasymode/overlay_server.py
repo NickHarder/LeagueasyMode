@@ -139,6 +139,7 @@ WEB_ASSETS: Final = {
     "/clock_text.js": ("clock_text.js", "text/javascript"),
     "/off_rift.js": ("off_rift.js", "text/javascript"),
     "/big_lead.js": ("big_lead.js", "text/javascript"),
+    "/rift.js": ("rift.js", "text/javascript"),
     "/state.js": ("state.js", "text/javascript"),
     "/layout.js": ("layout.js", "text/javascript"),
     "/speech.js": ("speech.js", "text/javascript"),

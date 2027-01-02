@@ -128,6 +128,9 @@ def player_cards(
             role_confidence=role_guesses[player_key(player)].confidence,
             level=player.level,
             is_dead=player.is_dead,
+            kill_involvement_count=(
+                player.scores.kills + player.scores.deaths + player.scores.assists
+            ),
             respawns_at_game_time_seconds=_respawns_at_seconds(player, game_time_seconds),
             item_gold=_item_gold(player, item_catalog),
             finished_item_names=_finished_item_names(player, item_catalog),
@@ -501,7 +504,7 @@ def enemies_staying_down(
 
 
 def enemies_down_text(enemy_count: int) -> str:
-    """Return "2 enemies down", as the callout and the suggestions say it."""
+    """Return "2 enemies down", as the callout says it."""
     return f"{enemy_count} {'enemy' if enemy_count == 1 else 'enemies'} down"
 
 

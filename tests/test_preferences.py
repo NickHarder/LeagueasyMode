@@ -39,9 +39,16 @@ def test_callouts_are_spoken_only_once_the_player_turns_it_on() -> None:
     assert not OverlayPreferences().speak_callouts
 
 
+def test_a_choice_of_a_switch_that_is_gone_keeps_the_others(tmp_path: Path) -> None:
+    # "Suggestions" went in 2027-01 with the callouts that named an action.
+    preferences_path = tmp_path / "preferences.json"
+    preferences_path.write_text('{"show_suggestions": false, "speak_callouts": true}')
+    assert load_preferences(preferences_path) == OverlayPreferences(speak_callouts=True)
+
+
 def test_preferences_are_kept_and_read_back(tmp_path: Path) -> None:
     preferences_path = tmp_path / "app" / "preferences.json"
-    chosen = OverlayPreferences(show_win_chance=False, show_suggestions=False)
+    chosen = OverlayPreferences(show_win_chance=False, show_callouts=False)
     save_preferences(preferences_path, chosen)
     assert load_preferences(preferences_path) == chosen
 

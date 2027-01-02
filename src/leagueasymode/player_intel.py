@@ -151,13 +151,11 @@ class RankedStats(RiotPayloadModel):
 
 
 class HistoryStats(RiotPayloadModel):
-    """A participant's end-of-game stats: the result, creep score and the inventory."""
+    """A participant's end-of-game stats: the result and the inventory."""
 
     win: bool = False
     # True for every participant of a remake.
     ended_in_early_surrender: bool = Field(default=False, alias="gameEndedInEarlySurrender")
-    total_minions_killed: int = Field(default=0, alias="totalMinionsKilled")
-    neutral_minions_killed: int = Field(default=0, alias="neutralMinionsKilled")
     item0: int = 0
     item1: int = 0
     item2: int = 0
@@ -319,9 +317,6 @@ class RecentGame:
     is_win: bool
     # The items they held at its end.
     item_ids: tuple[int, ...] = ()
-    # Their creep score, lane and jungle, and the game's length.
-    creep_score: int = 0
-    duration_seconds: int = 0
     # The game's id, their team's id (100 or 200) and their participant id, which find them in
     # the game's timeline; 0 when the history does not say.
     game_id: int = 0
@@ -453,8 +448,6 @@ def recent_games_of(payload: JsonValue | None, puuid: str) -> list[RecentGame]:
             ),
             is_win=line.stats.win,
             item_ids=line.stats.item_ids(),
-            creep_score=line.stats.total_minions_killed + line.stats.neutral_minions_killed,
-            duration_seconds=game.game_duration_seconds,
             game_id=game.game_id,
             team_id=line.team_id,
             participant_id=line.participant_id,

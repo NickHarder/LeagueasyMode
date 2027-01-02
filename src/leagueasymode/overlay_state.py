@@ -103,6 +103,19 @@ class HowlingAbyssBase(BaseModel):
     nexus_turrets_standing: int = Field(ge=0, le=2)
 
 
+class OpenNexus(BaseModel):
+    """A nexus on Summoner's Rift that can be hit now (`inference/open_nexus.py`).
+
+    Both of its turrets and at least one of its side's inhibitors are down.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    side: Literal["ally", "enemy"]
+    # When it is out of reach again: its first turret back, or the last inhibitor if sooner.
+    closes_at_game_time_seconds: float
+
+
 class CombatStats(BaseModel):
     """A player's combat stats.
 
@@ -165,12 +178,6 @@ class PlayerIntel(BaseModel):
     jungle_start_half: Literal["top", "bot"] | None = None
     jungle_start_count: int = 0
     jungle_start_games: int = 0
-    # Where a likely jungler usually is at 4:00, after their first clear: the half of the map that
-    # is this game ("top", "mid" or "bot"), and how many of the recent jungle games read found them
-    # there; None and 0 when not known.
-    four_minute_half: Literal["top", "mid", "bot"] | None = None
-    four_minute_count: int = 0
-    four_minute_games: int = 0
     # How many champions their recent games were on; whether this game's is the one they played
     # most (in at least three games); and whether most of many recent games were on it.
     champion_pool_size: int = 0
@@ -361,6 +368,8 @@ class PlayerCard(BaseModel):
     role_confidence: Literal["given", "likely", "guess", "unknown"] = "unknown"
     level: int
     is_dead: bool
+    # The champion kills they were in this game: as the killer, a helper or the victim.
+    kill_involvement_count: int = 0
     # Set from the kill on, so also while Karthus, Sion or Kog'Maw acts on and `is_dead` is False.
     respawns_at_game_time_seconds: float | None
     # The patch price of everything in the inventory; None until the item catalog is known.
@@ -475,10 +484,9 @@ type CalloutKind = Literal[
     "went_back",
     "missing",
     "jungle_start",
-    "jungle_four_minutes",
+    "jungle_second_side",
     "one_trick",
     "inhibitor_open",
-    "suggestion",
     # A moment about a friend (phase 11.6, `roast/moments.py`); never spoken.
     "moment",
     # A call for the team (phase 11.9, `roast/team_calls.py`); never spoken.
@@ -589,15 +597,6 @@ class ObjectiveContest(BaseModel):
     likeliest_chance: float
 
 
-class DefenseValue(BaseModel):
-    """What a hundred gold of one defensive stat buys you now, against the enemy's damage."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    stat: Literal["armor", "magic_resist", "health"]
-    effective_health_per_hundred_gold: float
-
-
 class LaneOpponent(BaseModel):
     """The enemy in your role, and their usual creep score and gold at 10:00 in it.
 
@@ -614,21 +613,18 @@ class LaneOpponent(BaseModel):
 
 
 class YouPanel(BaseModel):
-    """Facts about your build and pace (`inference/you.py`), from your own exact numbers."""
+    """Facts about your game (`inference/you.py`): their damage, your gold and your pace."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    # Armor, magic resist and health, the one that buys the most effective health first; empty
-    # while the enemy's damage is unknown.
-    defenses: list[DefenseValue]
-    # The share of the enemy's damage that is physical; None while unknown.
+    # The share of the enemy's damage that is physical (`inference/their_damage.py`); None while
+    # unknown.
     enemy_physical_share: float | None
     unspent_gold: int
     # How long your unspent gold has stayed at the threshold or more while alive; None while not.
     holding_gold_seconds: float | None
-    # Your creep score a minute this game, from 3:00; and over your recent games, when known.
+    # Your creep score a minute this game, from 3:00.
     creep_score_per_minute: float | None
-    usual_creep_score_per_minute: float | None
     # Before 10:00, the enemy in your role and their usual numbers at 10:00; None when either
     # role is a guess or their games read have none.
     lane_opponent: LaneOpponent | None = None
@@ -659,10 +655,7 @@ class WinChance(BaseModel):
 
 
 class Callout(BaseModel):
-    """A short notice shown for a few seconds when something happens.
-
-    Most state a fact; a suggestion names an action.
-    """
+    """A short notice shown for a few seconds when something happens: a fact, never an action."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -674,29 +667,30 @@ class Callout(BaseModel):
 
 
 class OverlayPreferences(BaseModel):
-    """What the player chose to see, from the settings page; everything shows by default.
+    """What the player chose to see, from the settings page.
 
     Kept in `preferences.json` in the application's directory (`leagueasymode.preferences`).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    # These four and `minimap_roamers_only` count only while the experimental estimates show.
     show_win_chance: bool = True
     show_fight_chance: bool = True
     show_contests: bool = True
     show_you_panel: bool = True
     show_minimap: bool = True
-    # The enemy strip's estimates: unspent gold, next item, last back, clues and positions.
+    # What is worked out about the players: the gold lead, everyone's gold, each enemy's next item,
+    # the clues to their place.
     show_enemy_estimates: bool = True
     show_callouts: bool = True
-    # Callouts that name an action, such as "take it".
-    show_suggestions: bool = True
     # Moments about friends (phase 11.6), never on screen: whether ⌃⌥C copies them.
     show_moments: bool = True
     # Calls for the team, to paste in team chat (phase 11.9), never on screen: whether ⌃⌥C
     # copies them.
     show_team_calls: bool = True
-    # Each new callout shown is read aloud in macOS's voice; off unless the player turns it on.
+    # Each new callout worth a look is read aloud in macOS's voice; off unless the player turns
+    # it on.
     speak_callouts: bool = False
     # Buttons on each enemy's row that mark a spell in one click, beside the app's shortcuts; off
     # unless the player turns it on, as the overlay then takes the clicks on those buttons.
@@ -705,19 +699,18 @@ class OverlayPreferences(BaseModel):
     # top laner freezing a wave stays off it); every enemy unless the player narrows it.
     minimap_roamers_only: bool = False
     # Every line on each enemy's row; off, the rows keep only what may change a decision now: rank
-    # and record in the first three minutes, next item when they can buy it, likely place for the
-    # jungler and a roaming laner.
+    # and record in the first three minutes, next item when they can buy it, where the jungler was
+    # just seen taking something.
     detailed_enemy_rows: bool = False
-    # The details (win and fight chances, gold, the You panel, each enemy's second line, the spell
-    # buttons and callouts past the newest two) show only while Tab or Option is held; at a
-    # glance, one short line an enemy (the owner: "maybe extra details onyl show if i hit tab").
-    # Off, they always show.
+    # The details (the Tab overview, the gold lead, the You panel, every enemy's row, the spell
+    # buttons and callouts past the newest two) show only while Tab or Option is held (the owner:
+    # "maybe extra details onyl show if i hit tab"). Off, they always show.
     details_on_hold: bool = True
-    # The estimates not yet shown to beat chance on the owner's recorded games: the win chance,
-    # each enemy's likely place (the minimap's marks, the row's "likely …", roaming and the "laner
-    # missing" callout) and the jungle path. Off until each beats its baseline on 20 or more Rift
-    # games (an independent review, 2026-11-04: a win chance no better than a coin flip, likely
-    # places right 25% to 38% of the time).
+    # The estimates not yet shown to beat chance on recorded games: the win chance, the chance of a
+    # fight now, the objective contests, each enemy's likely place (the minimap's marks, the row's
+    # "likely …", roaming and the "laner missing" callout), the jungle path, the camps' times and
+    # the way back from base. Off until each beats its baseline on 20 or more games
+    # (`without_unproven_estimates`, `engine.py`).
     show_experimental_estimates: bool = False
     # How many of each team have learned their ultimate, beside the team's name in the overview;
     # off until the owner has seen it.
@@ -794,6 +787,8 @@ class OverlayState(BaseModel):
     inhibitors: list[InhibitorTimer] = Field(default_factory=list)
     # Only the lanes that have lost a turret, the player's side first, top to bot.
     structures: list[LaneStructures] = Field(default_factory=list)
+    # On the standard Rift only, the player's own first.
+    open_nexuses: list[OpenNexus] = Field(default_factory=list)
     # On the Howling Abyss only, the player's side first. Empty while the feed may have missed a
     # building's fall, after a reconnect.
     howling_abyss_bases: list[HowlingAbyssBase] = Field(default_factory=list)

@@ -26,7 +26,6 @@ from leagueasymode.overlay_state import (
     CampTimer,
     CombatStats,
     CooldownTimer,
-    DefenseValue,
     DragonTimer,
     FightEstimate,
     GoldEstimate,
@@ -41,6 +40,7 @@ from leagueasymode.overlay_state import (
     NumbersWindow,
     ObjectiveContest,
     ObjectiveTimer,
+    OpenNexus,
     OverlayLayout,
     OverlayPreferences,
     OverlayState,
@@ -109,14 +109,16 @@ SPELL_PICTURE_IDS: Final = {
     "Exhaust": "SummonerExhaust",
 }
 SHOWN_CALLOUTS: Final[tuple[tuple[CalloutKind, str], ...]] = (
-    ("numbers_window", "2 enemies down for 0:24: you outnumber them"),
-    ("suggestion", "Baron up, 2 enemies down for 0:24: take it"),
+    ("cooldown_ready", "Renata Glasc's Flash is up"),
+    ("cooldown_ready", "Aurelion Sol's Teleport is up"),
     ("missing", "Nunu & Willump missing 0:25, last seen at Dragon"),
-    ("went_back", "Miss Fortune went back: bot is open for 0:24"),
+    ("cooldown_ready", "Miss Fortune's ultimate is up"),
 )
-# The longest callout there is, as the engine words it (`inference/callouts.py`): the jungler with
-# the longest name back from base.
-LONGEST_CALLOUT_TEXT: Final = "Nunu & Willump went back: in the jungle again in ~0:24"
+# The longest callout there is, as the engine words it (`inference/callouts.py`): where the jungler
+# with the longest name usually starts and goes.
+LONGEST_CALLOUT_TEXT: Final = (
+    "Nunu & Willump usually starts bot (14 of 20): often top side 3:00 to 3:45"
+)
 CAMP_PLACES: Final = (
     ("their blue", 11000.0, 7000.0),
     ("their gromp", 12700.0, 6400.0),
@@ -240,14 +242,14 @@ def quiet_state(
     preferences: OverlayPreferences | None = None,
     layout: OverlayLayout | None = None,
 ) -> OverlayState:
-    """A running game with a dragon on its way and five enemies, nothing else."""
+    """A running game with a dragon less than a minute away and five enemies, nothing else."""
     return OverlayState(
         is_game_running=True,
         game_time_seconds=game_time_seconds,
         dragon=DragonTimer(
             objective="dragon",
             status="respawning",
-            spawns_at_game_time_seconds=game_time_seconds + 100.4,
+            spawns_at_game_time_seconds=game_time_seconds + 40.4,
             ally_dragon_count=1,
             enemy_dragon_count=2,
             soul_type="Infernal",
@@ -284,16 +286,16 @@ def everyday_state(
     preferences: OverlayPreferences | None = None,
     layout: OverlayLayout | None = None,
 ) -> OverlayState:
-    """An ordinary moment of a Rift game: every enemy seen of late, one back from base, camps down.
+    """An ordinary moment of a Rift game, as the engine sends it with the default settings.
 
-    With the default settings, held, the enemy strip shows the fight, both gold leads, the camps,
-    five "last seen" lines and a "went back" line, as it did in the owner's recorded Rift games.
+    Every enemy has a clue to their place: the jungler's is the Dragon just taken, the laners' are
+    their own lanes. Held, the enemy strip shows the gold lead and the jungler's clue.
     """
     quiet = quiet_state(game_time_seconds, preferences, layout)
     busiest = worst_case_state(game_time_seconds)
     clue_places = (
         "in the top lane",
-        "in the jungle",
+        "at Dragon",
         "in the mid lane",
         "in the bot lane",
         "in the bot lane",
@@ -302,18 +304,12 @@ def everyday_state(
         card.model_copy(
             update={
                 "last_clue": PositionClue(
-                    kind="jungle" if slot == 1 else "lane",
-                    game_time_seconds=game_time_seconds - 21 - slot,
+                    kind="objective" if slot == 1 else "lane",
+                    game_time_seconds=game_time_seconds - 11 - slot,
                     place=clue_places[slot],
                     point_name=None,
-                    region="chaos_jungle" if slot == 1 else "mid_lane",
+                    region="bot_river" if slot == 1 else "mid_lane",
                 ),
-                "last_back": BackEstimate(
-                    shopped_at_game_time_seconds=game_time_seconds - 60,
-                    returns_at_game_time_seconds=game_time_seconds - 20,
-                )
-                if slot == 1
-                else None,
             }
         )
         for slot, card in enumerate(card for card in quiet.players if card.side == "enemy")
@@ -323,9 +319,19 @@ def everyday_state(
             "players": [card for card in quiet.players if card.side == "ally"] + enemy_cards,
             "team_item_gold": busiest.team_item_gold,
             "team_gold": busiest.team_gold,
+            "minimap": busiest.minimap,
+        }
+    )
+
+
+def with_experimental_estimates(state: OverlayState) -> OverlayState:
+    """The same moment with "Show experimental estimates" on: both chances and the camps down."""
+    busiest = worst_case_state(state.game_time_seconds or 0.0)
+    return state.model_copy(
+        update={
+            "win_chance": busiest.win_chance,
             "fight": busiest.fight,
             "camp_timers": busiest.camp_timers,
-            "minimap": busiest.minimap,
         }
     )
 
@@ -351,9 +357,6 @@ def grandmaster_intel(league_points: int) -> PlayerIntel:
         jungle_start_half="top",
         jungle_start_count=3,
         jungle_start_games=4,
-        four_minute_half="bot",
-        four_minute_count=3,
-        four_minute_games=4,
         champion_pool_size=1,
         is_main_champion=True,
         is_one_trick=True,
@@ -544,7 +547,7 @@ def busiest_enemy_card(slot: int, game_time_seconds: float) -> PlayerCard:
         ),
         last_clue=PositionClue(
             kind="objective",
-            game_time_seconds=game_time_seconds - 40,
+            game_time_seconds=game_time_seconds - 12,
             place="at Dragon",
             point_name=None,
             region="bot_river",
@@ -576,9 +579,9 @@ def busiest_enemy_card(slot: int, game_time_seconds: float) -> PlayerCard:
 def worst_case_state(game_time_seconds: float = 1800.0) -> OverlayState:
     """The busiest state a late game can plausibly bring, with every setting that shows more on.
 
-    Baron is up and contested during a numbers window, two inhibitors are down, both sides have
-    lost turrets in every lane with inhibitors open, every enemy's row holds every line it can, and
-    four callouts show. A running Baron buff is left out: it cannot be while Baron is up.
+    Baron is up and contested while two of them are down, both nexuses stand open, two inhibitors
+    are down and others open, every enemy's row holds every line it can, and four callouts show. A
+    running Baron buff is left out: it cannot be while Baron is up.
     """
     enemy_cards = [busiest_enemy_card(slot, game_time_seconds) for slot in range(5)]
     return OverlayState(
@@ -621,9 +624,19 @@ def worst_case_state(game_time_seconds: float = 1800.0) -> OverlayState:
             ),
         ],
         structures=[
-            LaneStructures(side=side, lane=lane, turrets_down=3, is_inhibitor_exposed=True)
+            # Your team's bot and mid inhibitors are open, and their top one.
+            LaneStructures(
+                side=side,
+                lane=lane,
+                turrets_down=3,
+                is_inhibitor_exposed=(lane == "top") == (side == "enemy"),
+            )
             for side in ("enemy", "ally")
             for lane in ("top", "mid", "bot")
+        ],
+        open_nexuses=[
+            OpenNexus(side="ally", closes_at_game_time_seconds=game_time_seconds + 124),
+            OpenNexus(side="enemy", closes_at_game_time_seconds=game_time_seconds + 161),
         ],
         players=[*(ally_card(slot) for slot in range(5)), *enemy_cards],
         numbers_window=NumbersWindow(
@@ -705,16 +718,10 @@ def worst_case_state(game_time_seconds: float = 1800.0) -> OverlayState:
             )
         ],
         you=YouPanel(
-            defenses=[
-                DefenseValue(stat="armor", effective_health_per_hundred_gold=180),
-                DefenseValue(stat="magic_resist", effective_health_per_hundred_gold=100),
-                DefenseValue(stat="health", effective_health_per_hundred_gold=90),
-            ],
             enemy_physical_share=0.7,
             unspent_gold=15234,
             holding_gold_seconds=730,
             creep_score_per_minute=7.2,
-            usual_creep_score_per_minute=6.4,
             lane_opponent=LaneOpponent(
                 champion_name=ENEMY_CHAMPIONS[2],
                 ten_minute_creep_score=78,

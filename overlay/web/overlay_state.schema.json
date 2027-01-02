@@ -55,7 +55,7 @@
     },
     "Callout": {
       "additionalProperties": false,
-      "description": "A short notice shown for a few seconds when something happens.\n\nMost state a fact; a suggestion names an action.",
+      "description": "A short notice shown for a few seconds when something happens: a fact, never an action.",
       "properties": {
         "callout_id": {
           "title": "Callout Id",
@@ -94,10 +94,9 @@
         "went_back",
         "missing",
         "jungle_start",
-        "jungle_four_minutes",
+        "jungle_second_side",
         "one_trick",
         "inhibitor_open",
-        "suggestion",
         "moment",
         "team_call"
       ],
@@ -261,31 +260,6 @@
         "ready_at_game_time_seconds"
       ],
       "title": "CooldownTimer",
-      "type": "object"
-    },
-    "DefenseValue": {
-      "additionalProperties": false,
-      "description": "What a hundred gold of one defensive stat buys you now, against the enemy's damage.",
-      "properties": {
-        "stat": {
-          "enum": [
-            "armor",
-            "magic_resist",
-            "health"
-          ],
-          "title": "Stat",
-          "type": "string"
-        },
-        "effective_health_per_hundred_gold": {
-          "title": "Effective Health Per Hundred Gold",
-          "type": "number"
-        }
-      },
-      "required": [
-        "stat",
-        "effective_health_per_hundred_gold"
-      ],
-      "title": "DefenseValue",
       "type": "object"
     },
     "DragonTimer": {
@@ -964,6 +938,30 @@
       "title": "ObjectiveTimer",
       "type": "object"
     },
+    "OpenNexus": {
+      "additionalProperties": false,
+      "description": "A nexus on Summoner's Rift that can be hit now (`inference/open_nexus.py`).\n\nBoth of its turrets and at least one of its side's inhibitors are down.",
+      "properties": {
+        "side": {
+          "enum": [
+            "ally",
+            "enemy"
+          ],
+          "title": "Side",
+          "type": "string"
+        },
+        "closes_at_game_time_seconds": {
+          "title": "Closes At Game Time Seconds",
+          "type": "number"
+        }
+      },
+      "required": [
+        "side",
+        "closes_at_game_time_seconds"
+      ],
+      "title": "OpenNexus",
+      "type": "object"
+    },
     "OverlayLayout": {
       "additionalProperties": false,
       "description": "Where the player moved the widgets, how big they made them, and the minimap layer's fit.\n\nA widget not named in `offsets` is in its usual place, and one not named in `scales` at its\nusual size.",
@@ -1011,7 +1009,7 @@
     },
     "OverlayPreferences": {
       "additionalProperties": false,
-      "description": "What the player chose to see, from the settings page; everything shows by default.\n\nKept in `preferences.json` in the application's directory (`leagueasymode.preferences`).",
+      "description": "What the player chose to see, from the settings page.\n\nKept in `preferences.json` in the application's directory (`leagueasymode.preferences`).",
       "properties": {
         "show_win_chance": {
           "default": true,
@@ -1046,11 +1044,6 @@
         "show_callouts": {
           "default": true,
           "title": "Show Callouts",
-          "type": "boolean"
-        },
-        "show_suggestions": {
-          "default": true,
-          "title": "Show Suggestions",
           "type": "boolean"
         },
         "show_moments": {
@@ -1155,6 +1148,11 @@
         "is_dead": {
           "title": "Is Dead",
           "type": "boolean"
+        },
+        "kill_involvement_count": {
+          "default": 0,
+          "title": "Kill Involvement Count",
+          "type": "integer"
         },
         "respawns_at_game_time_seconds": {
           "anyOf": [
@@ -1437,33 +1435,6 @@
         "jungle_start_games": {
           "default": 0,
           "title": "Jungle Start Games",
-          "type": "integer"
-        },
-        "four_minute_half": {
-          "anyOf": [
-            {
-              "enum": [
-                "top",
-                "mid",
-                "bot"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Four Minute Half"
-        },
-        "four_minute_count": {
-          "default": 0,
-          "title": "Four Minute Count",
-          "type": "integer"
-        },
-        "four_minute_games": {
-          "default": 0,
-          "title": "Four Minute Games",
           "type": "integer"
         },
         "champion_pool_size": {
@@ -1922,15 +1893,8 @@
     },
     "YouPanel": {
       "additionalProperties": false,
-      "description": "Facts about your build and pace (`inference/you.py`), from your own exact numbers.",
+      "description": "Facts about your game (`inference/you.py`): their damage, your gold and your pace.",
       "properties": {
-        "defenses": {
-          "items": {
-            "$ref": "#/$defs/DefenseValue"
-          },
-          "title": "Defenses",
-          "type": "array"
-        },
         "enemy_physical_share": {
           "anyOf": [
             {
@@ -1968,17 +1932,6 @@
           ],
           "title": "Creep Score Per Minute"
         },
-        "usual_creep_score_per_minute": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Usual Creep Score Per Minute"
-        },
         "lane_opponent": {
           "anyOf": [
             {
@@ -1992,12 +1945,10 @@
         }
       },
       "required": [
-        "defenses",
         "enemy_physical_share",
         "unspent_gold",
         "holding_gold_seconds",
-        "creep_score_per_minute",
-        "usual_creep_score_per_minute"
+        "creep_score_per_minute"
       ],
       "title": "YouPanel",
       "type": "object"
@@ -2064,6 +2015,13 @@
         "$ref": "#/$defs/LaneStructures"
       },
       "title": "Structures",
+      "type": "array"
+    },
+    "open_nexuses": {
+      "items": {
+        "$ref": "#/$defs/OpenNexus"
+      },
+      "title": "Open Nexuses",
       "type": "array"
     },
     "howling_abyss_bases": {

@@ -6,6 +6,34 @@ skill has the format.
 
 ## 2027-01-02
 
+- Ranked is as quiet as ARAM: Mayhem, and five ideas for it are built. The owner had asked for "any
+  other useful info that isn't just noise", "not just for mayhems but also for ranked"; each idea was
+  tried on recorded games it was not made from, drawn on real moments, and answered with "Do 1-5
+  remove noise add signal".
+  1. The right kind of damage, on both maps. "92% of their damage is magic" now comes from what each
+     champion deals in finished games, not from its attack damage and ability power. In 36 recorded
+     games of ARAM: Mayhem it is 4.5 points off on average and names the larger kind in 30; the old
+     line was 30 off and named it in 15. Near even it says "half physical, half magic". The card of
+     what to build against it is gone: it stood on the old number.
+  2. At a glance on the Rift: a monster around its spawn, a buff's and an inhibitor's time, and a row
+     for an enemy whose spell you marked. Gone: camp times (no better than chance), contest chances
+     (their time to kill a first dragon was 0:12, and the fastest recorded took 20 seconds), turret
+     counts, names and levels, which League's own screen has, and every message that names an action.
+     With Tab: one gold number where two disagreed (the estimate named the team ahead in 94% of the
+     minutes, item gold in 73%), each player's and each lane's from the same estimate, and no "went
+     back", win rates or tags but off-role.
+  3. "Dragon up, Zyra back 0:23" while their jungler is dead and more of your team is alive. The
+     player's team took that dragon 58 times in 100 and theirs 5; with another of them dead, 36 and 16.
+  4. "Alive 5 v 3, even in 0:35" on the Rift from 14:00, with an open inhibitor or nexus named in it,
+     and "Enemy nexus open 2:41". When a kill puts a team two or more ahead with an inhibitor open,
+     it falls within 45 seconds about 40 times in 100, and 21 at even numbers.
+  5. "Viego usually starts bot (4 of 5): often top side 3:00 to 3:45", at 2:30, in the place of the
+     callout for 4:00. It was right 26 times of 32, the old one 11 of 33. Few games.
+- A correction: the entry of 2026-12-27 and `HANDOFF.md` say that "Fight now" beats a coin, by a
+  little. That was measured for the players who turned out to be in the fight, known only after it.
+  What the overlay showed was the chance with everyone alive, and that scores 0.293 on 656 fights of
+  ARAM: Mayhem and 0.257 on the Rift, where a coin scores 0.250. So it is among the experimental
+  estimates since, with the contests, the camps' times and "went back".
 - The count off the Rift says how long a lead lasts, and the post-game window says what the big
   leads took. The owner had asked for more than the next building's name: "it should ideally show
   when to push for that tower etc like if we ace and have time or if we should heal up and reset

@@ -408,7 +408,6 @@ class PastGame:
     map_id: int = 11
     duration_seconds: int = 1800
     item_ids: tuple[int, ...] = ()
-    creep_score: int = 0
     team_id: int = 100
     queue_id: int = RANKED_SOLO_QUEUE_ID
     # The player's place in their team, 1 to 5; None for the one their lane and role go with.
@@ -467,8 +466,6 @@ def match_history(
                                 "win": past_game.is_win,
                                 "kills": 5,
                                 "deaths": 3,
-                                "totalMinionsKilled": past_game.creep_score,
-                                "neutralMinionsKilled": 0,
                                 **{
                                     f"item{slot}": item_id
                                     for slot, item_id in enumerate(past_game.item_ids)

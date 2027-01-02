@@ -25,13 +25,12 @@ import {
   type GoldEstimate,
   type HowlingAbyssBase,
   type InhibitorTimer,
-  type LaneStructures,
   type JunglePath,
   type LevelEstimate,
   type NextItemEstimate,
-  type NumbersWindow,
   type ObjectiveContest,
   type ObjectiveTimer,
+  type OpenNexus,
   type OverlayState,
   type PlayerCard,
   type PlayerIntel,
@@ -56,9 +55,11 @@ import {
 } from "./layout.js";
 import { listenForMarks, markButtonsElement, reportClickRegions } from "./marking.js";
 import {
+  type AliveCount,
   type OverviewTeam,
   aliveCount,
   formatTheirDamage,
+  isYouDownAt,
   leadCount,
   modeRecordElements,
   nexusTurretsElement,
@@ -66,6 +67,7 @@ import {
   overviewName,
   returnCount,
 } from "./off_rift.js";
+import { deadJunglerText, isMonsterShown, openBuilding, openNexusOf, riftLeadCount } from "./rift.js";
 import { updateRoastCard } from "./roast_card.js";
 import { speak } from "./speech.js";
 import {
@@ -92,8 +94,6 @@ const SOUL_COLORS: Readonly<Record<string, string>> = {
   Chemtech: "#9bd13f",
 };
 const NEUTRAL_DRAGON_COLOR = "#d8b65a";
-// An epic monster shows once it is this close to spawning, or up.
-const UPCOMING_OBJECTIVE_SECONDS = 90;
 const OBJECTIVE_NAMES: Readonly<Record<ObjectiveTimer["objective"], string>> = {
   baron: "Baron",
   rift_herald: "Herald",
@@ -135,8 +135,17 @@ const SHOWN_CAMP_COUNT = 4;
 const SHOWN_WARD_COUNT = 3;
 // An enemy's likely place is shown once they have been unseen this long.
 const LOCATION_SHOWN_AFTER_SECONDS = 10;
-// An enemy's latest clue to their place is shown for this long after it.
+// An enemy's latest clue to their place is shown for this long after it, off the Rift.
 const CLUE_SHOWN_SECONDS = 120;
+// On it only their jungler's, and for this long: in recorded games they were still on that side 95
+// times in 100 ten seconds after, 80 after twenty and 61 after forty.
+const JUNGLER_CLUE_SHOWN_SECONDS = 20;
+// What a clue of theirs is worth showing for: a monster or a turret just taken. That they were in
+// base or in their jungle a moment ago says nothing of where they are.
+const JUNGLER_CLUE_KINDS: ReadonlySet<PositionClue["kind"]> = new Set<PositionClue["kind"]>([
+  "objective",
+  "turret",
+]);
 // An enemy's last trip to base is shown for this long after they shopped.
 const BACK_SHOWN_SECONDS = 90;
 // An enemy's next power level (6, 11, 16) is shown once it is estimated this close.
@@ -161,28 +170,26 @@ interface Pill {
   // "return" have one.
   readonly countText?: string;
   readonly timeText: string;
-  // What a big lead is worth now, after the time; only "alive" has one.
+  // What a lead is worth now, after the time; only "alive" has one.
   readonly leadCall?: LeadCall;
   // How many of that side's two nexus turrets stand, drawn after the time; only "inhibitor" has it.
   readonly nexusTurretsStanding?: number;
-  readonly kind: "numbers" | "alive" | "return" | "objective" | "buff" | "inhibitor" | "structures" | "contest";
+  readonly kind: "alive" | "return" | "nexus" | "objective" | "buff" | "inhibitor" | "contest";
   readonly side: "ally" | "enemy" | "neutral";
   readonly isUp: boolean;
 }
 
 // When the strip is wider than the window, pills are left out until it fits, the highest rank
-// here first and, within a rank, the last in the strip first. What asks for an action now (a
-// numbers window, a monster up or close, its contest) goes last; what a player can read off the
-// map (turrets down, an inhibitor's timer) goes first.
+// here first and, within a rank, the last in the strip first. What matters now (who is alive, a
+// nexus that can be hit, a monster up or close) goes last; an inhibitor's time goes first.
 const PILL_DROP_RANKS: Readonly<Record<Pill["kind"], number>> = {
-  numbers: 0,
   alive: 0,
   return: 0,
-  objective: 1,
-  contest: 2,
-  buff: 3,
-  inhibitor: 4,
-  structures: 5,
+  nexus: 1,
+  objective: 2,
+  contest: 3,
+  buff: 4,
+  inhibitor: 5,
 };
 // The strip keeps this far from each edge of the window, in pixels.
 const STRIP_EDGE_GAP_PIXELS = 8;
@@ -198,8 +205,10 @@ interface ReceivedState {
 }
 
 let latestReceivedState: ReceivedState | null = null;
-// Whether the count of a lead shows, off the Rift: once it does, it stays until the lead is gone.
+// Whether the count of a lead shows: once it does, it stays until the lead is gone.
 let isLeadCountShown = false;
+// Whether their dead jungler is named beside the Dragon, which likewise stays.
+let isDeadJunglerNamed = false;
 // What is said of a big lead beside it, which goes by what was said a moment ago.
 let followedLead = NO_LEAD;
 // When the engine was last heard, a state or a sign of life, on this page's clock.
@@ -210,18 +219,27 @@ let isDetailsKeyHeld = false;
 const spokenCalloutIds = new Set<string>();
 // At a glance, the newest callouts only; holding the key shows every one.
 const GLANCE_CALLOUT_COUNT = 2;
-// The callouts worth a look away from a fight: each asks for an action now. The rest (a level
-// close, a trip to base, a one-trick) wait for the key or the death screen, and are not spoken (the
-// owner: "if it is goign to take my eyes off fights, it needs to be wort while info").
+// The callouts worth a look away from a fight, and the only ones spoken. The rest (a level close, a
+// one-trick) wait for the key, and on the Rift never show (`RIFT_CALLOUT_KINDS`) (the owner: "if it
+// is goign to take my eyes off fights, it needs to be wort while info").
 const GLANCE_CALLOUT_KINDS: ReadonlySet<CalloutKind> = new Set<CalloutKind>([
   "numbers_window",
   "objective_soon",
   "cooldown_ready",
   "missing",
   "jungle_start",
-  "jungle_four_minutes",
+  "jungle_second_side",
   "inhibitor_open",
-  "suggestion",
+]);
+// The only ones on the Rift's screen, the key held or not (the owner, 2027-01-02: "remove noise add
+// signal"): a marked spell back, and where their jungler goes in the first minutes. The strip at
+// the top says the rest: what spawns, who is alive and what stands open. "Missing" is there only
+// with the experimental estimates it is read from.
+const RIFT_CALLOUT_KINDS: ReadonlySet<CalloutKind> = new Set<CalloutKind>([
+  "cooldown_ready",
+  "jungle_start",
+  "jungle_second_side",
+  "missing",
 ]);
 // Never on screen (the owner, 2026-10-29: "I don't want the extra clutter"). A friend's moment
 // (11.6) and a team call (11.9) are lines for chat, copied with ⌃⌥C when asked for. A level 6 and
@@ -310,7 +328,10 @@ function requireElement(elementId: string): HTMLElement {
   return element;
 }
 
-/** Draw the dragon widget for the latest state, or hide it when no game runs. */
+/**
+ * Draw the dragon widget for the latest state: at a glance from a minute before the spawn until it
+ * is taken, and all game while the key is held.
+ */
 function renderDragonWidget(nowMilliseconds: number): void {
   const widget = requireElement("dragon-widget");
   const received = latestReceivedState;
@@ -318,27 +339,46 @@ function renderDragonWidget(nowMilliseconds: number): void {
   const gameTimeSeconds = received === null ? null : currentGameTimeSeconds(received, nowMilliseconds);
   if (received === null || !received.state.is_game_running || dragon === null || gameTimeSeconds === null) {
     widget.hidden = true;
+    isDeadJunglerNamed = false;
     return;
   }
   const remainingSeconds = dragon.spawns_at_game_time_seconds - gameTimeSeconds;
+  const isGlance = !areDetailsShown(received.state);
+  if (!isMonsterShown(remainingSeconds, isGlance, true)) {
+    widget.hidden = true;
+    isDeadJunglerNamed = false;
+    return;
+  }
   const isUp = remainingSeconds <= 0;
   widget.hidden = false;
   widget.dataset["state"] = isUp ? "alive" : "waiting";
   requireElement("dragon-label").textContent = dragon.objective === "elder_dragon" ? "Elder" : "Dragon";
   requireElement("dragon-time").textContent = isUp ? "up" : formatCountdown(remainingSeconds);
-  requireElement("dragon-detail").textContent = dragonDetail(dragon);
+  const junglerText = deadJunglerText(received.state, gameTimeSeconds, isDeadJunglerNamed);
+  isDeadJunglerNamed = junglerText !== null;
+  const junglerElement = requireElement("dragon-jungler");
+  junglerElement.hidden = junglerText === null;
+  junglerElement.textContent = junglerText ?? "";
+  // The score is looked up, not watched: it waits for the key.
+  const detailElement = requireElement("dragon-detail");
+  detailElement.hidden = isGlance;
+  detailElement.textContent = dragonDetail(dragon);
   requireElement("dragon-icon").style.backgroundColor =
     (dragon.soul_type !== null ? SOUL_COLORS[dragon.soul_type] : undefined) ?? NEUTRAL_DRAGON_COLOR;
 }
 
-/** Return the pill for an epic monster, or null when it is gone or not yet close. */
-export function objectivePill(timer: ObjectiveTimer, gameTimeSeconds: number): Pill | null {
+/** Return the pill for an epic monster, or null while it does not show (`isMonsterShown`). */
+export function objectivePill(
+  timer: ObjectiveTimer,
+  gameTimeSeconds: number,
+  isGlance: boolean,
+): Pill | null {
   const spawnsAtSeconds = timer.spawns_at_game_time_seconds;
   if (timer.status === "gone" || spawnsAtSeconds === null) {
     return null;
   }
   const remainingSeconds = spawnsAtSeconds - gameTimeSeconds;
-  if (remainingSeconds > UPCOMING_OBJECTIVE_SECONDS) {
+  if (!isMonsterShown(remainingSeconds, isGlance, false)) {
     return null;
   }
   const isUp = remainingSeconds <= 0;
@@ -404,46 +444,13 @@ export function inhibitorPill(
     : { ...pill, label: isYours ? "Your nexus open" : "Nexus open" };
 }
 
-/**
- * Return the pill of one side's turrets down, lane by lane: "Enemy turrets · top 1 · bot 3, inhib
- * open"; null while that side has lost none.
- */
-export function structuresPill(structures: readonly LaneStructures[], side: "ally" | "enemy"): Pill | null {
-  const lanes = structures.filter((lane) => lane.side === side);
-  if (lanes.length === 0) {
-    return null;
-  }
+/** Return the pill of a nexus on the Rift that can be hit, with how long it stays so. */
+function nexusPill(nexus: OpenNexus, gameTimeSeconds: number): Pill {
   return {
-    label: side === "ally" ? "Your turrets" : "Enemy turrets",
-    timeText: lanes
-      .map(
-        (lane) =>
-          `${LANE_NAMES[lane.lane]} ${String(lane.turrets_down)}${lane.is_inhibitor_exposed ? ", inhib open" : ""}`,
-      )
-      .join(" · "),
-    kind: "structures",
-    side,
-    isUp: false,
-  };
-}
-
-/**
- * Return the pill for a numbers window, or null once it has closed. Its time runs to the first of
- * those enemies' return, when the count it stands beside is one less.
- */
-export function numbersPill(window: NumbersWindow, gameTimeSeconds: number): Pill | null {
-  const firstBackAtSeconds =
-    window.enemies_back_at_game_time_seconds[0] ?? window.ends_at_game_time_seconds;
-  const remainingSeconds = firstBackAtSeconds - gameTimeSeconds;
-  if (remainingSeconds <= 0) {
-    return null;
-  }
-  const enemyText = window.enemy_dead_count === 1 ? "enemy" : "enemies";
-  return {
-    label: `${window.enemy_dead_count} ${enemyText} down (${window.ally_dead_count} of yours)`,
-    timeText: formatCountdown(remainingSeconds),
-    kind: "numbers",
-    side: "ally",
+    label: nexus.side === "ally" ? "Your nexus open" : "Enemy nexus open",
+    timeText: formatCountdown(nexus.closes_at_game_time_seconds - gameTimeSeconds),
+    kind: "nexus",
+    side: nexus.side,
     isUp: false,
   };
 }
@@ -458,6 +465,18 @@ export function contestPill(contest: ObjectiveContest): Pill {
     timeText: `contest ~${String(Math.round(contest.contest_chance * PERCENT))}%${contesterText}`,
     kind: "contest",
     side: contest.contest_chance >= EVEN_CHANCE ? "enemy" : "ally",
+    isUp: false,
+  };
+}
+
+/** Return the pill that draws a count of who is alive. */
+function countPill(count: AliveCount): Pill {
+  return {
+    label: count.beforeText,
+    countText: count.countText,
+    timeText: count.afterText,
+    kind: count.kind,
+    side: "neutral",
     isUp: false,
   };
 }
@@ -478,41 +497,58 @@ function aliveCountPill(moment: LeadMoment): Pill | null {
   if (count === null) {
     return null;
   }
-  const pill: Pill = {
-    label: count.beforeText,
-    countText: count.countText,
-    timeText: count.afterText,
-    kind: count.kind,
-    side: "neutral",
-    isUp: false,
-  };
+  const pill = countPill(count);
   return call === null || count.kind !== "alive" ? pill : { ...pill, leadCall: call };
 }
 
-/** Return the pill of a numbers advantage on the Rift, or of who is alive off it. */
-function standingPill(state: OverlayState, gameTimeSeconds: number): Pill | null {
-  if (!state.is_summoners_rift) {
-    return aliveCountPill({
-      players: state.players,
-      bases: state.howling_abyss_bases,
-      inhibitors: state.inhibitors,
-      gameTimeSeconds,
-    });
+/**
+ * Return the pill that counts who is alive on the Rift, with what of the enemy's base stands open;
+ * null without a lead worth counting, and while you are dead and can use none.
+ */
+function riftCountPill(state: OverlayState, gameTimeSeconds: number): Pill | null {
+  const lead = riftLeadCount(state, gameTimeSeconds, isLeadCountShown);
+  isLeadCountShown = lead !== null;
+  if (lead === null || isYouDownAt(state.players, gameTimeSeconds)) {
+    return null;
   }
-  return state.numbers_window === null ? null : numbersPill(state.numbers_window, gameTimeSeconds);
+  const building = openBuilding(state, gameTimeSeconds);
+  return building === null
+    ? countPill(lead)
+    : { ...countPill(lead), leadCall: { kind: "name", building } };
+}
+
+/** Return the Rift's pills of who is alive and of each nexus that can be hit. */
+function riftStandingPills(state: OverlayState, gameTimeSeconds: number): Pill[] {
+  const count = riftCountPill(state, gameTimeSeconds);
+  // Beside a lead the count itself says that their nexus is open.
+  const nexusSides: readonly OpenNexus["side"][] = count === null ? ["enemy", "ally"] : ["ally"];
+  const nexusPills = nexusSides
+    .map((side) => openNexusOf(state.open_nexuses, side, gameTimeSeconds))
+    .filter((nexus): nexus is OpenNexus => nexus !== undefined)
+    .map((nexus) => nexusPill(nexus, gameTimeSeconds));
+  return count === null ? nexusPills : [count, ...nexusPills];
 }
 
 /** Return every pill to show beside the dragon, in a steady order. */
 function stripPills(state: OverlayState, gameTimeSeconds: number): Pill[] {
+  const isGlance = !areDetailsShown(state);
+  const standingPills = state.is_summoners_rift
+    ? riftStandingPills(state, gameTimeSeconds)
+    : [
+        aliveCountPill({
+          players: state.players,
+          bases: state.howling_abyss_bases,
+          inhibitors: state.inhibitors,
+          gameTimeSeconds,
+        }),
+      ];
   const candidatePills = [
-    standingPill(state, gameTimeSeconds),
-    ...state.objectives.map((timer) => objectivePill(timer, gameTimeSeconds)),
+    ...standingPills,
+    ...state.objectives.map((timer) => objectivePill(timer, gameTimeSeconds, isGlance)),
     ...state.buffs.map((timer) => buffPill(timer, gameTimeSeconds)),
     ...state.inhibitors.map((timer) =>
       inhibitorPill(timer, gameTimeSeconds, state.is_summoners_rift, state.howling_abyss_bases),
     ),
-    structuresPill(state.structures, "enemy"),
-    structuresPill(state.structures, "ally"),
     ...(state.preferences.show_contests ? state.contests.map(contestPill) : []),
   ];
   return candidatePills.filter((pill): pill is Pill => pill !== null);
@@ -615,7 +651,7 @@ export function shownGoldLead(leadGold: number): number {
   return Math.round(leadGold / 100) * 100;
 }
 
-/** Return a team's item-gold lead with its sign: "+1.2k", "−0.8k", or "even". */
+/** Return a gold lead with its sign: "+1.2k", "−0.8k", or "even". */
 export function formatGoldLead(leadGold: number): string {
   const roundedLead = shownGoldLead(leadGold);
   if (roundedLead === 0) {
@@ -680,10 +716,14 @@ export function formatNextItem(estimate: NextItemEstimate): string {
   return parts.join(" \u00b7 ");
 }
 
-/** Return an enemy's latest clue to their place, "at Dragon 0:40 ago", or null once it is old. */
-export function formatLastClue(clue: PositionClue, gameTimeSeconds: number): string | null {
+/** Return an enemy's latest clue to their place, "at Dragon 0:12 ago", or null once it is old. */
+export function formatLastClue(
+  clue: PositionClue,
+  gameTimeSeconds: number,
+  shownSeconds: number,
+): string | null {
   const ageSeconds = gameTimeSeconds - clue.game_time_seconds;
-  if (ageSeconds > CLUE_SHOWN_SECONDS) {
+  if (ageSeconds > shownSeconds) {
     return null;
   }
   return `${clue.place} ${formatCountdown(ageSeconds)} ago`;
@@ -760,28 +800,19 @@ export function formatWinChance(chance: WinChance): string {
   return reasonsText === "" ? percentText : `${percentText} \u00b7 ${reasonsText}`;
 }
 
-/**
- * Return an even fight's chance in words: "~71% 5v4 · their damage 70% physical". Off the Rift
- * without their damage, which the You panel says there.
- */
-export function formatFight(fight: FightEstimate, isOnTheRift: boolean): string {
+/** Return an even fight's chance in words: "~71% 5v4". */
+export function formatFight(fight: FightEstimate): string {
   const percentText = `~${String(Math.round(fight.ally_chance * PERCENT))}%`;
-  const countsText =
-    fight.ally_fighters === fight.enemy_fighters
-      ? ""
-      : ` ${String(fight.ally_fighters)}v${String(fight.enemy_fighters)}`;
-  if (!isOnTheRift) {
-    return `${percentText}${countsText}`;
-  }
-  const physicalText = `their damage ${String(Math.round(fight.enemy_physical_share * PERCENT))}% physical`;
-  return `${percentText}${countsText} \u00b7 ${physicalText}`;
+  return fight.ally_fighters === fight.enemy_fighters
+    ? percentText
+    : `${percentText} ${String(fight.ally_fighters)}v${String(fight.enemy_fighters)}`;
 }
 
 /**
- * Return the enemy strip's headers: the win chance, an even fight's chance, the item-gold lead and
- * the estimated gold lead, when known. The item-gold lead is the Rift's only: Mayhem's augments
- * hand out items of their own, and in the recorded games it named the right leader in 371 minutes
- * of 714.
+ * Return the enemy strip's headers: the gold lead, when known, and with the experimental estimates
+ * on the win chance and an even fight's chance. The gold is what each team has earned, estimated: in
+ * recorded Rift games it named the team in front 94 minutes in 100, and what their items are worth,
+ * which stood here beside it until 2027-01, 73.
  */
 function leadElements(state: OverlayState): HTMLElement[] {
   const headers: HTMLElement[] = [];
@@ -800,14 +831,7 @@ function leadElements(state: OverlayState): HTMLElement[] {
       : null;
   if (fight !== null) {
     const fightLeaning = Math.round((fight.ally_chance - EVEN_CHANCE) * PERCENT);
-    headers.push(leadElement("fight-chance", "Fight now", fightLeaning, formatFight(fight, state.is_summoners_rift)));
-  }
-  const itemGold = state.is_summoners_rift ? state.team_item_gold : null;
-  if (itemGold !== null) {
-    const itemLeadGold = itemGold.ally_item_gold - itemGold.enemy_item_gold;
-    headers.push(
-      leadElement("items", "Item gold", shownGoldLead(itemLeadGold), formatGoldLead(itemLeadGold)),
-    );
+    headers.push(leadElement("fight-chance", "Fight now", fightLeaning, formatFight(fight)));
   }
   const teamGold = state.team_gold;
   if (teamGold !== null) {
@@ -881,11 +905,6 @@ export function formatIntel(intel: PlayerIntel): string {
       `starts ${intel.jungle_start_side}${halfText} ${String(intel.jungle_start_count)}/${String(intel.jungle_start_games)}`,
     );
   }
-  if (intel.four_minute_half !== null) {
-    parts.push(
-      `4:00 ${intel.four_minute_half} ${String(intel.four_minute_count)}/${String(intel.four_minute_games)}`,
-    );
-  }
   if (intel.ten_minute_creep_score !== null && intel.ten_minute_gold !== null) {
     parts.push(
       `10:00 ${String(Math.round(intel.ten_minute_creep_score))} CS ${formatThousands(intel.ten_minute_gold)}`,
@@ -930,6 +949,17 @@ function enemyNumbersElement(card: PlayerCard): HTMLElement | null {
   line.className = "enemy-numbers";
   line.append(...numberElements);
   return line;
+}
+
+/**
+ * Return where the enemy jungler was just seen taking something, on the Rift; null for anyone else,
+ * for a laner's clue says what their lane does.
+ */
+function junglerClueText(card: PlayerCard, gameTimeSeconds: number): string | null {
+  const clue = card.last_clue;
+  const isShown =
+    clue !== null && !card.is_dead && card.role === "JUNGLE" && JUNGLER_CLUE_KINDS.has(clue.kind);
+  return isShown ? formatLastClue(clue, gameTimeSeconds, JUNGLER_CLUE_SHOWN_SECONDS) : null;
 }
 
 /** Return an enemy's name as their row has it, a friend on the other team starred. */
@@ -987,8 +1017,8 @@ function cooldownsElement(
 }
 
 /**
- * Return an enemy's own line on the Rift: role, champion and R, level, item gold, the death timer
- * and, beneath, the marked spells.
+ * Return an enemy's own line on the Rift: their role and champion and, beneath, the marked spells;
+ * with the key held their R, their level and the death timer too.
  */
 function riftRowElement(
   card: PlayerCard,
@@ -1006,6 +1036,13 @@ function riftRowElement(
   roleElement.dataset["confidence"] = card.role_confidence;
   const roleName = ROLE_SHORT_NAMES[card.role] ?? "";
   roleElement.textContent = card.role_confidence === "guess" && roleName !== "" ? `${roleName}?` : roleName;
+  row.append(roleElement, nameElement);
+  if (markedSpellsElement !== null) {
+    row.append(markedSpellsElement);
+  }
+  if (isGlance) {
+    return row;
+  }
   const ultimateText = formatUltimateRank(card.ultimate_rank);
   if (ultimateText !== null) {
     const ultimateElement = document.createElement("span");
@@ -1017,19 +1054,13 @@ function riftRowElement(
   const levelElement = document.createElement("span");
   levelElement.className = "enemy-level";
   levelElement.textContent = String(card.level);
-  const goldElement = document.createElement("span");
-  goldElement.className = "enemy-gold";
-  goldElement.textContent = card.item_gold === null || isGlance ? "" : formatGold(card.item_gold);
-  row.append(roleElement, nameElement, levelElement, goldElement);
+  nameElement.after(levelElement);
   const respawnsAtSeconds = card.respawns_at_game_time_seconds;
   if (card.is_dead && respawnsAtSeconds !== null) {
     const respawnElement = document.createElement("span");
     respawnElement.className = "enemy-respawn";
     respawnElement.textContent = formatCountdown(respawnsAtSeconds - gameTimeSeconds);
-    row.append(respawnElement);
-  }
-  if (markedSpellsElement !== null) {
-    row.append(markedSpellsElement);
+    levelElement.after(respawnElement);
   }
   return row;
 }
@@ -1057,7 +1088,7 @@ function enemyRowElement(
     gameTimeSeconds,
     isGlance,
   );
-  // At a glance the row ends here: who, their R, their level, a respawn and the marked spells.
+  // At a glance the row ends here: who, and the marked spells.
   if (isGlance) {
     return row;
   }
@@ -1112,8 +1143,11 @@ function enemyRowElement(
     locationElement.textContent = locationText;
     row.append(locationElement);
   }
-  const lastClueText =
-    card.last_clue === null || card.is_dead ? null : formatLastClue(card.last_clue, gameTimeSeconds);
+  const lastClueText = isOnTheRift
+    ? junglerClueText(card, gameTimeSeconds)
+    : card.last_clue === null || card.is_dead
+      ? null
+      : formatLastClue(card.last_clue, gameTimeSeconds, CLUE_SHOWN_SECONDS);
   if (lastClueText !== null) {
     const clueElement = document.createElement("span");
     clueElement.className = "enemy-seen";
@@ -1180,30 +1214,10 @@ function roleRank(card: PlayerCard): number {
   return rank === -1 ? ROLE_ORDER.length : rank;
 }
 
-const DEFENSIVE_STAT_NAMES: Readonly<Record<YouPanel["defenses"][number]["stat"], string>> = {
-  armor: "Armor",
-  magic_resist: "MR",
-  health: "HP",
-};
 // Gold held this long, or longer, is shown.
 const HOLDING_SHOWN_SECONDS = 30;
 // The player's creep score a minute, kept up until 10:00, gives their creep score then.
 const MINUTES_TO_TEN = 10;
-
-/** Return which defensive stat buys the most against their damage: "Armor 1.8× MR · their damage 70% physical". */
-export function formatDefenses(panel: YouPanel): string | null {
-  const [best, second] = panel.defenses;
-  if (best === undefined || second === undefined || panel.enemy_physical_share === null) {
-    return null;
-  }
-  const physicalText = `their damage ${String(Math.round(panel.enemy_physical_share * PERCENT))}% physical`;
-  const secondValue = second.effective_health_per_hundred_gold;
-  const ratioText =
-    secondValue > 0
-      ? `${(best.effective_health_per_hundred_gold / secondValue).toFixed(1)}\u00d7 ${DEFENSIVE_STAT_NAMES[second.stat]}`
-      : `over ${DEFENSIVE_STAT_NAMES[second.stat]}`;
-  return `${DEFENSIVE_STAT_NAMES[best.stat]} ${ratioText} \u00b7 ${physicalText}`;
-}
 
 /** Return how long the player has held their gold, "1.5k held 2:10", once it is worth saying. */
 export function formatHolding(panel: YouPanel): string | null {
@@ -1212,17 +1226,6 @@ export function formatHolding(panel: YouPanel): string | null {
     return null;
   }
   return `${formatThousands(panel.unspent_gold)} held ${formatCountdown(heldSeconds)}`;
-}
-
-/** Return the player's creep score pace: "CS 7.2/min · your usual 6.4". */
-export function formatCreepPace(panel: YouPanel): string | null {
-  const pace = panel.creep_score_per_minute;
-  if (pace === null) {
-    return null;
-  }
-  const usual = panel.usual_creep_score_per_minute;
-  const usualText = usual === null ? "" : ` \u00b7 your usual ${usual.toFixed(1)}`;
-  return `CS ${pace.toFixed(1)}/min${usualText}`;
 }
 
 /**
@@ -1239,11 +1242,7 @@ export function formatLaneOpponent(panel: YouPanel): string | null {
   return `${opponent.champion_name} at 10:00 ~${String(Math.round(opponent.ten_minute_creep_score))} CS ${formatThousands(opponent.ten_minute_gold)}${paceText}`;
 }
 
-/**
- * Draw the You panel: what to build against them, gold held, creep score pace, the opponent. Off
- * the Rift, what their damage is in place of what to build, for a Mayhem build follows its augments,
- * and no pace: creep score is no measure of how such a game goes.
- */
+/** Draw the You panel: what kind of damage they deal, gold held, and the lane opponent. */
 function renderYouPanel(): void {
   const panelElement = requireElement("you-panel");
   const received = latestReceivedState;
@@ -1254,14 +1253,12 @@ function renderYouPanel(): void {
     areDetailsShown(received.state)
       ? received.state.you
       : null;
-  const isOnTheRift = received?.state.is_summoners_rift !== false;
   const lines: [string, string | null][] =
     panel === null
       ? []
       : [
-          ["you-defenses", isOnTheRift ? formatDefenses(panel) : formatTheirDamage(panel.enemy_physical_share)],
+          ["you-damage", formatTheirDamage(panel.enemy_physical_share)],
           ["you-holding", formatHolding(panel)],
-          ["you-pace", isOnTheRift ? formatCreepPace(panel) : null],
           ["you-opponent", formatLaneOpponent(panel)],
         ];
   const shownLines = lines.filter((line): line is [string, string] => line[1] !== null);
@@ -1299,7 +1296,6 @@ const ENEMY_STRIP_HEADER_DROP_ORDER: readonly string[] = [
   ".ward-list",
   ".camp-timers",
   ".gold-lead",
-  ".items",
   ".fight-chance",
   ".win-chance",
 ];
@@ -1344,7 +1340,7 @@ function dropLinesUntilTheEnemyStripFits(strip: HTMLElement): void {
   }
 }
 
-/** Draw the enemy strip: each enemy's champion, level and death timer. */
+/** Draw the enemy strip: who has a marked spell running and, with the key held, every enemy. */
 function renderEnemyStrip(nowMilliseconds: number): void {
   const strip = requireElement("enemy-strip");
   const received = latestReceivedState;
@@ -1362,14 +1358,13 @@ function renderEnemyStrip(nowMilliseconds: number): void {
   loadTheSpellPictures(enemyCards);
   const isGlance = !areDetailsShown(received.state);
   const isOnTheRift = received.state.is_summoners_rift;
-  // At a glance off the Rift, only who has a marked spell running: League's own Tab has the names
-  // and the levels, and the count at the top says who is down.
-  const shownCards =
-    isGlance && !isOnTheRift
-      ? enemyCards.filter(
-          (card) => runningCooldownsOf(card, received.state.cooldowns, gameTimeSeconds).length > 0,
-        )
-      : enemyCards;
+  // At a glance only who has a marked spell running: League's own Tab has the names and the levels,
+  // and the count at the top says who is down.
+  const shownCards = isGlance
+    ? enemyCards.filter(
+        (card) => runningCooldownsOf(card, received.state.cooldowns, gameTimeSeconds).length > 0,
+      )
+    : enemyCards;
   strip.hidden = shownCards.length === 0;
   // While the widgets are being moved, a press drags the strip, so it shows no buttons; at a
   // glance there are none either, so the overlay takes no click, not even a right click to move.
@@ -1439,8 +1434,7 @@ function renderCallouts(nowMilliseconds: number): void {
           (callout) =>
             callout.shown_until_game_time_seconds > gameTimeSeconds &&
             !OFF_SCREEN_CALLOUT_KINDS.has(callout.kind) &&
-            received.state.preferences.show_callouts &&
-            (callout.kind !== "suggestion" || received.state.preferences.show_suggestions),
+            received.state.preferences.show_callouts,
         );
   // Spoken as it first comes, shown or held back; kept on screen, it is not spoken again. Only
   // the callouts worth a look away are spoken.
@@ -1458,10 +1452,12 @@ function renderCallouts(nowMilliseconds: number): void {
       }
     }
   }
-  // Off the Rift the count at the top says who is down, in one box with one time; the callout is
-  // only spoken there, for a player who has callouts spoken.
-  const onScreenCallouts = shownCallouts.filter(
-    (callout) => received?.state.is_summoners_rift === true || callout.kind !== "numbers_window",
+  // The count at the top says who is down, in one box with one time; the callout is only spoken, for
+  // a player who has callouts spoken. So is, on the Rift, every one not of `RIFT_CALLOUT_KINDS`.
+  const onScreenCallouts = shownCallouts.filter((callout) =>
+    received?.state.is_summoners_rift === true
+      ? RIFT_CALLOUT_KINDS.has(callout.kind)
+      : callout.kind !== "numbers_window",
   );
   const visibleCallouts =
     received !== null && !areDetailsShown(received.state)
@@ -1605,26 +1601,6 @@ function renderMinimap(nowMilliseconds: number): void {
   drawing.style.setProperty("--minimap-camp-font-size", `${String(campTimerFontUnits)}px`);
 }
 
-// A streak this long is a tag in the overview.
-const OVERVIEW_STREAK = 3;
-
-/** Return a player's tags in the overview: "One-trick" or "Main", "Off-role", "Won 3". */
-function overviewTags(intel: PlayerIntel): string[] {
-  const tags: string[] = [];
-  if (intel.is_one_trick) {
-    tags.push("One-trick");
-  } else if (intel.is_main_champion) {
-    tags.push("Main");
-  }
-  if (intel.is_off_role) {
-    tags.push("Off-role");
-  }
-  if (Math.abs(intel.streak) >= OVERVIEW_STREAK) {
-    tags.push(`${intel.streak > 0 ? "Won" : "Lost"} ${String(Math.abs(intel.streak))}`);
-  }
-  return tags;
-}
-
 /**
  * Return how many of a team have learned their ultimate, "3 ults learned". "Learned", since their
  * level says no more: whether one is ready is not known.
@@ -1649,7 +1625,7 @@ function overviewRowElement(card: PlayerCard): HTMLElement {
     intel === null
       ? ""
       : intel.champion_game_count > 0
-        ? `${String(intel.champion_game_count)} games ${String(Math.round((intel.champion_win_count / intel.champion_game_count) * PERCENT))}%`
+        ? `${String(intel.champion_game_count)} ${intel.champion_game_count === 1 ? "game" : "games"} on champ`
         : intel.recent_game_count >= GAMES_TO_CALL_A_CHAMPION_NEW
           ? "new on champ"
           : "";
@@ -1659,7 +1635,7 @@ function overviewRowElement(card: PlayerCard): HTMLElement {
     ["overview-level", String(card.level)],
     ["overview-rank", intel === null || intel.ranked === null ? "" : formatRank(intel.ranked)],
     ["overview-record", recordText],
-    ["overview-gold", card.item_gold === null ? "" : formatGold(card.item_gold)],
+    ["overview-gold", card.gold === null ? "" : formatGold(card.gold.total_gold)],
   ];
   row.append(
     ...cells.map(([className, text]) => {
@@ -1669,21 +1645,20 @@ function overviewRowElement(card: PlayerCard): HTMLElement {
       return cell;
     }),
   );
-  // The second line: their games and win rate on this champion, then the tags.
+  // The second line: their games on this champion, and whether they are out of their position. No
+  // win rate, for a few games say nothing of it.
   const tagsElement = document.createElement("span");
   tagsElement.className = "overview-tags";
   const championRecordElement = document.createElement("span");
   championRecordElement.className = "overview-champion-record";
   championRecordElement.textContent = championRecordText;
   tagsElement.append(championRecordElement);
-  tagsElement.append(
-    ...(intel === null ? [] : overviewTags(intel)).map((tag) => {
-      const tagElement = document.createElement("span");
-      tagElement.className = "overview-tag";
-      tagElement.textContent = tag;
-      return tagElement;
-    }),
-  );
+  if (intel?.is_off_role === true) {
+    const tagElement = document.createElement("span");
+    tagElement.className = "overview-tag";
+    tagElement.textContent = "Off-role";
+    tagsElement.append(tagElement);
+  }
   row.append(tagsElement);
   return row;
 }
@@ -1691,9 +1666,8 @@ function overviewRowElement(card: PlayerCard): HTMLElement {
 /**
  * Draw the overview of both teams while Tab or Option is held, and only then (the owner, after
  * Mobalytics' "Player Overview": "When tabbed we can show the detailed stats"). On the Rift each
- * player's rank, record, games and win rate on their champion, tags and item gold, and each lane's
- * item-gold lead between the two columns; off it, how often each lately won in the mode being
- * played.
+ * player's rank, record, games on their champion and estimated gold, and each lane's gold lead
+ * between the two columns; off it, how often each lately won in the mode being played.
  */
 function renderOverview(): void {
   const panel = requireElement("overview");
@@ -1705,7 +1679,9 @@ function renderOverview(): void {
     return;
   }
   const teams = (["ally", "enemy"] as const).map((side): OverviewTeam => {
-    const cards = teamCards(state, side);
+    const cards = teamCards(state, side).map((card) =>
+      state.preferences.show_enemy_estimates ? card : withoutEstimates(card),
+    );
     const teamName = side === "ally" ? "Your team" : "Enemy team";
     return {
       side,
@@ -1721,7 +1697,7 @@ function renderOverview(): void {
   panel.replaceChildren(...elements);
 }
 
-/** Return the Rift's overview: each team's players, and each lane's item-gold lead. */
+/** Return the Rift's overview: each team's players, and each lane's gold lead. */
 function riftOverviewElements(teams: readonly OverviewTeam[]): HTMLElement[] {
   const teamElements = teams.map((team) => {
     const column = document.createElement("div");
@@ -1746,7 +1722,7 @@ function riftOverviewElements(teams: readonly OverviewTeam[]): HTMLElement[] {
       const enemy = cardIn("enemy", role);
       const lane = document.createElement("div");
       lane.className = "overview-lane";
-      const lead = ally?.item_gold == null || enemy?.item_gold == null ? null : ally.item_gold - enemy.item_gold;
+      const lead = ally?.gold == null || enemy?.gold == null ? null : ally.gold.total_gold - enemy.gold.total_gold;
       const shownLead = lead === null ? 0 : shownGoldLead(lead);
       lane.dataset["lead"] = shownLead > 0 ? "ally" : shownLead < 0 ? "enemy" : "even";
       lane.textContent = lead === null ? "" : formatGoldLead(lead);

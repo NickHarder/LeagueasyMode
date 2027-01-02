@@ -2,11 +2,10 @@
 
 A callout states a fact at the moment it becomes true ("Zed is level 6", "Baron in 1:00", "2
 enemies down for 0:24"), or an estimate sure enough to act on ("Zed hits 6 in ~0:15"), and is shown
-for a few seconds; a suggestion (`suggestions.py`) names an
-action when facts line up, as the owner's policy allows. Each callout is made once per game; a state
-whose clock runs backwards starts a new game, and a game that stops answering for a while and
-comes back is the same game: what changed in between is old news, and is not called out, but for a
-Baron or Elder buff with most of its time left.
+for a few seconds. None names an action: what to do with the fact is the player's. Each callout is
+made once per game; a state whose clock runs backwards starts a new game, and a game that stops
+answering for a while and comes back is the same game: what changed in between is old news, and is
+not called out.
 """
 
 from typing import Final
@@ -16,12 +15,18 @@ from pydantic import BaseModel, ConfigDict
 from leagueasymode.clock_text import countdown_text
 from leagueasymode.inference.players import enemies_down_text, enemies_staying_down
 from leagueasymode.inference.positions import reach_seconds_of
-from leagueasymode.inference.suggestions import SUGGESTION_RULES, SuggestionRules, suggestions
-from leagueasymode.overlay_state import Callout, CalloutKind, OverlayState, PlayerCard
+from leagueasymode.overlay_state import (
+    Callout,
+    CalloutKind,
+    OverlayState,
+    PlayerCard,
+    PlayerIntel,
+)
 
 LEVEL_SPIKES: Final = (6, 11, 16)
 LANE_OF_ROLE: Final = {"TOP": "top", "MIDDLE": "mid", "BOTTOM": "bot", "UTILITY": "bot"}
-MAP_HALF_TEXT: Final = {"top": "top side", "mid": "mid", "bot": "bot side"}
+# Which half of the map a jungler clears second, by the one they start on.
+OTHER_MAP_HALF: Final = {"top": "bot", "bot": "top"}
 # A clock this far behind the last one is a new game, not a replayed second.
 NEW_GAME_CLOCK_DROP_SECONDS: Final = 5.0
 # A state this much later than the last follows a silence, as a reconnect or a Mac asleep leaves
@@ -38,8 +43,7 @@ OBJECTIVE_NAMES: Final = {
 
 
 # What can wait for a fight to end: news about an enemy's level, items, trip to base or absence.
-# An objective, an inhibitor open, a marked spell back and a suggestion, such as "their jungler is
-# down: take Dragon", which a death in the fight brings, are called out at once.
+# An objective, an inhibitor open and a marked spell back are called out at once.
 FIGHT_HELD_KINDS: Final[frozenset[CalloutKind]] = frozenset(
     {
         "level_spike",
@@ -92,9 +96,10 @@ class CalloutRules(BaseModel):
     # recent jungle games had it.
     habit_min_share: float = 0.7
     habit_min_games: int = 2
-    # Where a jungler usually is at 4:00 is called out in this window.
-    jungle_four_minutes_from_seconds: float = 165.0
-    jungle_four_minutes_until_seconds: float = 210.0
+    # Where a jungler who starts on one side often is next is called out in this window: half a
+    # minute before they are there, which 26 of 32 recorded were at 3:00.
+    jungle_second_side_from_seconds: float = 150.0
+    jungle_second_side_until_seconds: float = 180.0
 
 
 CALLOUT_RULES: Final = CalloutRules()
@@ -103,19 +108,13 @@ CALLOUT_RULES: Final = CalloutRules()
 class CalloutTracker:
     """Remembers the last state and the callouts made, and makes the new ones."""
 
-    def __init__(
-        self,
-        rules: CalloutRules = CALLOUT_RULES,
-        suggestion_rules: SuggestionRules = SUGGESTION_RULES,
-    ) -> None:
+    def __init__(self, rules: CalloutRules = CALLOUT_RULES) -> None:
         """Start with no game seen.
 
         Args:
             rules: The callouts' hand-set thresholds.
-            suggestion_rules: The suggestions'.
         """
         self.rules: Final = rules
-        self.suggestion_rules: Final = suggestion_rules
         self._previous_state: OverlayState | None = None
         self._made_callout_ids: set[str] = set()
         self._shown_callouts: list[Callout] = []
@@ -147,10 +146,9 @@ class CalloutTracker:
             if last_game_time_seconds is not None
             else 0.0
         )
-        is_after_a_silence = passed_seconds > SILENCE_SECONDS
         if passed_seconds < -NEW_GAME_CLOCK_DROP_SECONDS:
             self.forget_the_game()
-        elif is_after_a_silence:
+        elif passed_seconds > SILENCE_SECONDS:
             # What changed meanwhile may be minutes old, so none of it is called out as if it had
             # just happened: this state is compared with no other, like the first seen.
             self._previous_state = None
@@ -160,7 +158,7 @@ class CalloutTracker:
             *_levels_soon(state, game_time_seconds, self.rules),
             *_jungle_starts(state, game_time_seconds, self.rules),
             *_one_tricks(state, game_time_seconds, self.rules),
-            *_jungle_four_minutes(state, game_time_seconds, self.rules),
+            *_jungle_second_sides(state, game_time_seconds, self.rules),
             *self._jungler_backs(state, game_time_seconds),
             *self._items_soon(state, game_time_seconds),
             *self._missing(state, game_time_seconds),
@@ -169,25 +167,13 @@ class CalloutTracker:
             *self._item_spikes(state, game_time_seconds),
             *self._cooldowns_ready(state, game_time_seconds),
             *self._inhibitors_opened(state, game_time_seconds),
-            *suggestions(
-                self._previous_state,
-                state,
-                game_time_seconds,
-                self.suggestion_rules,
-                is_after_a_silence=is_after_a_silence,
-            ),
         ]
         ready_callouts = self._hold_in_fights(candidate_callouts, game_time_seconds, is_fighting)
         # Each is shown for as long as the rules say from now.
         new_callouts = [
             callout.model_copy(
                 update={
-                    "shown_until_game_time_seconds": game_time_seconds
-                    + (
-                        self.suggestion_rules.shown_seconds
-                        if callout.kind == "suggestion"
-                        else self.rules.shown_seconds
-                    )
+                    "shown_until_game_time_seconds": game_time_seconds + self.rules.shown_seconds
                 }
             )
             for callout in ready_callouts
@@ -656,8 +642,7 @@ def _jungle_starts(
         and card.role == "JUNGLE"
         and (intel := card.intel) is not None
         and intel.jungle_start_side is not None
-        and intel.jungle_start_games >= rules.habit_min_games
-        and intel.jungle_start_count >= rules.habit_min_share * intel.jungle_start_games
+        and _is_a_starting_habit(intel, rules)
     ]
 
 
@@ -689,10 +674,13 @@ def _one_tricks(
     ]
 
 
-def _jungle_four_minutes(
+def _jungle_second_sides(
     state: OverlayState, game_time_seconds: float, rules: CalloutRules
 ) -> list[Callout]:
-    """Return where the enemy jungler usually is at 4:00, shortly before it.
+    """Return where the enemy jungler often is at 3:00, by the side they usually start on.
+
+    A first clear ends on the other side from where it starts. In 32 recorded games with such a
+    habit, 26 of the junglers were on that side at 3:00.
 
     Args:
         state: The new state.
@@ -700,31 +688,50 @@ def _jungle_four_minutes(
         rules: The hand-set thresholds.
 
     Returns:
-        A callout for each enemy in the jungle whose recent jungle games mostly found them on one
-        side at 4:00; none outside 2:45 to 3:30.
+        A callout for each enemy in the jungle whose recent jungle games mostly started on one
+        side; none outside 2:30 to 3:00, and none for a jungler who was in a kill already or is
+        dead: their clear is not their usual one.
     """
     if (
-        not rules.jungle_four_minutes_from_seconds
+        not rules.jungle_second_side_from_seconds
         <= game_time_seconds
-        < rules.jungle_four_minutes_until_seconds
+        < rules.jungle_second_side_until_seconds
     ):
         return []
     return [
         _callout(
-            f"jungle-four-minutes:{card.champion_name}",
-            "jungle_four_minutes",
-            f"{card.champion_name} is usually {MAP_HALF_TEXT[intel.four_minute_half]} at 4:00 "
-            f"({intel.four_minute_count} of {intel.four_minute_games})",
+            f"jungle-second-side:{card.champion_name}",
+            "jungle_second_side",
+            f"{card.champion_name} usually starts {intel.jungle_start_half} "
+            f"({intel.jungle_start_count} of {intel.jungle_start_games}): often "
+            f"{OTHER_MAP_HALF[intel.jungle_start_half]} side 3:00 to 3:45",
             game_time_seconds,
         )
         for card in state.players
         if card.side == "enemy"
         and card.role == "JUNGLE"
+        and not card.is_dead
+        and card.kill_involvement_count == 0
         and (intel := card.intel) is not None
-        and intel.four_minute_half is not None
-        and intel.four_minute_games >= rules.habit_min_games
-        and intel.four_minute_count >= rules.habit_min_share * intel.four_minute_games
+        and intel.jungle_start_half is not None
+        and _is_a_starting_habit(intel, rules)
     ]
+
+
+def _is_a_starting_habit(intel: PlayerIntel, rules: CalloutRules) -> bool:
+    """Return whether a jungler starts on one side often enough to say so.
+
+    Args:
+        intel: What their recent games say.
+        rules: The hand-set thresholds.
+
+    Returns:
+        Whether enough of enough games started there.
+    """
+    return (
+        intel.jungle_start_games >= rules.habit_min_games
+        and intel.jungle_start_count >= rules.habit_min_share * intel.jungle_start_games
+    )
 
 
 def _level_soon(card: PlayerCard, game_time_seconds: float, rules: CalloutRules) -> Callout | None:

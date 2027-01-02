@@ -4,7 +4,7 @@ title: Users, moments and use cases
 description: Who LeagueasyMode is for, the moments in a game when they reach for it, and the use cases each feature must serve, with who it refuses and what each use case beats.
 tags: [users, personas, use-cases]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-02T15:15:35Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T18:48:32Z }
 ---
 
 # Users, moments and use cases
@@ -218,9 +218,9 @@ is scored from the post-game timeline, so it has no value until the owner's game
 ### UC-01: Who are they
 
 - **Moments:** M-01, M-08.
-- **Questions:** each player's rank, recent record, games and win rate on this champion, whether
-  it is their main or a one-trick, a streak; where their jungler usually starts and is at 4:00;
-  which lane is ahead in item gold.
+- **Questions:** each player's rank, recent record and games on this champion, who is off-role;
+  where their jungler usually starts and which side they are often on at 3:00; which lane is ahead
+  in gold, an estimate.
 - **Data and where it lives:** the League client's match history and ranked stats (phase 9).
 - **Required latency:** on screen before the camps spawn (0:55).
 - **What a wrong answer costs:** a lane played too safe or too greedy; the player's.
@@ -228,7 +228,7 @@ is scored from the post-game timeline, so it has no value until the owner's game
   minutes; League's scoreboard has no rank or record; an Overwolf app's overview does not run on a
   Mac. Here it is the Tab overview, both teams at the left edge beside League's own scoreboard,
   on Tab only. Off the Rift it is how many of their last games in this mode each player won, and
-  neither ranks nor item gold, which are of the Rift or misled there (the owner, 2027-01-01).
+  neither ranks nor gold, which are of the Rift or misled there (the owner, 2027-01-01).
 - **Refusal behaviors:** an enemy the client has no games for shows nothing, not a guess; never
   a bare "Unranked" after 3:00.
 - **Several turns or chained tools:** no.
@@ -275,33 +275,40 @@ is scored from the post-game timeline, so it has no value until the owner's game
 ### UC-04: Can we take it
 
 - **Moments:** M-03, M-04.
-- **Questions:** when each objective spawns; how long the enemies are down; whether they can
-  contest; off the Rift, how many are alive on each side, now or at your return.
-- **Data and where it lives:** the game's event feed and death timers; estimators 10 and 11.
-- **Required latency:** within a second; the minute-before callout on time.
+- **Questions:** when each objective spawns; whether their jungler is dead at a dragon, and for how
+  long; how many are alive on each side and until when the lead lasts; what of the enemy's base
+  stands open; off the Rift, how many are alive at your return.
+- **Data and where it lives:** the game's event feed and death timers.
+- **Required latency:** within a second.
 - **What a wrong answer costs:** an objective given or a team caught; the team's.
 - **Why this and not the alternative:** the scoreboard has death timers but not spawn times, and
   needs Tab held.
-- **Refusal behaviors:** off the Rift, no Rift timers; one callout per fight, after it, with at
-  least two enemies down, and off the Rift not on screen, where one count says it. That count shows
-  only from a gap of two players: ahead, or at your return while you are dead; never while you are
-  alive and behind (the owner chose the first two mock-ups and not the third, 2027-01-01).
+- **Refusal behaviors:** it names the fact and never what to do with it ("take it" went on
+  2027-01-02); no chance of a contest, which counted on everyone alive helping; off the Rift, no
+  Rift timers. The count shows only from a gap of two players: ahead, on the Rift from 14:00 or
+  while an inhibitor stands open; or, off the Rift, at your return while you are dead; never while
+  you are alive and behind (the owner chose the first two mock-ups and not the third, 2027-01-01).
 - **Several turns or chained tools:** no.
 - **Guarded today by:** `tests/test_objectives.py`, `tests/test_callouts.py`,
-  `tests/test_contests.py`, the strip's browser tests.
-- **Metric:** [DR-04](metrics/DR-04.md), the contest calls against what happened.
+  `tests/test_open_nexus.py`, `tests/test_rift_page.py`, the strip's browser tests.
+- **Metric:** [DR-04](metrics/DR-04.md), the contest calls against what happened, which are hidden
+  until they are right; what shows is the game's own.
 
 ### UC-05: Fight or not
 
 - **Moments:** M-02, M-04.
-- **Questions:** who wins an even fight now; the gold and item lead.
-- **Data and where it lives:** combat stats from Data Dragon and the game's API; estimator 10.
+- **Questions:** which team is ahead in gold, and by how much; armor or magic resist. Who wins an
+  even fight now waits behind "Show experimental estimates": it was worse than a coin flip
+  (2027-01-02).
+- **Data and where it lives:** the game's API and past games' average damage for each champion
+  (`inference/champion_damage.json`); estimators 3 and 10.
 - **Required latency:** within a second.
 - **What a wrong answer costs:** a lost fight; the team's.
 - **Why this and not the alternative:** the scoreboard's items, summed in the head mid-game.
-- **Refusal behaviors:** no fight chance with fewer than two alive on a side.
+- **Refusal behaviors:** neither kind of damage is named below 60%: "half physical, half magic".
 - **Several turns or chained tools:** no.
-- **Guarded today by:** `tests/test_fights.py`, `tests/test_win_chance.py`.
+- **Guarded today by:** `tests/test_their_damage.py`, `tests/test_gold.py`, `tests/test_fights.py`,
+  `tests/test_win_chance.py`.
 - **Metric:** [DR-03](metrics/DR-03.md), the fight calls against the fights that followed.
 
 ### UC-06: The overlay where I want it, at a size I can read
@@ -384,7 +391,12 @@ is scored from the post-game timeline, so it has no value until the owner's game
 - **Spell casts detected by themselves:** the game's local API reports no enemy cast; revisit if
   a recording shows a field that does.
 - **Reading the screen for vision or cooldowns:** the owner rules it out (AP-01).
-- **Enemy camp respawn timers by default:** the plan's caution on Riot's 25.17 change; off.
+- **Enemy camp respawn timers by default:** the plan's caution on Riot's 25.17 change; off. Your own
+  camps' went too on 2027-01-02: no better than chance on recorded games.
+- **Messages that name an action ("take it"):** Riot refuses apps that "dictate player decisions";
+  the facts they were made from stay.
+- **Enemy names, levels and lost turrets at a glance on the Rift:** on League's own screen already
+  (the owner, 2027-01-02: "remove noise add signal").
 - **A warning while alive and outnumbered:** in the 38 recorded games of ARAM: Mayhem they had been
   two behind for three seconds before only 35 of their 402 deaths; offered as a mock-up on 2027-01-01 and not
   chosen.

@@ -597,6 +597,10 @@ body {
   border-bottom: none;
 }
 
+.settings-row[hidden] {
+  display: none;
+}
+
 .settings-row input {
   margin-top: 3px;
   accent-color: var(--series-1);

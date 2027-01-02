@@ -33,8 +33,8 @@ from leagueasymode.game_summary import GameSummary, game_summary
 from leagueasymode.inference.fights import FIGHT_RULES
 from leagueasymode.inference.fitting import logistic
 from leagueasymode.inference.rift_map import RIFT_MAP, MapPoint, RiftMap
+from leagueasymode.inference.their_damage import physical_share_of_the_enemy
 from leagueasymode.inference.win_chance import WIN_CHANCE_RULES, win_chance
-from leagueasymode.inference.you import physical_share_of_the_enemy
 from leagueasymode.jungle_starts import JungleStarts
 from leagueasymode.league_client import GAMEFLOW_SESSION_PATH
 from leagueasymode.patch_data import CHAMPION_SUMMARY_PATH
@@ -223,7 +223,7 @@ def details_with_damage(physical_damage: int, magic_damage: int) -> JsonValue:
 def test_their_damage_mix_is_scored_against_the_damage_they_dealt(
     tmp_path: Path, map_number: int
 ) -> None:
-    # "Their damage 70% physical" says whether to buy armor or magic resist, in ARAM too.
+    # "70% of their damage is physical" says whether to buy armor or magic resist, in ARAM too.
     recording = write_scored_recording(
         tmp_path,
         players_at(are_positions_given=True),
@@ -231,7 +231,9 @@ def test_their_damage_mix_is_scored_against_the_damage_they_dealt(
         map_number=map_number,
     )
     game = read_recorded_game(recording)
-    shown_share = physical_share_of_the_enemy(game.minute_snapshots[-1], fixture_patch_stats())
+    shown_share = physical_share_of_the_enemy(
+        game.minute_snapshots[-1], None, fixture_patch_stats()
+    )
     assert shown_share is not None
     assert shown_share > 0.25
     score = score_damage_mix(game, fixture_patch_stats())
@@ -252,12 +254,17 @@ def test_a_game_whose_details_hold_no_damage_scores_no_damage_mix(tmp_path: Path
         write_scored_recording(tmp_path, players_at(are_positions_given=True))
     )
     assert score_damage_mix(game, fixture_patch_stats()) is None
-    with_damage = read_recorded_game(
+
+
+def test_the_damage_mix_needs_no_patch_stats(tmp_path: Path) -> None:
+    # Until 2027-01 it was worked out from the patch's attack damage. The champions' averages come
+    # with the app.
+    game = read_recorded_game(
         write_scored_recording(
             tmp_path, players_at(are_positions_given=True), details=details_with_damage(1, 1)
         )
     )
-    assert score_damage_mix(with_damage, None) is None
+    assert score_damage_mix(game, None) is not None
 
 
 def test_gold_is_scored_for_every_player_but_you_against_the_timeline(tmp_path: Path) -> None:

@@ -29,6 +29,7 @@ from leagueasymode.inference.fights import FIGHT_RULES, FightRules
 from leagueasymode.inference.fitting import logistic
 from leagueasymode.inference.win_chance import WIN_CHANCE_RULES
 from leagueasymode.lessons import Lesson, LessonsLearned, learn
+from leagueasymode.overlay_state import OverlayPreferences
 from leagueasymode.past_games import PastGame
 from leagueasymode.recording.file_format import RecordingFormatError, RecordingLine
 from leagueasymode.recording.reader import iter_recording_lines
@@ -692,6 +693,8 @@ async def test_the_engine_uses_new_numbers_from_the_next_answer_on() -> None:
             GameApiClient(session, game_url, tls_context=None),
             poll_interval_seconds=0.01,
             load_patch_stats=fixture_stats,
+            # The fight's chance is only there with the experimental estimates on.
+            preferences=OverlayPreferences(show_experimental_estimates=True),
         )
         stop_requested = asyncio.Event()
         engine_task = asyncio.create_task(engine.run(stop_requested))

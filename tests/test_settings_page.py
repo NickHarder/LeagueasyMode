@@ -19,7 +19,7 @@ from leagueasymode.friends import FriendsList, load_friends, save_friends
 from leagueasymode.game_api import GameApiClient
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.overlay_state import MinimapFit, OverlayLayout, OverlayPreferences, WidgetOffset
-from leagueasymode.preferences import load_preferences
+from leagueasymode.preferences import load_preferences, save_preferences
 from leagueasymode.roast.claude_take import ClaudeTakeSettings, load_claude_take_settings
 from local_servers import serve, unused_local_url
 
@@ -55,31 +55,33 @@ async def open_settings(
 async def test_each_switch_starts_as_its_default_and_a_change_is_kept(tmp_path: Path) -> None:
     preferences_path = tmp_path / "preferences.json"
     async with open_settings(preferences_path) as (page, engine):
-        switches = page.locator(".settings-row input")
-        # Fifteen switches: "Click to mark spells", beside the app's shortcuts, "Moments about
-        # friends" (phase 11.6) and "Team calls" (11.9), on by default like the others, then
-        # "Minimap: jungler and roamers only" and "Detailed enemy rows", off unless turned on, and
-        # "Details only while Tab or ⌥ is held", on (the owner asked for details on a key; the
-        # count was 14 before it), and "Show experimental estimates", off (16 since: an
-        # independent review, 2026-11-04, found the win chance and the likely places no better
-        # than chance on the owner's recorded Rift games). 17 since "Records in this mode", which
-        # adds to what ARAM's overview shows and so waits to be turned on, and 18 since "Count the
-        # ultimates learned", which waits too. 17 again since 2027-01-01: the owner chose the
-        # mock-up in which ARAM's overview always shows the mode's records, so that switch went.
-        await expect(switches).to_have_count(17, timeout=5000)
-        # Everything shows; speaking the callouts and clicking to mark wait to be turned on.
-        for index in range(10):
-            await expect(switches.nth(index)).to_be_checked()
-        await expect(page.get_by_label("Speak callouts")).not_to_be_checked()
-        await expect(page.get_by_label("Click to mark spells")).not_to_be_checked()
-        await expect(page.get_by_label("Minimap: jungler and roamers only")).not_to_be_checked()
-        await expect(page.get_by_label("Detailed enemy rows")).not_to_be_checked()
-        await expect(page.get_by_label("Details only while Tab or ⌥ is held")).to_be_checked()
-        await expect(page.get_by_label("Show experimental estimates")).not_to_be_checked()
-        await expect(page.get_by_label("Count the ultimates learned")).not_to_be_checked()
-        await page.get_by_label("Win chance").uncheck()
+        # 11 switches since 2027-01-02, and five more once "Show experimental estimates" is on, for
+        # until then each of those changes nothing. Before it 17 showed: "Suggestions" went with
+        # the callouts that named an action.
+        switches = page.locator(".settings-row:visible input")
+        await expect(switches).to_have_count(11, timeout=5000)
+        for label in (
+            "You panel",
+            "Enemy estimates",
+            "Callouts",
+            "Moments about friends",
+            "Team calls",
+            "Details only while Tab or \u2325 is held",
+        ):
+            await expect(page.get_by_label(label, exact=True)).to_be_checked()
+        # Speaking the callouts, clicking to mark and what the owner has yet to ask for wait to be
+        # turned on.
+        for label in (
+            "Speak callouts",
+            "Click to mark spells",
+            "Detailed enemy rows",
+            "Count the ultimates learned",
+            "Show experimental estimates",
+        ):
+            await expect(page.get_by_label(label, exact=True)).not_to_be_checked()
+        await page.get_by_label("Callouts", exact=True).uncheck()
         await expect(page.locator(".settings-status")).to_have_text("Saved")
-        assert not engine.preferences.show_win_chance
+        assert not engine.preferences.show_callouts
         await page.get_by_label("Speak callouts").check()
         await expect(page.locator(".settings-status")).to_have_text("Saved")
         assert engine.preferences.speak_callouts
@@ -90,15 +92,38 @@ async def test_each_switch_starts_as_its_default_and_a_change_is_kept(tmp_path: 
         if screenshot_directory:
             await page.screenshot(path=str(Path(screenshot_directory) / "settings.png"))
     assert load_preferences(preferences_path) == OverlayPreferences(
-        show_win_chance=False, speak_callouts=True, click_to_mark=True
+        show_callouts=False, speak_callouts=True, click_to_mark=True
     )
+
+
+async def test_each_experimental_estimate_has_a_switch_once_they_are_on(tmp_path: Path) -> None:
+    preferences_path = tmp_path / "preferences.json"
+    save_preferences(preferences_path, OverlayPreferences(show_contests=False))
+    async with open_settings(preferences_path) as (page, engine):
+        experimental = page.get_by_label("Show experimental estimates")
+        contests = page.get_by_label("Objective contests")
+        await expect(experimental).not_to_be_checked(timeout=5000)
+        await expect(contests).to_be_hidden()
+        await experimental.check()
+        for label in ("Win chance", "Fight chance", "Minimap layer"):
+            await expect(page.get_by_label(label, exact=True)).to_be_checked()
+        await expect(contests).to_be_visible()
+        await expect(contests).not_to_be_checked()
+        await expect(page.get_by_label("Minimap: jungler and roamers only")).not_to_be_checked()
+        await page.get_by_label("Win chance").uncheck()
+        await expect(page.locator(".settings-status")).to_have_text("Saved")
+        # Hidden again, each keeps what it was set to.
+        await experimental.uncheck()
+        await expect(contests).to_be_hidden()
+        await expect(page.locator(".settings-status")).to_have_text("Saved")
+        assert engine.preferences == OverlayPreferences(show_contests=False, show_win_chance=False)
 
 
 async def test_the_page_shows_what_was_kept(tmp_path: Path) -> None:
     preferences_path = tmp_path / "preferences.json"
-    preferences_path.write_text(OverlayPreferences(show_minimap=False).model_dump_json())
+    preferences_path.write_text(OverlayPreferences(show_you_panel=False).model_dump_json())
     async with open_settings(preferences_path) as (page, _engine):
-        await expect(page.get_by_label("Minimap layer")).not_to_be_checked(timeout=5000)
+        await expect(page.get_by_label("You panel", exact=True)).not_to_be_checked(timeout=5000)
         await expect(page.get_by_label("Callouts", exact=True)).to_be_checked()
 
 

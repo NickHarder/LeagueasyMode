@@ -13,11 +13,12 @@ import pytest
 from playwright.async_api import Page, Route, expect
 
 from leagueasymode.overlay_state import (
+    GoldEstimate,
     MovableWidget,
     OverlayLayout,
     OverlayPreferences,
+    PlayerCard,
     TeamGold,
-    TeamItemGold,
     WidgetOffset,
 )
 from pushed_states import (
@@ -79,7 +80,7 @@ async def test_with_no_word_from_the_engine_the_page_shows_it_and_recovers(tmp_p
 async def test_the_objective_strip_stays_in_a_1280_window_in_the_busiest_late_game(
     tmp_path: Path, is_held: bool
 ) -> None:
-    # The review of 2026-12-22, W1: Baron up and contested during a numbers window, with two
+    # The review of 2026-12-22, W1: Baron up and contested while two of them were down, with two
     # inhibitors down and turrets lost on both sides, ran the strip 150 points past each edge.
     async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
         await hold_details(page, is_held=is_held)
@@ -89,11 +90,13 @@ async def test_the_objective_strip_stays_in_a_1280_window_in_the_busiest_late_ga
         left, _top, right, _bottom = (await widget_boxes(page))["objective-strip"]
         assert left >= 0
         assert right <= 1280
-        # What asks for an action now stays: the numbers window, Baron up and its contest.
+        # What matters now stays: who is alive, your nexus that stands open, Baron up and, for who
+        # turned it on, its contest.
         kinds = await pills.evaluate_all("pills => pills.map((pill) => pill.dataset.kind)")
-        assert kinds[:2] == ["numbers", "objective"]
+        assert kinds[:3] == ["alive", "nexus", "objective"]
         assert "contest" in kinds
-        await expect(page.locator("#dragon-widget")).to_be_visible()
+        # The Elder Dragon is three minutes away: for the key.
+        await expect(page.locator("#dragon-widget")).to_be_visible(visible=is_held)
 
 
 # How high each enemy's row is and where it ends, read in one go: the strip is drawn again four
@@ -143,14 +146,14 @@ async def test_with_room_for_it_the_enemy_strip_leaves_no_line_out(tmp_path: Pat
         strip = page.locator("#enemy-strip")
         await expect(strip.locator(".enemy-row")).to_have_count(5)
         for line_class, count in (
-            ("item-lead", 4),
+            ("item-lead", 3),
             ("camp-timers", 2),
             ("enemy-intel", 5),
             ("enemy-stats", 5),
             ("enemy-power-level", 5),
             ("enemy-jungle-path", 1),
             ("enemy-location", 5),
-            ("enemy-seen", 3),
+            ("enemy-seen", 1),
             ("enemy-back", 5),
             ("enemy-next-item", 5),
             ("enemy-unspent", 5),
@@ -295,35 +298,36 @@ async def test_a_lead_that_reads_even_is_colored_even(tmp_path: Path) -> None:
     # The review of 2026-12-22, W10: a lead is shown to the nearest 100 gold, but was colored by
     # its sign, so +40 read "even" in your team's color and -40 "even" in the enemy's.
     quiet = quiet_state(600.0)
-    item_gold_by_role = {
+    total_gold_by_role = {
         "TOP": 6230,
         "JUNGLE": 6160,
         "MIDDLE": 6300,
         "BOTTOM": 6100,
         "UTILITY": 6200,
     }
+
+    def gold_of(card: PlayerCard) -> GoldEstimate:
+        return GoldEstimate(
+            source="estimate",
+            total_gold=total_gold_by_role[card.role] if card.side == "ally" else 6200,
+            unspent_gold=300,
+            band_gold=400,
+            unspent_band_gold=300,
+        )
+
     state = quiet.model_copy(
         update={
-            "players": [
-                card.model_copy(update={"item_gold": item_gold_by_role[card.role]})
-                if card.side == "ally"
-                else card
-                for card in quiet.players
-            ],
-            "team_item_gold": TeamItemGold(ally_item_gold=31040, enemy_item_gold=31000),
+            "players": [card.model_copy(update={"gold": gold_of(card)}) for card in quiet.players],
             "team_gold": TeamGold(ally_total_gold=40000, enemy_total_gold=40030, lead_band_gold=0),
         }
     )
     async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
         await hold_details(page, is_held=True)
         await push_state(page, state)
-        item_lead = page.locator("#enemy-strip .item-lead.items")
-        await expect(item_lead.locator(".item-lead-value")).to_have_text("even")
-        await expect(item_lead).to_have_attribute("data-lead", "even")
         gold_lead = page.locator("#enemy-strip .gold-lead")
         await expect(gold_lead.locator(".item-lead-value")).to_have_text("even")
         await expect(gold_lead).to_have_attribute("data-lead", "even")
-        # Each lane in the overview: against 6.2k of item gold, +30 and -40 are even, +100 and
+        # Each lane in the overview: against 6.2k of gold, +30 and -40 are even, +100 and
         # -100 are leads.
         lanes = page.locator("#overview .overview-lane")
         await expect(lanes).to_have_text(["even", "even", "+0.1k", "\u22120.1k", "even"])
@@ -344,32 +348,32 @@ async def test_a_countdown_does_not_run_ahead_while_the_games_clock_stands_still
     # stepped back with the next state.
     async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
         dragon_time = page.locator("#dragon-time")
-        # The dragon is 100.4 seconds away: "1:41".
+        # The dragon is 40.4 seconds away: "0:41".
         await push_state(page, quiet_state(600.0))
-        await expect(dragon_time).to_have_text("1:41")
+        await expect(dragon_time).to_have_text("0:41")
         await page.wait_for_timeout(2500)
-        await expect(dragon_time).to_have_text("1:41")
+        await expect(dragon_time).to_have_text("0:41")
         # The same clock again, as when a setting changes during a pause: still held.
         await push_state(page, quiet_state(600.0, CLICK_TO_MARK))
         await page.wait_for_timeout(1500)
-        await expect(dragon_time).to_have_text("1:41")
+        await expect(dragon_time).to_have_text("0:41")
 
 
 async def test_a_countdown_ticks_between_two_states_of_a_running_game(tmp_path: Path) -> None:
     async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
         dragon_time = page.locator("#dragon-time")
-        # The dragon spawns at 11:39.7, 99.7 seconds after the first state.
+        # The dragon spawns at 10:39.7, 39.7 seconds after the first state.
         dragon = quiet_state(599.3).dragon
         await push_state(page, quiet_state(600.0).model_copy(update={"dragon": dragon}))
-        await expect(dragon_time).to_have_text("1:40")
+        await expect(dragon_time).to_have_text("0:40")
         await page.wait_for_timeout(500)
-        # Half a second on, as the engine sends them: 99.2 seconds away.
+        # Half a second on, as the engine sends them: 39.2 seconds away.
         await push_state(page, quiet_state(600.5).model_copy(update={"dragon": dragon}))
         # No state for a while, a slow answer from the game: the countdown goes on for as long
-        # as the last two states were apart, past 99.0, and no further.
-        await expect(dragon_time).to_have_text("1:39", timeout=2000)
+        # as the last two states were apart, past 39.0, and no further.
+        await expect(dragon_time).to_have_text("0:39", timeout=2000)
         await page.wait_for_timeout(1500)
-        await expect(dragon_time).to_have_text("1:39")
+        await expect(dragon_time).to_have_text("0:39")
 
 
 async def test_after_a_game_with_no_case_the_card_asks_ever_less_often(tmp_path: Path) -> None:
@@ -499,12 +503,12 @@ async def test_a_widget_dropped_at_the_bottom_edge_of_a_large_window_stays_there
     # 1440-point window jumped 92 points up with the next state. The smallest size reaches lowest.
     busiest = worst_case_state(900.0)
     assert busiest.you is not None
-    creep_pace_only = busiest.you.model_copy(
-        update={"defenses": [], "holding_gold_seconds": None, "lane_opponent": None}
+    their_damage_only = busiest.you.model_copy(
+        update={"holding_gold_seconds": None, "lane_opponent": None}
     )
     state = everyday_state().model_copy(
         update={
-            "you": creep_pace_only,
+            "you": their_damage_only,
             "callouts": busiest.callouts[:1],
             "layout": OverlayLayout(scales={widget: 0.6}),
         }

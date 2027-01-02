@@ -4,7 +4,7 @@ title: Architecture
 description: How LeagueasyMode is built, from League's local APIs through the Python engine to the overlay drawn over the game, with its trust boundaries, failure behavior, deviations from the plan, and each capability traced to a use case, an audit finding and a key metric.
 tags: [architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-02T05:13:14Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T18:48:32Z }
 ---
 
 # Architecture
@@ -150,8 +150,8 @@ and run in threads while the next game may start (PERF-06).
 | UC-01 | Loading-screen intel; the Tab overview | Client ranked stats, match history | DQ-06, CMP-03 | exact facts | — |
 | UC-02 | Positions, jungle path, minimap layer | Game API scoreboard and events | ARCH-05, DQ-01 | estimates | DR-02 |
 | UC-03 | Marked cooldowns, R rank | Player's marks, patch cooldowns | CMP-01, ARCH-07 | exact facts | — |
-| UC-04 | Objective timers, contests, numbers window | Event feed, death timers | DQ-07 | estimates | DR-04 |
-| UC-05 | Fights, win chance, item lead | Combat stats, Data Dragon | PERF-02 | estimates | DR-03 |
+| UC-04 | Objective timers, who is alive, an open base | Event feed, death timers | DQ-07 | estimates | DR-04 |
+| UC-05 | Gold lead, their damage, fights | Scoreboard, past games' averages | PERF-02 | estimates | DR-03 |
 | UC-06 | Layout: drag, resize, sliders, opacity, hide, HUD | `layout.json` | ARCH-04 | glance | GR-02 |
 | UC-07 | Problem reports, crash reports | Engine log, status, recordings list | SEC-02, CMP-07 | privacy | GR-01 |
 | UC-08 | Recording, sending, scoring, post-game window | Recordings, timeline | DQ-02, PERF-06, CMP-05 | privacy | DR-01 |

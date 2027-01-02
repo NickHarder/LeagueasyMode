@@ -127,12 +127,7 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
   color: var(--widget-alive);
 }
 
-.pill[data-kind="numbers"] {
-  border-color: var(--widget-advantage);
-  color: var(--widget-advantage);
-}
-
-/* Who is alive, off the Rift (off_rift.ts): the count itself is the largest thing on the overlay.
+/* Who is alive (off_rift.ts, rift.ts): the count itself is the largest thing on the overlay.
    Red and a thicker border for what you come back to, never for a lead's count: green and red for
    the two read as a score. */
 .pill-count {
@@ -158,12 +153,18 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
   color: var(--widget-enemy);
 }
 
-/* What a big lead is worth now (big_lead.ts), in the count's box and set off from it: the enemy's
-   next building, in the color of what is up. */
-.pill-next {
+/* What a big lead is worth now (big_lead.ts, rift.ts), in the count's box and set off from it: the
+   enemy's next building, in the color of what is up. And their dead jungler, in the Dragon's. */
+.pill-next,
+.widget-next {
   padding-left: 9px;
   border-left: 1px solid var(--widget-border);
   color: var(--widget-alive);
+}
+
+.widget-next[hidden],
+.widget-detail[hidden] {
+  display: none;
 }
 
 /* That there is time for it, or that the time is up: filled, as the one thing in the box to read
@@ -271,7 +272,7 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
 
 .enemy-row {
   display: grid;
-  grid-template-columns: 3.5ch 1fr 2ch 4.5ch 4ch;
+  grid-template-columns: 3.5ch 1fr 2ch 4ch;
   gap: 6px;
   align-items: baseline;
 }
@@ -544,7 +545,7 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
 
 .callout[data-kind="missing"],
 .callout[data-kind="jungle_start"],
-.callout[data-kind="jungle_four_minutes"],
+.callout[data-kind="jungle_second_side"],
 .callout[data-kind="one_trick"],
 .callout[data-kind="level_spike"],
 .callout[data-kind="level_soon"] {
@@ -564,11 +565,6 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
   }
 }
 
-.enemy-gold {
-  text-align: right;
-  color: var(--widget-muted);
-}
-
 .item-lead {
   display: flex;
   justify-content: space-between;
@@ -585,11 +581,6 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
 
 .item-lead[data-lead="enemy"] .item-lead-value {
   color: var(--widget-enemy);
-}
-
-.callout[data-kind="suggestion"] {
-  border-color: var(--widget-alive);
-  color: var(--widget-alive);
 }
 
 .callout[data-kind="item_spike"],

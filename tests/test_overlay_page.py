@@ -404,9 +404,11 @@ async def test_the_strip_shows_the_enemy_buff_and_the_fallen_inhibitor(tmp_path:
         await keep_screenshot(page, "objective-strip")
 
 
-async def test_the_strip_shows_each_sides_turrets_down_and_an_inhibitor_opening(
+async def test_two_enemies_down_are_counted_with_the_inhibitor_that_stands_open(
     tmp_path: Path,
 ) -> None:
+    # Until 2027-01-02 the strip said "2 enemies down (0 of yours)", and beside it each side's
+    # turrets down, which the map shows. Now one box counts who is alive and names what stands open.
     turret_kills = (
         (20, 1000.0, "Turret_TChaos_L0_P3_1_0"),
         (21, 1200.0, "Turret_TChaos_L0_P2_1_0"),
@@ -414,22 +416,28 @@ async def test_the_strip_shows_each_sides_turrets_down_and_an_inhibitor_opening(
         # Their bot inhibitor turret falls a few seconds into the replay, opening the inhibitor.
         (23, 1398.0, "Turret_TChaos_L0_P1_1_0"),
     )
+    # Zed is back at 23:40 and Caitlyn at 23:55.
+    respawns = {"Zed": 1420.0, "Caitlyn": 1435.0}
     async with open_overlay(
-        tmp_path, snapshot_count=60, speed=1.0, turret_kills=turret_kills
+        tmp_path,
+        snapshot_count=60,
+        speed=1.0,
+        turret_kills=turret_kills,
+        respawn_at_by_champion=respawns,
     ) as page:
-        enemy_turrets = page.locator(
-            '#objective-pills .pill[data-kind="structures"][data-side="enemy"]'
+        count = page.locator('#objective-pills .pill[data-kind="alive"]')
+        await expect(count).to_have_text(
+            re.compile(r"^Alive\s*5 v 3\s*even in 0:[1-3]\d\s*bot inhib open$"), timeout=8000
         )
-        await expect(enemy_turrets).to_have_text(
-            re.compile(r"^Enemy turrets\s*bot 3, inhib open$"), timeout=8000
-        )
-        ally_turrets = page.locator(
-            '#objective-pills .pill[data-kind="structures"][data-side="ally"]'
-        )
-        await expect(ally_turrets).to_have_text(re.compile(r"^Your turrets\s*mid 1$"))
-        callout = page.locator('#callouts .callout[data-kind="inhibitor_open"]')
-        await expect(callout).to_have_text("Enemy bot inhibitor is open")
-        await keep_screenshot(page, "structures")
+        rows = page.locator("#enemy-strip .enemy-row")
+        await expect(rows).to_have_count(5)
+        zed_row = rows.filter(has_text="Zed")
+        await expect(zed_row).to_have_attribute("data-dead", "true")
+        await expect(zed_row.locator(".enemy-respawn")).to_have_text(re.compile(r"^0:[12]\d$"))
+        await expect(rows.filter(has_text="Lux")).to_have_attribute("data-dead", "false")
+        # No callout says it a second time.
+        await expect(page.locator("#callouts .callout")).to_have_count(0)
+        await keep_screenshot(page, "alive-and-inhibitor-open")
 
 
 async def test_an_epic_monster_that_is_up_shows_in_the_strip(tmp_path: Path) -> None:
@@ -444,34 +452,16 @@ async def test_an_epic_monster_that_is_up_shows_in_the_strip(tmp_path: Path) -> 
 async def test_a_monster_that_is_up_shows_how_long_it_takes_and_whether_they_contest(
     tmp_path: Path,
 ) -> None:
-    async with open_overlay(tmp_path, snapshot_count=60, speed=1.0, is_baron_taken=False) as page:
+    # With the experimental estimates on: the time came out far under any Baron yet timed.
+    async with open_overlay(
+        tmp_path, snapshot_count=60, speed=1.0, is_baron_taken=False, preferences=EXPERIMENTAL
+    ) as page:
         # Baron is up at 23:15: how long your five take on him, and the chance they come.
         contest = page.locator('#objective-pills .pill[data-kind="contest"]')
         await expect(contest).to_have_text(
             re.compile(r"^Baron ~\d+:\d\d with 5\s*contest ~\d+%( \(\w+\))?$"), timeout=5000
         )
         await keep_screenshot(page, "objective-contest")
-
-
-async def test_two_enemies_down_open_a_numbers_window_and_show_in_the_enemy_strip(
-    tmp_path: Path,
-) -> None:
-    # Zed is back at 23:40 and Caitlyn at 23:55; from 23:15, two enemies are down for 25s.
-    respawns = {"Zed": 1420.0, "Caitlyn": 1435.0}
-    async with open_overlay(
-        tmp_path, snapshot_count=60, speed=1.0, respawn_at_by_champion=respawns
-    ) as page:
-        numbers = page.locator('#objective-pills .pill[data-kind="numbers"]')
-        await expect(numbers).to_have_text(
-            re.compile(r"^2 enemies down \(0 of yours\)\s*0:[12]\d$"), timeout=5000
-        )
-        rows = page.locator("#enemy-strip .enemy-row")
-        await expect(rows).to_have_count(5)
-        zed_row = rows.filter(has_text="Zed")
-        await expect(zed_row).to_have_attribute("data-dead", "true")
-        await expect(zed_row.locator(".enemy-respawn")).to_have_text(re.compile(r"^0:[12]\d$"))
-        await expect(rows.filter(has_text="Lux")).to_have_attribute("data-dead", "false")
-        await keep_screenshot(page, "numbers-and-enemies")
 
 
 async def test_an_enemy_reaching_level_six_is_on_their_row_not_a_pop_up(tmp_path: Path) -> None:
@@ -548,7 +538,8 @@ async def test_an_enemy_who_buys_alive_has_gone_back(tmp_path: Path) -> None:
         snapshot_count=60,
         speed=1.0,
         zed_buys_at_seconds=1405.0,
-        preferences=OverlayPreferences(detailed_enemy_rows=True),
+        # With the experimental estimates on, as since 2027-01-02: the way back is a guess.
+        preferences=OverlayPreferences(detailed_enemy_rows=True, show_experimental_estimates=True),
     ) as page:
         zed_back = page.locator("#enemy-strip .enemy-row", has_text="Zed").locator(".enemy-back")
         # Zed buys a Long Sword at 23:25 alive: back in mid 5 seconds of shopping and 7,500 units
@@ -720,23 +711,19 @@ async def test_each_enemys_row_shows_their_ultimates_rank(tmp_path: Path) -> Non
         await keep_screenshot(page, "ultimate-ranks")
 
 
-async def test_the_enemy_strip_shows_item_gold_and_the_lead(tmp_path: Path) -> None:
+async def test_the_enemy_strip_has_one_gold_lead_and_the_roles(tmp_path: Path) -> None:
+    # Until 2027-01-02 "Item gold" stood beside "Gold" and the two disagreed; in recorded games
+    # what the items are worth named the team in front 73 minutes in 100, and the estimate 94.
     async with open_overlay(tmp_path, snapshot_count=60, speed=1.0) as page:
-        lead = page.locator("#enemy-strip .item-lead.items")
-        # Your Jinx holds two Long Swords (700), their Caitlyn an Infinity Edge (3400).
-        await expect(lead).to_have_text(
-            re.compile(rf"^Item gold\s*{MINUS_SIGN}2\.7k$"), timeout=5000
+        leads = page.locator("#enemy-strip .item-lead")
+        await expect(leads).to_have_text(
+            [re.compile(rf"^Gold\s*{MINUS_SIGN}5\.[45]k \u00b11\.6k$")], timeout=5000
         )
-        await expect(lead).to_have_attribute("data-lead", "enemy")
-        caitlyn_gold = page.locator("#enemy-strip .enemy-row", has_text="Caitlyn").locator(
-            ".enemy-gold"
-        )
-        await expect(caitlyn_gold).to_have_text("3.4k")
         # In role order, with the roles the game gave.
         await expect(page.locator("#enemy-strip .enemy-role")).to_have_text(
             ["TOP", "JGL", "MID", "BOT", "SUP"]
         )
-        await keep_screenshot(page, "item-gold")
+        await keep_screenshot(page, "gold-lead")
 
 
 async def test_the_enemy_strip_shows_each_enemys_health_armor_and_magic_resist(
@@ -810,38 +797,50 @@ async def test_the_enemy_strip_shows_the_win_chance_and_what_moves_it(tmp_path: 
 async def test_by_default_no_estimate_that_has_not_beaten_chance_shows(tmp_path: Path) -> None:
     # An independent review, 2026-11-04: on the owner's recorded Rift games the win chance did no
     # better than a coin flip, the likely place was right 25% to 38% of the time and the jungle
-    # path some 4,500 units off. Without "Show experimental estimates", none of them shows; the
-    # fight chance, which stays, shows the page has drawn the strip.
-    async with open_overlay(tmp_path, snapshot_count=60, speed=1.0) as page:
-        await expect(page.locator("#enemy-strip .fight-chance")).to_be_visible(timeout=5000)
-        await expect(page.locator("#enemy-strip .win-chance")).to_have_count(0)
-        await expect(page.locator("#minimap circle[data-champion]")).to_have_count(0)
-        await expect(page.locator("#enemy-strip")).not_to_contain_text("likely ")
-        await expect(page.locator("#enemy-strip")).not_to_contain_text("path ")
+    # path some 4,500 units off. Since 2027-01-02 the fight's chance, the camps and the contests
+    # are among them, each measured no better. Without "Show experimental estimates", none of them
+    # shows; the gold lead, which stays, shows the page has drawn the strip.
+    async with open_overlay(
+        tmp_path,
+        snapshot_count=80,
+        speed=8.0,
+        is_baron_taken=False,
+        vi_farms_at_seconds=(1400.0, 1410.0),
+    ) as page:
+        strip = page.locator("#enemy-strip")
+        await expect(strip.locator(".gold-lead")).to_be_visible(timeout=5000)
+        # As long as two camps take to be read, at 8x.
+        await page.wait_for_timeout(3000)
+        await expect(strip.locator(".gold-lead")).to_be_visible()
+        await expect(strip.locator(":is(.win-chance, .fight-chance, .camp-timers)")).to_have_count(
+            0
+        )
+        await expect(page.locator('#objective-pills .pill[data-kind="contest"]')).to_have_count(0)
+        await expect(page.locator("#minimap svg *")).to_have_count(0)
+        await expect(strip).not_to_contain_text("likely ")
+        await expect(strip).not_to_contain_text("path ")
 
 
 async def test_the_enemy_strip_shows_an_even_fights_chance(tmp_path: Path) -> None:
-    async with open_overlay(tmp_path, snapshot_count=60, speed=1.0) as page:
-        # Everyone is alive at 23:15; the stand-in patch rates their damage mostly physical.
+    # With the experimental estimates on: as it showed, it scored worse than a coin flip.
+    async with open_overlay(
+        tmp_path, snapshot_count=60, speed=1.0, preferences=EXPERIMENTAL
+    ) as page:
+        # Everyone is alive at 23:15.
         fight = page.locator("#enemy-strip .fight-chance")
-        await expect(fight).to_have_text(
-            re.compile(r"^Fight now\s*~\d+% \u00b7 their damage \d+% physical$"), timeout=5000
-        )
+        await expect(fight).to_have_text(re.compile(r"^Fight now\s*~\d+%$"), timeout=5000)
         await keep_screenshot(page, "fight-chance")
 
 
-async def test_the_you_panel_shows_what_to_build_and_your_pace(tmp_path: Path) -> None:
+async def test_the_you_panel_shows_what_their_damage_is(tmp_path: Path) -> None:
+    # In one line, in the words Mayhem has. What a hundred gold of armor buys and the creep score a
+    # minute went on 2027-01-02.
     async with open_overlay(tmp_path, snapshot_count=60, speed=1.0) as page:
-        panel = page.locator("#you-panel")
-        await expect(panel.locator(".you-defenses")).to_have_text(
-            re.compile(
-                r"^(Armor|MR|HP) \d+\.\d\u00d7 (Armor|MR|HP) \u00b7 their damage \d+% physical$"
-            ),
-            timeout=5000,
+        # Darius, Vi, Zed and Caitlyn deal physical damage, and Lux magic. Your Ahri holds 500
+        # gold, under the 1,300 that counts as holding.
+        await expect(page.locator("#you-panel div")).to_have_text(
+            [re.compile(r"^\d\d% of their damage is physical$")], timeout=5000
         )
-        await expect(panel.locator(".you-pace")).to_have_text(re.compile(r"^CS \d+\.\d/min"))
-        # Your Ahri holds 500 gold, under the 1,300 that counts as holding.
-        await expect(panel.locator(".you-holding")).to_have_count(0)
         await keep_screenshot(page, "you-panel")
 
 
@@ -868,12 +867,15 @@ async def test_what_the_player_turned_off_does_not_show(tmp_path: Path) -> None:
     async with open_overlay(
         tmp_path, snapshot_count=60, speed=1.0, preferences=preferences
     ) as page:
-        # The fight chance still shows, and with it the strip's headers, but not the win chance.
-        await expect(page.locator("#enemy-strip .fight-chance")).to_be_visible(timeout=5000)
+        # The gold lead still shows, and with it the strip's headers, but not the win chance.
+        await expect(page.locator("#enemy-strip .gold-lead")).to_be_visible(timeout=5000)
         await expect(page.locator("#enemy-strip .win-chance")).to_have_count(0)
         await expect(page.locator("#you-panel")).to_be_hidden()
         caitlyn = page.locator("#enemy-strip .enemy-row", has_text="Caitlyn")
         await expect(caitlyn.locator(".enemy-unspent")).to_have_count(0)
+        # The overview's gold is an estimate of each player too.
+        await expect(page.locator("#overview .overview-gold")).to_have_text([""] * 10)
+        await expect(page.locator("#overview .overview-lane")).to_have_text([""] * 5)
         # Exact facts stay: her health, armor and magic resist.
         await expect(caitlyn.locator(".enemy-stats")).to_be_visible()
 
@@ -915,11 +917,10 @@ async def test_the_enemy_strip_shows_each_enemys_rank_and_record(tmp_path: Path)
         )
         await expect(caitlyn_intel).to_have_text("G1")
         # Vi won her four recent games, all in the jungle, three of them started at red buff,
-        # which is the top half of the map for her team this game; at 4:00 three found her on
-        # her blue buff's half, the bottom one this game.
+        # which is the top half of the map for her team this game.
         vi_intel = page.locator("#enemy-strip .enemy-row", has_text="Vi").locator(".enemy-intel")
         await expect(vi_intel).to_have_text(
-            f"G1 · 4{EN_DASH}0 W4 · 4 on champ (main) · starts red (top) 3/4 · 4:00 bot 3/4"
+            f"G1 · 4{EN_DASH}0 W4 · 4 on champ (main) · starts red (top) 3/4"
         )
         await keep_screenshot(page, "player-intel")
 
@@ -1016,46 +1017,29 @@ async def test_without_the_setting_there_are_no_buttons_to_click(tmp_path: Path)
         assert await page.evaluate("window.reportedClickRegions.at(-1)") == []
 
 
-async def test_a_marked_flash_brings_a_suggestion(tmp_path: Path) -> None:
-    async with open_overlay(tmp_path, snapshot_count=60, speed=1.0) as page:
-        for _ in range(50):
-            mark_response = await page.request.post(
-                page.url + "marks",
-                data={"enemy_slot": 3, "spell": "flash"},
-                headers={"X-LeagueasyMode-Request": "mark"},
-            )
-            if mark_response.status == 200:
-                break
-            await asyncio.sleep(0.1)
-        suggestion = page.locator('#callouts .callout[data-kind="suggestion"]')
-        await expect(suggestion).to_have_text(
-            re.compile(r"^Zed has no Flash for (4:5\d|5:00): punish it$"), timeout=5000
-        )
-        await keep_screenshot(page, "suggestion")
-
-
-async def test_at_a_glance_each_enemy_is_one_short_line_and_details_wait_for_the_key(
+async def test_at_a_glance_only_what_matters_now_shows_and_the_rest_waits_for_the_key(
     tmp_path: Path,
 ) -> None:
     # The owner, 2026-10-29: "thers still too much visual clutter and it messes with my mouse.
-    # maybe extra details onyl show if i hit tab or somethign".
+    # maybe extra details onyl show if i hit tab or somethign". Until 2027-01-02 ("remove noise
+    # add signal") a line an enemy and the next dragon's time showed at a glance too.
     async with open_overlay(tmp_path, snapshot_count=60, speed=1.0, hold_details=False) as page:
-        rows = page.locator("#enemy-strip .enemy-row")
-        await expect(rows).to_have_count(5, timeout=5000)
-        # Role, name, R, level, a respawn and the marked cooldowns: no gold, no second line, no
-        # win chance or gold leads, no You panel.
-        await expect(page.locator("#enemy-strip .enemy-gold")).to_have_text([""] * 5)
-        await expect(page.locator("#enemy-strip .enemy-next-item")).to_have_count(0)
-        await expect(page.locator("#enemy-strip .item-lead")).to_have_count(0)
+        # At 23:15: how long their Baron buff lasts and when their inhibitor is back. The next
+        # dragon is five minutes away.
+        await expect(page.locator("#objective-pills .pill")).to_have_count(2, timeout=5000)
+        await expect(page.locator("#dragon-widget")).to_be_hidden()
+        await expect(page.locator("#enemy-strip")).to_be_hidden()
         await expect(page.locator("#you-panel")).to_be_hidden()
-        await expect(page.locator("#objective-pills .pill").first).to_be_visible()
+        await expect(page.locator("#callouts .callout")).to_have_count(0)
         await keep_screenshot(page, "at-a-glance")
         await hold_the_details_key(page, is_held=True)
+        await expect(page.locator("#dragon-widget")).to_be_visible()
+        await expect(page.locator("#enemy-strip .enemy-row")).to_have_count(5)
         await expect(page.locator("#enemy-strip .item-lead").first).to_be_visible()
         await expect(page.locator("#you-panel")).to_be_visible()
         await keep_screenshot(page, "details-held")
         await hold_the_details_key(page, is_held=False)
-        await expect(page.locator("#enemy-strip .item-lead")).to_have_count(0)
+        await expect(page.locator("#enemy-strip")).to_be_hidden()
         await expect(page.locator("#you-panel")).to_be_hidden()
 
 
@@ -1113,7 +1097,7 @@ async def test_while_you_are_dead_the_details_still_wait_for_the_key(tmp_path: P
         respawn_at_by_champion={"Ahri": 1430.0},
         hold_details=False,
     ) as page:
-        await expect(page.locator("#enemy-strip .enemy-row")).to_have_count(5, timeout=5000)
+        await expect(page.locator("#objective-pills .pill")).to_have_count(2, timeout=5000)
         await page.wait_for_timeout(1000)
         await expect(page.locator("#enemy-strip .item-lead")).to_have_count(0)
         await expect(page.locator("#overview")).to_be_hidden()
@@ -1131,7 +1115,7 @@ async def test_the_spell_buttons_show_only_while_the_key_is_held(tmp_path: Path)
         preferences=OverlayPreferences(click_to_mark=True),
         hold_details=False,
     ) as page:
-        await expect(page.locator("#enemy-strip .enemy-row")).to_have_count(5, timeout=5000)
+        await expect(page.locator("#objective-pills .pill")).to_have_count(2, timeout=5000)
         await expect(page.locator(".mark-button")).to_have_count(0)
         await hold_the_details_key(page, is_held=True)
         await expect(page.locator(".mark-button").first).to_be_visible()
@@ -1151,11 +1135,12 @@ async def test_with_details_always_shown_nothing_waits_for_the_key(tmp_path: Pat
 
 async def test_holding_tab_shows_both_teams_overview(tmp_path: Path) -> None:
     # The owner, 2026-10-29, with Mobalytics' "Player Overview" in mind: "When tabbed we can show
-    # the detailed stats". Each team a column, a row a player: rank, record, their champion games
-    # and win rate, and tags; each lane's item-gold lead between them.
+    # the detailed stats". Each team a column, a row a player: rank, record, their games on the
+    # champion and gold; each lane's gold lead between them. Their win rate in three games on a
+    # champion, "Main" and "Won 3" went on 2027-01-02, and the gold is what they earned.
     async with open_overlay(tmp_path, snapshot_count=60, speed=1.0, hold_details=False) as page:
         overview = page.locator("#overview")
-        await expect(page.locator("#enemy-strip .enemy-row")).to_have_count(5, timeout=5000)
+        await expect(page.locator("#objective-pills .pill")).to_have_count(2, timeout=5000)
         await expect(overview).to_be_hidden()
         await hold_the_details_key(page, is_held=True)
         await expect(overview).to_be_visible()
@@ -1163,8 +1148,9 @@ async def test_holding_tab_shows_both_teams_overview(tmp_path: Path) -> None:
         zed = overview.locator('.overview-row[data-champion="Zed"]')
         await expect(zed.locator(".overview-rank")).to_have_text("P4", timeout=5000)
         await expect(zed.locator(".overview-record")).to_have_text(f"3{EN_DASH}2")
-        await expect(zed.locator(".overview-champion-record")).to_have_text("3 games 100%")
-        await expect(zed.locator(".overview-tag")).to_have_text(["Main", "Won 3"])
+        await expect(zed.locator(".overview-champion-record")).to_have_text("3 games on champ")
+        await expect(zed.locator(".overview-tag")).to_have_count(0)
+        await expect(zed.locator(".overview-gold")).to_have_text(re.compile(r"^\d\.\dk$"))
         await expect(overview.locator(".overview-lane")).to_have_count(5)
         await keep_screenshot(page, "overview")
         await hold_the_details_key(page, is_held=False)
@@ -1176,7 +1162,7 @@ async def test_the_overview_keeps_clear_of_leagues_scoreboard_in_the_middle(tmp_
     # info", nor the augments or the shop, all in the middle of the screen. The overview stands
     # at the left edge, clear of the ally portraits, with its teams one above the other.
     async with open_overlay(tmp_path, snapshot_count=60, speed=1.0, hold_details=False) as page:
-        await expect(page.locator("#enemy-strip .enemy-row")).to_have_count(5, timeout=5000)
+        await expect(page.locator("#objective-pills .pill")).to_have_count(2, timeout=5000)
         await hold_the_details_key(page, is_held=True)
         overview = page.locator("#overview")
         await expect(overview).to_be_visible()

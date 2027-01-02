@@ -16,7 +16,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
-from leagueasymode.jungle_starts import four_minute_half, start_half
+from leagueasymode.jungle_starts import start_half
 from leagueasymode.overlay_state import PlayerIntel, QueueRecord
 from leagueasymode.player_intel import PlayerRecord, queues_of_the_same_mode
 
@@ -76,11 +76,6 @@ def player_intel(
         if is_on_the_rift and (not game_position or game.position == game_position)
     ]
     jungle_start_side = jungle_starts.usual_side if jungle_starts else None
-    four_minute_sides = record.four_minute_sides if is_on_the_rift else None
-    usual_four_minute_side = four_minute_sides.usual_side if four_minute_sides else None
-    usual_four_minute_half = (
-        four_minute_half(usual_four_minute_side, team) if usual_four_minute_side else None
-    )
     return PlayerIntel(
         ranked=record.ranked,
         recent_game_count=len(games),
@@ -96,9 +91,6 @@ def player_intel(
         jungle_start_half=start_half(jungle_start_side, team) if jungle_start_side else None,
         jungle_start_count=jungle_starts.usual_count if jungle_starts else 0,
         jungle_start_games=jungle_starts.game_count if jungle_starts else 0,
-        four_minute_half=usual_four_minute_half,
-        four_minute_count=four_minute_sides.usual_count if four_minute_sides else 0,
-        four_minute_games=four_minute_sides.game_count if four_minute_sides else 0,
         champion_pool_size=len({game.champion_id for game in games}),
         is_main_champion=_is_main_champion(
             [game.champion_id for game in games], champion_id, rules

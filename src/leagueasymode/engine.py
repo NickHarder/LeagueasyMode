@@ -39,6 +39,7 @@ from leagueasymode.inference.objectives import (
     inhibitor_timers,
     objective_timers,
 )
+from leagueasymode.inference.open_nexus import open_nexuses
 from leagueasymode.inference.players import (
     numbers_window,
     player_cards,
@@ -253,6 +254,7 @@ def compute_overlay_state(
         buffs=buffs,
         inhibitors=inhibitors,
         structures=lane_structures(snapshot) if on_the_rift else [],
+        open_nexuses=open_nexuses(snapshot),
         howling_abyss_bases=howling_abyss_bases(snapshot, feed_as_sent),
         players=cards,
         numbers_window=numbers_window(snapshot),
@@ -299,7 +301,6 @@ def compute_overlay_state(
                 holding_gold_seconds=you_tracker.update(snapshot),
                 item_catalog=item_catalog,
                 patch_stats=patch_stats,
-                player_records=records_of_known_players,
                 cards=cards,
                 rules=tuning.you,
             )
@@ -312,14 +313,16 @@ def compute_overlay_state(
 def without_unproven_estimates(state: OverlayState) -> OverlayState:
     """Return the state without the estimates not yet shown to beat chance on real games.
 
-    An independent review, 2026-11-04, scored the owner's recorded Rift games: the win chance
+    Two reviews scored them on recorded games. 2026-11-04, the owner's Rift games: the win chance
     no better than a coin flip (Brier 0.404 and 0.249, a coin flip 0.250), the likeliest region
-    right 25% to 38% of the time, the jungle path some 4,500 units off. So the win chance, each
-    player's likely place (and whether they roam, read from it) and the jungle paths are left
-    out, until each beats its baseline on 20 or more Rift games (`leagueasymode thresholds`).
-    The control wards go with the likely places: each is put where its owner likely was when
-    their count dropped. What is read from the game or has held on real games stays: timers,
-    structures, items, item gold, the fight, the players' records.
+    right 25% to 38% of the time, the jungle path some 4,500 units off. 2027-01, 41 games: the
+    chance of a fight between everyone alive 0.293 over 656 ARAM: Mayhem fights and 0.257 on the
+    Rift, both worse than a coin flip; the time to kill a dragon a fraction of the fastest seen;
+    the camps' respawns no better than chance, and with them the trips to base read from
+    purchases, whose way back is a guess. So none of those is shown, until it beats its baseline
+    on 20 or more games (`leagueasymode thresholds`). The control wards go with the likely places:
+    each is put where its owner likely was when their count dropped. What is read from the game or
+    has held on real games stays: timers, structures, the gold, the damage's kind, the records.
 
     Args:
         state: The overlay's state, every estimate in it.
@@ -330,10 +333,13 @@ def without_unproven_estimates(state: OverlayState) -> OverlayState:
     return state.model_copy(
         update={
             "win_chance": None,
+            "fight": None,
+            "contests": [],
             "jungle_paths": [],
+            "camp_timers": [],
             "control_wards": [],
             "players": [
-                card.model_copy(update={"location": None, "is_roaming": False})
+                card.model_copy(update={"location": None, "is_roaming": False, "last_back": None})
                 for card in state.players
             ],
         }
@@ -554,9 +560,7 @@ class OverlayEngine:
         self._current_state = NOT_RUNNING.model_copy(
             update={"preferences": self._preferences, "layout": self._layout}
         )
-        self._callouts: Final = CalloutTracker(
-            rules=tuning.callouts, suggestion_rules=tuning.suggestions
-        )
+        self._callouts: Final = CalloutTracker(rules=tuning.callouts)
         self._moments: Final = MomentTracker(rules=tuning.roast.moments)
         self._team_calls: Final = TeamCallTracker(rules=tuning.roast.team_calls)
         self._subscribers: Final[set[asyncio.Queue[OverlayState]]] = set()

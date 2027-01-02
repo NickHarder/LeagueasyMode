@@ -67,6 +67,16 @@ export interface HowlingAbyssBase {
 }
 
 /**
+ * A nexus on the Rift that can be hit now: both its turrets and at least one of its side's
+ * inhibitors are down. Exact.
+ */
+export interface OpenNexus {
+  readonly side: Side;
+  /** When it is out of reach again: its first turret back, or the last inhibitor if sooner. */
+  readonly closes_at_game_time_seconds: number;
+}
+
+/**
  * A player's combat stats: exact for the player on this machine, from the game; for the others an
  * estimate from the champion's base stats, level and items, without runes, passives or buffs.
  */
@@ -107,10 +117,6 @@ export interface PlayerIntel {
   /** How many of their recent jungle games read started there, of how many. */
   readonly jungle_start_count: number;
   readonly jungle_start_games: number;
-  /** Where a likely jungler usually is at 4:00, after their first clear, of how many games. */
-  readonly four_minute_half: "top" | "mid" | "bot" | null;
-  readonly four_minute_count: number;
-  readonly four_minute_games: number;
   /** How many champions their recent games were on, and whether this one is their main or all. */
   readonly champion_pool_size: number;
   readonly is_main_champion: boolean;
@@ -233,6 +239,8 @@ export interface PlayerCard {
   readonly role_confidence: "given" | "likely" | "guess" | "unknown";
   readonly level: number;
   readonly is_dead: boolean;
+  /** The champion kills they were in this game: as the killer, a helper or the victim. */
+  readonly kill_involvement_count: number;
   /** Set from the kill on, so also while Karthus, Sion or Kog'Maw acts on and `is_dead` is false. */
   readonly respawns_at_game_time_seconds: number | null;
   readonly item_gold: number | null;
@@ -295,10 +303,9 @@ export type CalloutKind =
   | "went_back"
   | "missing"
   | "jungle_start"
-  | "jungle_four_minutes"
+  | "jungle_second_side"
   | "one_trick"
   | "inhibitor_open"
-  | "suggestion"
   | "moment"
   | "team_call";
 
@@ -367,12 +374,6 @@ export interface ObjectiveContest {
   readonly likeliest_chance: number;
 }
 
-/** What a hundred gold of one defensive stat buys the player now, against the enemy's damage. */
-export interface DefenseValue {
-  readonly stat: "armor" | "magic_resist" | "health";
-  readonly effective_health_per_hundred_gold: number;
-}
-
 /** The enemy in the player's role, and their usual creep score and gold at 10:00 in it. */
 export interface LaneOpponent {
   readonly champion_name: string;
@@ -381,14 +382,13 @@ export interface LaneOpponent {
   readonly ten_minute_games: number;
 }
 
-/** Facts about the player's build and pace, from their own exact numbers. */
+/** Facts about the player's game: the enemy's damage, their own gold and their pace. */
 export interface YouPanel {
-  readonly defenses: readonly DefenseValue[];
+  /** The share of the enemy's damage that is physical, the rest magic; null while not known. */
   readonly enemy_physical_share: number | null;
   readonly unspent_gold: number;
   readonly holding_gold_seconds: number | null;
   readonly creep_score_per_minute: number | null;
-  readonly usual_creep_score_per_minute: number | null;
   /** Before 10:00, the player's lane opponent; null when not known. */
   readonly lane_opponent: LaneOpponent | null;
 }
@@ -414,7 +414,6 @@ export interface OverlayPreferences {
   readonly show_minimap: boolean;
   readonly show_enemy_estimates: boolean;
   readonly show_callouts: boolean;
-  readonly show_suggestions: boolean;
   readonly show_moments: boolean;
   readonly show_team_calls: boolean;
   readonly speak_callouts: boolean;
@@ -428,23 +427,22 @@ export interface OverlayPreferences {
 
 /** The preferences' names, in the settings page's order. */
 export const PREFERENCE_NAMES = [
-  "show_win_chance",
-  "show_fight_chance",
-  "show_contests",
   "show_you_panel",
-  "show_minimap",
   "show_enemy_estimates",
   "show_callouts",
-  "show_suggestions",
   "show_moments",
   "show_team_calls",
   "speak_callouts",
   "click_to_mark",
-  "minimap_roamers_only",
   "detailed_enemy_rows",
   "details_on_hold",
-  "show_experimental_estimates",
   "show_ultimate_count",
+  "show_experimental_estimates",
+  "show_win_chance",
+  "show_fight_chance",
+  "show_contests",
+  "show_minimap",
+  "minimap_roamers_only",
 ] as const satisfies readonly (keyof OverlayPreferences)[];
 
 /** The widgets the player can move; the minimap layer stays over League's minimap. */
@@ -497,6 +495,8 @@ export interface OverlayState {
   readonly buffs: readonly BuffTimer[];
   readonly inhibitors: readonly InhibitorTimer[];
   readonly structures: readonly LaneStructures[];
+  /** On the standard Rift, each nexus that can be hit now. */
+  readonly open_nexuses: readonly OpenNexus[];
   readonly howling_abyss_bases: readonly HowlingAbyssBase[];
   readonly players: readonly PlayerCard[];
   readonly numbers_window: NumbersWindow | null;
@@ -542,16 +542,14 @@ const CALLOUT_KINDS: ReadonlySet<string> = new Set([
   "went_back",
   "missing",
   "jungle_start",
-  "jungle_four_minutes",
+  "jungle_second_side",
   "one_trick",
   "inhibitor_open",
-  "suggestion",
   "moment",
   "team_call",
 ]);
 const START_SIDES: ReadonlySet<string> = new Set(["blue", "red"]);
 const MAP_HALVES: ReadonlySet<string> = new Set(["top", "bot"]);
-const FOUR_MINUTE_HALVES: ReadonlySet<string> = new Set(["top", "mid", "bot"]);
 const MARKED_SPELLS: ReadonlySet<string> = new Set(["flash", "summoner", "ultimate"]);
 
 /** Return whether a value is a plain object, so that its fields can be read. */
@@ -638,6 +636,14 @@ function isLaneStructures(value: unknown): value is LaneStructures {
   );
 }
 
+function isOpenNexus(value: unknown): value is OpenNexus {
+  return (
+    isRecord(value) &&
+    isOneOf(value["side"], SIDES) &&
+    typeof value["closes_at_game_time_seconds"] === "number"
+  );
+}
+
 function isHowlingAbyssBase(value: unknown): value is HowlingAbyssBase {
   return (
     isRecord(value) &&
@@ -698,9 +704,6 @@ export function isPlayerIntel(value: unknown): value is PlayerIntel {
     (value["jungle_start_half"] === null || isOneOf(value["jungle_start_half"], MAP_HALVES)) &&
     typeof value["jungle_start_count"] === "number" &&
     typeof value["jungle_start_games"] === "number" &&
-    (value["four_minute_half"] === null || isOneOf(value["four_minute_half"], FOUR_MINUTE_HALVES)) &&
-    typeof value["four_minute_count"] === "number" &&
-    typeof value["four_minute_games"] === "number" &&
     typeof value["champion_pool_size"] === "number" &&
     typeof value["is_main_champion"] === "boolean" &&
     typeof value["is_one_trick"] === "boolean" &&
@@ -828,6 +831,7 @@ export function isPlayerCard(value: unknown): value is PlayerCard {
     isOneOf(value["role_confidence"], ROLE_CONFIDENCES) &&
     typeof value["level"] === "number" &&
     typeof value["is_dead"] === "boolean" &&
+    typeof value["kill_involvement_count"] === "number" &&
     isNumberOrNull(value["respawns_at_game_time_seconds"]) &&
     isNumberOrNull(value["item_gold"]) &&
     isArrayOf(value["finished_item_names"], (name: unknown): name is string => typeof name === "string") &&
@@ -989,27 +993,15 @@ export function isObjectiveContest(value: unknown): value is ObjectiveContest {
   );
 }
 
-const DEFENSIVE_STATS: ReadonlySet<string> = new Set(["armor", "magic_resist", "health"]);
-
-/** Return whether a value is one defensive stat's value as the engine sends it. */
-export function isDefenseValue(value: unknown): value is DefenseValue {
-  return (
-    isRecord(value) &&
-    isOneOf(value["stat"], DEFENSIVE_STATS) &&
-    typeof value["effective_health_per_hundred_gold"] === "number"
-  );
-}
 
 /** Return whether a value is the You panel as the engine sends it. */
 export function isYouPanel(value: unknown): value is YouPanel {
   return (
     isRecord(value) &&
-    isArrayOf(value["defenses"], isDefenseValue) &&
     isNumberOrNull(value["enemy_physical_share"]) &&
     typeof value["unspent_gold"] === "number" &&
     isNumberOrNull(value["holding_gold_seconds"]) &&
     isNumberOrNull(value["creep_score_per_minute"]) &&
-    isNumberOrNull(value["usual_creep_score_per_minute"]) &&
     (value["lane_opponent"] === null || isLaneOpponent(value["lane_opponent"]))
   );
 }
@@ -1109,6 +1101,7 @@ const STATE_FIELD_CHECKS: readonly (readonly [string, (value: unknown) => string
   ["buffs", listOf(isBuffTimer)],
   ["inhibitors", listOf(isInhibitorTimer)],
   ["structures", listOf(isLaneStructures)],
+  ["open_nexuses", listOf(isOpenNexus)],
   ["howling_abyss_bases", listOf(isHowlingAbyssBase)],
   ["players", listOf(isPlayerCard)],
   ["numbers_window", oneOrNull(isNumbersWindow)],
