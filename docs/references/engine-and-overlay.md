@@ -4,7 +4,7 @@ title: The engine and the overlay page
 description: How the engine turns the game's answers into the overlay's state, how that state reaches the widgets, how the page is built and tested, and how to run it all against a replay.
 tags: [engine, overlay, architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-02T05:13:14Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T05:29:41Z }
 sources:
   - id: engine
     resource: ../../src/leagueasymode/engine.py
@@ -263,11 +263,13 @@ for each spell (`/cdn/<version>/img/spell/SummonerFlash.png`, 64 by 64 pixels, 7
 yet, of every spell there is, so that the requests name the patch and not the spells this game's
 players have, keeps them in `patch-data/<version>/spell-pictures/`, and serves them from memory at
 `/spell-pictures/<id>.png`.[^spell-pictures] Only a plain file name ending in `.png` is asked for or
-written, and only a PNG of up to 100 kB is kept. After three that do not come the rest wait for the
-next game. A spell the game renamed has the picture of the spell it was, and the Flash an augment
+written, and only a PNG of up to 100 kB is kept. Those on disk show at once and each other as it
+comes. One Data Dragon does not have is passed over; after three requests without any answer the
+rest wait for the next game. A spell the game renamed has the picture of the spell it was, and the Flash an augment
 renames has Flash's. While a picture is not there (a patch's first seconds, no connection, an
 augment's own spell) the letters stand in its place, "F 4:12", and the page asks again after
-three seconds, then twice as long each time, up to a minute.[^spell-pictures-page] An ultimate stays "R".
+three seconds, then twice as long each time, up to a minute, and as at first
+once a new game begins.[^spell-pictures-page] An ultimate stays "R".
 
 # Players' records
 

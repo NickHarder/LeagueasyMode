@@ -4,7 +4,7 @@ import asyncio
 import datetime
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Final, Self
 
@@ -93,7 +93,7 @@ NOT_RUNNING: Final = OverlayState(is_game_running=False)
 
 # Returns the stats of the game's patch, given the game's version (None when unknown).
 type PatchStatsLoader = Callable[[str | None], Awaitable[PatchStats | None]]
-type SpellPicturesLoader = Callable[[PatchStats], Awaitable[Mapping[str, bytes]]]
+type SpellPicturesLoader = Callable[[PatchStats], AsyncIterator[Mapping[str, bytes]]]
 
 logger = logging.getLogger(__name__)
 
@@ -489,8 +489,8 @@ class OverlayEngine:
             load_patch_stats: Returns the stats of the game's patch, for the combat stats; None to
                 go without them.
             intel_pause_seconds: The pause after each question about a player.
-            load_spell_pictures: Returns a patch's pictures of the summoner spells, by the spell's
-                id; None to go without them.
+            load_spell_pictures: Yields a patch's pictures of the summoner spells as they come, by
+                the spell's id; None to go without them.
             intel_retry_seconds: The wait before the client is asked about the players again,
                 when it gave no record of any.
             minimap_layout: Where League draws its minimap, from its settings; None while
@@ -980,15 +980,16 @@ class OverlayEngine:
     async def _load_the_spell_pictures(self, patch_stats: PatchStats) -> None:
         """Load the patch's pictures of the summoner spells, beside those of the last patch.
 
-        A spell whose new picture cannot be had keeps its last one.
+        Each is on hand as soon as it comes. A spell whose new picture cannot be had keeps its last
+        one.
 
         Args:
             patch_stats: The patch.
         """
         if self.load_spell_pictures is None:
             return
-        spell_pictures = await self.load_spell_pictures(patch_stats)
-        self._spell_pictures = {**self._spell_pictures, **spell_pictures}
+        async for spell_pictures in self.load_spell_pictures(patch_stats):
+            self._spell_pictures = {**self._spell_pictures, **spell_pictures}
 
     async def _ask_the_client_until_it_answers(
         self, client: LeagueClient | None, *, has_items: bool

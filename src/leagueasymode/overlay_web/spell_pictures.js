@@ -13,6 +13,10 @@ const LAST_ASK_AGAIN_MILLISECONDS = 60_000;
 const keptPictures = new Map();
 // How often each of them did not come.
 const missedCounts = new Map();
+/** Return whether a picture is there to be drawn. */
+function hasCome(picture) {
+    return picture.complete && picture.naturalWidth > 0;
+}
 /** Return a new picture of a spell, which starts loading at once. */
 function loadingPicture(key, pictureId, spellName) {
     const picture = new Image();
@@ -24,7 +28,10 @@ function loadingPicture(key, pictureId, spellName) {
         const missedCount = missedCounts.get(key) ?? 0;
         missedCounts.set(key, missedCount + 1);
         window.setTimeout(() => {
-            keptPictures.delete(key);
+            // Unless another has taken its place since (`forgetMissedPictures`).
+            if (keptPictures.get(key) === picture) {
+                keptPictures.delete(key);
+            }
         }, Math.min(FIRST_ASK_AGAIN_MILLISECONDS * 2 ** missedCount, LAST_ASK_AGAIN_MILLISECONDS));
     });
     picture.src = `/spell-pictures/${encodeURIComponent(pictureId)}.png`;
@@ -45,5 +52,39 @@ export function spellPictureElement(place, pictureId, spellName) {
     const key = `${place}:${pictureId}`;
     const picture = keptPictures.get(key) ?? loadingPicture(key, pictureId, spellName);
     keptPictures.set(key, picture);
-    return picture.complete && picture.naturalWidth > 0 ? picture : null;
+    return hasCome(picture) ? picture : null;
+}
+/** Return the place of a marked spell's badge: whose row, which spell, and which mark of it. */
+export function badgePlace(card, spell, markIndex) {
+    return `badge:${String(card.enemy_slot)}:${spell}:${String(markIndex)}`;
+}
+/** Return the place of the button that marks a spell: whose row and which spell. */
+export function buttonPlace(card, spell) {
+    return `button:${String(card.enemy_slot)}:${spell}`;
+}
+/**
+ * Ask for the pictures of every spell that may be marked, for its badge and its button, so that
+ * neither shows letters first: the buttons would move as the player aims at one.
+ */
+export function loadTheSpellPictures(enemyCards) {
+    for (const card of enemyCards) {
+        for (const [index, spell] of ["flash", "summoner"].entries()) {
+            const spellToMark = card.marked_spells[index];
+            for (const place of [badgePlace(card, spell, 0), buttonPlace(card, spell)]) {
+                spellPictureElement(place, spellToMark?.picture_id ?? null, spellToMark?.name ?? "");
+            }
+        }
+    }
+}
+/**
+ * Forget the pictures that did not come, once a game is over: the next game asks as the first did,
+ * soon again, for the engine may have them a few seconds into it.
+ */
+export function forgetMissedPictures() {
+    missedCounts.clear();
+    for (const [key, picture] of keptPictures) {
+        if (!hasCome(picture)) {
+            keptPictures.delete(key);
+        }
+    }
 }

@@ -10,11 +10,17 @@ this game's players have. Without a picture the overlay shows the spell's letter
 import asyncio
 import logging
 import re
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Final
 
 from leagueasymode.atomic_write import write_whole
-from leagueasymode.data_dragon import DATA_DRAGON_VERSION_PATTERN, DataDragonClient, PatchStats
+from leagueasymode.data_dragon import (
+    DATA_DRAGON_VERSION_PATTERN,
+    DataDragonClient,
+    DataDragonUnreachableError,
+    PatchStats,
+)
 from leagueasymode.game_state import FLASH_SPELL_ID, SummonerSpell
 
 PICTURES_DIRECTORY_NAME: Final = "spell-pictures"
@@ -24,9 +30,9 @@ PICTURE_FILE_NAME_PATTERN: Final = re.compile(r"[A-Za-z0-9_]{1,80}\.png")
 PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
 # Patch 16.24.1's are 64 by 64 pixels and 7 kB at most.
 LARGEST_PICTURE_BYTES: Final = 100_000
-# After this many that did not come, the rest wait for the next game: without a connection each
-# can take the client's whole time limit.
-MOST_MISSED_PICTURES: Final = 3
+# After this many without any answer, the rest wait for the next game: without a connection each can
+# take the client's whole time limit.
+MOST_UNANSWERED_PICTURES: Final = 3
 
 logger = logging.getLogger(__name__)
 
@@ -101,19 +107,20 @@ class SpellPictureStore:
 
 async def load_spell_pictures(
     client: DataDragonClient | None, store: SpellPictureStore, patch_stats: PatchStats
-) -> dict[str, bytes]:
-    """Return a patch's pictures of the summoner spells: from disk, or fetched and then kept.
+) -> AsyncIterator[dict[str, bytes]]:
+    """Yield a patch's pictures of the summoner spells: those on disk, then each fetched one.
 
-    One that cannot be had is left out and asked for again the next game. One that cannot be kept
-    (the disk is full or cannot be written) is returned all the same.
+    So none waits for another, however slow the network. One that cannot be had is left out and
+    asked for again the next game. One that cannot be kept (the disk is full or cannot be written)
+    is yielded all the same.
 
     Args:
         client: Data Dragon; None when downloads are off.
         store: The pictures on disk.
         patch_stats: The patch, whose files name the pictures.
 
-    Returns:
-        The pictures on hand, by Data Dragon's id of the spell ("SummonerFlash").
+    Yields:
+        Some of the pictures, by Data Dragon's id of the spell ("SummonerFlash").
     """
     version = patch_stats.version
     file_names = {
@@ -128,30 +135,29 @@ async def load_spell_pictures(
             if (picture := store.load(version, file_name)) is not None
         }
     )
+    yield kept_pictures
     if client is None:
-        return kept_pictures
-    fetched_pictures: dict[str, bytes] = {}
-    missed_count = 0
+        return
     missing_file_names = {
         spell_id: file_name
         for spell_id, file_name in file_names.items()
         if spell_id not in kept_pictures
     }
+    unanswered_count = 0
     for missing_spell_id, missing_file_name in missing_file_names.items():
-        if missed_count >= MOST_MISSED_PICTURES:
-            logger.warning("left the other spell pictures of patch %s for the next game", version)
-            break
-        picture = await client.get_bytes(
-            PICTURES_PATH_FORMAT.format(version=version, file_name=missing_file_name)
-        )
-        if picture is None or not _is_a_picture(picture):
-            missed_count += 1
+        try:
+            picture = await client.answer_to(
+                PICTURES_PATH_FORMAT.format(version=version, file_name=missing_file_name)
+            )
+        except DataDragonUnreachableError:
+            unanswered_count += 1
+            if unanswered_count >= MOST_UNANSWERED_PICTURES:
+                logger.warning("left the spell pictures of patch %s for the next game", version)
+                return
             continue
-        fetched_pictures[missing_spell_id] = picture
-        await _keep(store, version, missing_file_name, picture)
-    if fetched_pictures:
-        logger.info("fetched %d spell pictures of patch %s", len(fetched_pictures), version)
-    return {**kept_pictures, **fetched_pictures}
+        if picture is not None and _is_a_picture(picture):
+            yield {missing_spell_id: picture}
+            await _keep(store, version, missing_file_name, picture)
 
 
 async def _keep(store: SpellPictureStore, version: str, file_name: str, picture: bytes) -> None:

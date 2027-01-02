@@ -11,7 +11,7 @@
  * never the keyboard.
  */
 import { TAKES_CLICKS_CLASS } from "./roast_card.js";
-import { spellPictureElement } from "./spell_pictures.js";
+import { buttonPlace, spellPictureElement } from "./spell_pictures.js";
 import type { PlayerCard } from "./state.js";
 
 export type MarkedSpell = "flash" | "summoner" | "ultimate";
@@ -95,7 +95,7 @@ export function markButtonsElement(card: PlayerCard): HTMLElement | null {
       button.dataset["enemySlot"] = String(enemySlot);
       button.dataset["spell"] = spell;
       button.append(
-        spellPictureElement(`button:${String(enemySlot)}:${spell}`, pictureId, spellName) ?? label,
+        spellPictureElement(buttonPlace(card, spell), pictureId, spellName) ?? label,
       );
       button.title = `${card.champion_name} used ${spellName}`;
       showAnswerOn(button);

@@ -9,7 +9,7 @@ import os
 import signal
 import sys
 from collections import Counter
-from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -970,15 +970,12 @@ def _spell_pictures_loader(
         settings: Whether to download, from where, and where patches are kept.
 
     Returns:
-        A function returning the pictures of a patch, by the spell's id.
+        A function yielding the pictures of a patch as they come, by the spell's id.
     """
     store = SpellPictureStore(settings.patch_data_directory or default_patch_data_directory())
     client = _data_dragon_client(session, settings)
 
-    async def load(patch_stats: PatchStats) -> Mapping[str, bytes]:
-        return await load_spell_pictures(client, store, patch_stats)
-
-    return load
+    return lambda patch_stats: load_spell_pictures(client, store, patch_stats)
 
 
 def _data_dragon_client(

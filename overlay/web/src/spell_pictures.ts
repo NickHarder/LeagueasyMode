@@ -3,6 +3,9 @@
  * They stand where letters would: an F would name a key, and Flash is on whichever its owner likes.
  */
 
+import type { MarkedSpell } from "./marking.js";
+import type { PlayerCard } from "./state.js";
+
 const PICTURE_CLASS = "spell-picture";
 // How long until a picture that did not come is asked for again: in a patch's first game the engine
 // is still fetching them while the page is open. Twice as long each time, up to a minute, for without
@@ -16,6 +19,11 @@ const keptPictures = new Map<string, HTMLImageElement>();
 // How often each of them did not come.
 const missedCounts = new Map<string, number>();
 
+/** Return whether a picture is there to be drawn. */
+function hasCome(picture: HTMLImageElement): boolean {
+  return picture.complete && picture.naturalWidth > 0;
+}
+
 /** Return a new picture of a spell, which starts loading at once. */
 function loadingPicture(key: string, pictureId: string, spellName: string): HTMLImageElement {
   const picture = new Image();
@@ -28,7 +36,10 @@ function loadingPicture(key: string, pictureId: string, spellName: string): HTML
     missedCounts.set(key, missedCount + 1);
     window.setTimeout(
       () => {
-        keptPictures.delete(key);
+        // Unless another has taken its place since (`forgetMissedPictures`).
+        if (keptPictures.get(key) === picture) {
+          keptPictures.delete(key);
+        }
       },
       Math.min(FIRST_ASK_AGAIN_MILLISECONDS * 2 ** missedCount, LAST_ASK_AGAIN_MILLISECONDS),
     );
@@ -56,5 +67,43 @@ export function spellPictureElement(
   const key = `${place}:${pictureId}`;
   const picture = keptPictures.get(key) ?? loadingPicture(key, pictureId, spellName);
   keptPictures.set(key, picture);
-  return picture.complete && picture.naturalWidth > 0 ? picture : null;
+  return hasCome(picture) ? picture : null;
+}
+
+/** Return the place of a marked spell's badge: whose row, which spell, and which mark of it. */
+export function badgePlace(card: PlayerCard, spell: MarkedSpell, markIndex: number): string {
+  return `badge:${String(card.enemy_slot)}:${spell}:${String(markIndex)}`;
+}
+
+/** Return the place of the button that marks a spell: whose row and which spell. */
+export function buttonPlace(card: PlayerCard, spell: MarkedSpell): string {
+  return `button:${String(card.enemy_slot)}:${spell}`;
+}
+
+/**
+ * Ask for the pictures of every spell that may be marked, for its badge and its button, so that
+ * neither shows letters first: the buttons would move as the player aims at one.
+ */
+export function loadTheSpellPictures(enemyCards: readonly PlayerCard[]): void {
+  for (const card of enemyCards) {
+    for (const [index, spell] of (["flash", "summoner"] as const).entries()) {
+      const spellToMark = card.marked_spells[index];
+      for (const place of [badgePlace(card, spell, 0), buttonPlace(card, spell)]) {
+        spellPictureElement(place, spellToMark?.picture_id ?? null, spellToMark?.name ?? "");
+      }
+    }
+  }
+}
+
+/**
+ * Forget the pictures that did not come, once a game is over: the next game asks as the first did,
+ * soon again, for the engine may have them a few seconds into it.
+ */
+export function forgetMissedPictures(): void {
+  missedCounts.clear();
+  for (const [key, picture] of keptPictures) {
+    if (!hasCome(picture)) {
+      keptPictures.delete(key);
+    }
+  }
 }

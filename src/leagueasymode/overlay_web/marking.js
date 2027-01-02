@@ -11,7 +11,7 @@
  * never the keyboard.
  */
 import { TAKES_CLICKS_CLASS } from "./roast_card.js";
-import { spellPictureElement } from "./spell_pictures.js";
+import { buttonPlace, spellPictureElement } from "./spell_pictures.js";
 const MARKS_PATH = "/marks";
 const REQUEST_HEADER = "X-LeagueasyMode-Request";
 const MARK_REQUEST_VALUE = "mark";
@@ -77,7 +77,7 @@ export function markButtonsElement(card) {
         button.className = BUTTON_CLASS;
         button.dataset["enemySlot"] = String(enemySlot);
         button.dataset["spell"] = spell;
-        button.append(spellPictureElement(`button:${String(enemySlot)}:${spell}`, pictureId, spellName) ?? label);
+        button.append(spellPictureElement(buttonPlace(card, spell), pictureId, spellName) ?? label);
         button.title = `${card.champion_name} used ${spellName}`;
         showAnswerOn(button);
         return button;

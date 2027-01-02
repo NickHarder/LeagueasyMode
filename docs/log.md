@@ -11,6 +11,24 @@ skill has the format.
   pictures come from Riot's Data Dragon with the rest of the patch, once a patch, and the letters
   stand until they are there. The buttons of "Click to mark spells" show them too. An ultimate stays
   an R: each champion's picture is their own, and no one would know 170 of them at a glance.
+  Two readers then looked for faults. Fixed since: the pictures on disk waited for the missing ones
+  to be fetched, up to 45 seconds on a network that does not answer, and now each shows as it comes;
+  three spells whose pictures Data Dragon lacks would have kept the others away the whole patch; and
+  after a game without pictures the next one showed letters for its first minute.
+- The owner asked what else their games say that is worth showing, "for example if I lose most games
+  after 40 mins there should be something that says to push to end at 35 mins". Their 92 games of
+  ARAM: Mayhem (76 with a timeline) and 5,570 other players' results were searched, about 1,640
+  comparisons in all, and each finding was then recomputed by a second reader who tried to refute
+  it. There is no minute after which they start to lose, so no such reminder. Nothing held for
+  champions, classes, summoner spells, augments, team make-up, time of day or the game after a loss
+  either, so nothing is shown on those. Two things held, drawn for the owner and not built. One:
+  with three or more players more alive and ten seconds or more until the next enemy is back (2.9
+  times a game), a building fell or the game ended within 30 seconds 100 of 153 times in won games
+  and 22 of 70 in lost ones, and still at the same place and the same turrets standing (29 points,
+  15 to 46). Two: all 151 nexus turrets and 65 of 66 nexuses fell while that side's inhibitor was
+  down (the other 1.5 seconds after, which is within the timeline's rounding), and no nexus turret
+  came back. Riot refuses apps that "dictate player decisions", so either would name the fact and
+  give no order. Augment win rates may not be shown at all.
 
 ## 2027-01-01
 

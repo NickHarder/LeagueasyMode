@@ -1,5 +1,6 @@
 """The pictures of the summoner spells: fetched once a patch, kept, and served to the overlay."""
 
+import asyncio
 import json
 import re
 from collections.abc import AsyncIterator, Mapping
@@ -10,6 +11,7 @@ from typing import Final
 
 import aiohttp
 import pytest
+from aiohttp import web
 from pydantic import JsonValue
 
 from data_dragon_fixtures import (
@@ -28,7 +30,7 @@ from leagueasymode.game_state import SummonerSpell
 from leagueasymode.overlay_server import create_overlay_application
 from leagueasymode.spell_pictures import (
     LARGEST_PICTURE_BYTES,
-    MOST_MISSED_PICTURES,
+    MOST_UNANSWERED_PICTURES,
     SpellPictureStore,
     load_spell_pictures,
     picture_id_of,
@@ -42,6 +44,16 @@ SPELL_IDS: Final = sorted(json.loads(FIXTURE_FILES.summoners)["data"])
 def file_names_under(directory: Path) -> set[str]:
     """The names of every file kept under a directory."""
     return {path.name for path in directory.rglob("*")}
+
+
+async def every_picture(
+    client: DataDragonClient | None, store: SpellPictureStore, patch_stats: PatchStats
+) -> dict[str, bytes]:
+    """All the pictures that come, once no more do."""
+    pictures: dict[str, bytes] = {}
+    async for some_pictures in load_spell_pictures(client, store, patch_stats):
+        pictures.update(some_pictures)
+    return pictures
 
 
 @asynccontextmanager
@@ -79,9 +91,9 @@ async def test_the_pictures_are_fetched_once_a_patch_and_then_read_from_disk(
     requested_paths: list[str] = []
     store = SpellPictureStore(tmp_path)
     async with picture_client(requested_paths) as client:
-        first = await load_spell_pictures(client, store, fixture_patch_stats())
+        first = await every_picture(client, store, fixture_patch_stats())
         paths_after_the_first = list(requested_paths)
-        second = await load_spell_pictures(client, store, fixture_patch_stats())
+        second = await every_picture(client, store, fixture_patch_stats())
     assert sorted(first) == SPELL_IDS
     assert first["SummonerFlash"] == SPELL_PICTURE
     # One request a picture, and each names only the patch and the spell: every spell there is, so
@@ -100,37 +112,63 @@ async def test_a_picture_that_did_not_come_is_asked_for_again_the_next_game(
     all_but_flash = {f"{spell_id}.png": SPELL_PICTURE for spell_id in SPELL_IDS}
     del all_but_flash["SummonerFlash.png"]
     async with picture_client([], all_but_flash) as client:
-        without_flash = await load_spell_pictures(client, store, fixture_patch_stats())
+        without_flash = await every_picture(client, store, fixture_patch_stats())
     # One that is missing costs that one alone.
     assert sorted(without_flash) == [name for name in SPELL_IDS if name != "SummonerFlash"]
     requested_paths: list[str] = []
     async with picture_client(requested_paths) as later_client:
-        assert (
-            sorted(await load_spell_pictures(later_client, store, fixture_patch_stats()))
-            == SPELL_IDS
-        )
+        assert sorted(await every_picture(later_client, store, fixture_patch_stats())) == SPELL_IDS
     assert requested_paths == [FLASH_PATH]
 
 
-async def test_after_a_few_that_do_not_come_the_rest_wait_for_the_next_game(
-    tmp_path: Path,
-) -> None:
+async def test_pictures_data_dragon_does_not_have_stop_none_of_the_others(tmp_path: Path) -> None:
+    # A patch may list spells before their pictures are there, and the first ones in the file would
+    # stand in Flash's way the whole patch long.
+    first_ids = list(json.loads(FIXTURE_FILES.summoners)["data"])[:MOST_UNANSWERED_PICTURES]
+    there = {f"{name}.png": SPELL_PICTURE for name in SPELL_IDS if name not in first_ids}
+    async with picture_client([], there) as client:
+        pictures = await every_picture(client, SpellPictureStore(tmp_path), fixture_patch_stats())
+    assert sorted(pictures) == [name for name in SPELL_IDS if name not in first_ids]
+
+
+async def test_after_a_few_unanswered_the_rest_wait_for_the_next_game(tmp_path: Path) -> None:
     # Without a connection each could take its 15 seconds.
     requested_paths: list[str] = []
-    async with picture_client(requested_paths, {}) as client:
-        assert (
-            await load_spell_pictures(client, SpellPictureStore(tmp_path), fixture_patch_stats())
-            == {}
-        )
-    assert len(requested_paths) == MOST_MISSED_PICTURES
+
+    async def hang_up(request: web.Request) -> web.Response:
+        requested_paths.append(request.path)
+        assert request.transport is not None
+        request.transport.abort()
+        return web.Response()
+
+    application = web.Application()
+    application.router.add_get("/{path:.*}", hang_up)
+    async with serve(application) as base_url, aiohttp.ClientSession() as session:
+        client = DataDragonClient(session, base_url, tls_context=None)
+        store = SpellPictureStore(tmp_path)
+        assert await every_picture(client, store, fixture_patch_stats()) == {}
+    # By picture: the HTTP library itself asks once more when a connection is dropped.
+    assert len(set(requested_paths)) == MOST_UNANSWERED_PICTURES
+
+
+async def test_the_pictures_on_disk_do_not_wait_for_the_missing_ones(tmp_path: Path) -> None:
+    store = SpellPictureStore(tmp_path)
+    store.save("16.19.1", "SummonerFlash.png", SPELL_PICTURE)
+    requested_paths: list[str] = []
+    async with picture_client(requested_paths) as client:
+        pictures = load_spell_pictures(client, store, fixture_patch_stats())
+        # The first come before anything is asked for, and each other as soon as it is there.
+        assert await anext(pictures) == {"SummonerFlash": SPELL_PICTURE}
+        assert requested_paths == []
+        assert [len(more) async for more in pictures] == [1] * (len(SPELL_IDS) - 1)
 
 
 async def test_with_downloads_off_only_the_pictures_on_disk_are_used(tmp_path: Path) -> None:
     store = SpellPictureStore(tmp_path)
-    assert await load_spell_pictures(None, store, fixture_patch_stats()) == {}
+    assert await every_picture(None, store, fixture_patch_stats()) == {}
     async with picture_client([]) as client:
-        await load_spell_pictures(client, store, fixture_patch_stats())
-    assert sorted(await load_spell_pictures(None, store, fixture_patch_stats())) == SPELL_IDS
+        await every_picture(client, store, fixture_patch_stats())
+    assert sorted(await every_picture(None, store, fixture_patch_stats())) == SPELL_IDS
 
 
 @pytest.mark.parametrize(
@@ -148,15 +186,13 @@ async def test_what_is_no_picture_is_neither_kept_nor_shown(
     store = SpellPictureStore(tmp_path)
     pictures = {f"{spell_id}.png": SPELL_PICTURE for spell_id in SPELL_IDS}
     async with picture_client([], {**pictures, "SummonerFlash.png": not_a_picture}) as client:
-        assert "SummonerFlash" not in await load_spell_pictures(
-            client, store, fixture_patch_stats()
-        )
+        assert "SummonerFlash" not in await every_picture(client, store, fixture_patch_stats())
     assert "SummonerFlash.png" not in file_names_under(tmp_path)
     # Nor is one that was damaged on disk, which is fetched again.
     store.save("16.19.1", "SummonerFlash.png", not_a_picture)
     requested_paths: list[str] = []
     async with picture_client(requested_paths) as later_client:
-        mended = await load_spell_pictures(later_client, store, fixture_patch_stats())
+        mended = await every_picture(later_client, store, fixture_patch_stats())
     assert (requested_paths, mended["SummonerFlash"]) == ([FLASH_PATH], SPELL_PICTURE)
 
 
@@ -169,7 +205,7 @@ async def test_a_name_that_is_not_a_pictures_never_names_a_file_or_an_address(
     stats = stats_naming_pictures({"SummonerFlash": file_name})
     requested_paths: list[str] = []
     async with picture_client(requested_paths) as client:
-        pictures = await load_spell_pictures(client, SpellPictureStore(tmp_path / "data"), stats)
+        pictures = await every_picture(client, SpellPictureStore(tmp_path / "data"), stats)
     assert "SummonerFlash" not in pictures
     assert len(requested_paths) == len(SPELL_IDS) - 1
     assert "escaped.png" not in file_names_under(tmp_path)
@@ -181,16 +217,14 @@ async def test_pictures_that_cannot_be_kept_on_disk_are_still_shown(tmp_path: Pa
     in_the_way = tmp_path / "a-file"
     in_the_way.write_bytes(b"")
     async with picture_client([]) as client:
-        pictures = await load_spell_pictures(
-            client, SpellPictureStore(in_the_way), fixture_patch_stats()
-        )
+        pictures = await every_picture(client, SpellPictureStore(in_the_way), fixture_patch_stats())
     assert sorted(pictures) == SPELL_IDS
 
 
 async def test_the_pictures_lie_beside_the_patchs_other_files(tmp_path: Path) -> None:
     # A patch directory that holds only pictures is no patch: its stats are still fetched.
     async with picture_client([]) as client:
-        await load_spell_pictures(client, SpellPictureStore(tmp_path), fixture_patch_stats())
+        await every_picture(client, SpellPictureStore(tmp_path), fixture_patch_stats())
     assert (tmp_path / "16.19.1" / "spell-pictures" / "SummonerFlash.png").is_file()
     assert PatchStatsStore(tmp_path).load("16.19.1") is None
 
@@ -234,10 +268,10 @@ async def engine_in_a_game(
     async def patch_stats(_game_version: str | None) -> PatchStats:
         return fixture_patch_stats()
 
-    async def pictures(_patch_stats: PatchStats) -> Mapping[str, bytes]:
+    async def pictures(_patch_stats: PatchStats) -> AsyncIterator[Mapping[str, bytes]]:
         if isinstance(load_pictures, Exception):
             raise load_pictures
-        return load_pictures
+        yield load_pictures
 
     async with aiohttp.ClientSession() as session:
         engine = OverlayEngine(
@@ -262,6 +296,38 @@ async def test_the_overlay_is_served_the_pictures_on_hand_and_no_others() -> Non
         for other in ("SummonerDot.png", "..%2Foverlay.css", "SummonerFlash", "%2e%2e%2fstate.js"):
             async with session.get(f"{overlay_url}/spell-pictures/{other}") as response:
                 assert response.status == 404, other
+
+
+async def test_a_picture_is_served_while_others_are_still_on_their_way() -> None:
+    the_others_came = asyncio.Event()
+
+    async def patch_stats(_game_version: str | None) -> PatchStats:
+        return fixture_patch_stats()
+
+    async def pictures(_patch_stats: PatchStats) -> AsyncIterator[Mapping[str, bytes]]:
+        yield {"SummonerFlash": SPELL_PICTURE}
+        await the_others_came.wait()
+        yield {"SummonerDot": SPELL_PICTURE}
+
+    async with aiohttp.ClientSession() as session:
+        engine = OverlayEngine(
+            GameThatAnswers(session),
+            poll_interval_seconds=1,
+            load_patch_stats=patch_stats,
+            load_spell_pictures=pictures,
+        )
+        await engine._take_one_answer()
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if engine.spell_picture("SummonerFlash") is not None:
+                break
+        assert engine.spell_picture("SummonerFlash") == SPELL_PICTURE
+        assert engine.spell_picture("SummonerDot") is None
+        the_others_came.set()
+        assert engine._game_data_task is not None
+        await engine._game_data_task
+        assert engine.spell_picture("SummonerFlash") == SPELL_PICTURE
+        assert engine.spell_picture("SummonerDot") == SPELL_PICTURE
 
 
 async def test_an_error_in_the_pictures_costs_them_alone() -> None:

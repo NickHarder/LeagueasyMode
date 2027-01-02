@@ -3,7 +3,7 @@
 If you are picking this work up, human or model: read this file top to bottom first. The `handoff` skill
 refreshes it; it describes the current state.
 
-Last updated: 2027-01-02, on `claude/exciting-wozniak-a1u8l8`, on top of `52d3eb6`. The whole-project review
+Last updated: 2027-01-02, on `claude/exciting-wozniak-a1u8l8`, on top of `194951d`. The whole-project review
 and the work on it were merged into `main` on 2026-12-22 (`eeb66cb`, build 270). The second round
 followed that day (`5578086`, pull request 129, build 274, which the owner has installed): "Open with League",
 older missed games asked for by number, what ARAM: Mayhem's recordings showed to be wrong, and the
@@ -11,9 +11,10 @@ gold, experience and position estimates repaired on the sound games. On 2026-12-
 to have the fights and the win chance trained instead of guessed (`ef42a36`, pull request 130, build
 276). The same day the owner asked for the app to train them itself after each game, and approved
 it (`acdaa3c`, pull request 131, build 278). On 2027-01-01 six faults in how the game's answers
-are read were fixed, reviewed and merged (`c0915e3`, pull request 132, build 280, installed). Since
-then, on the branch and waiting for the owner's word to merge: what shows off the Rift, and the
-post-game window there, as the owner chose from mock-ups (`docs/log.md`, 2027-01-01).
+are read were fixed, reviewed and merged (`c0915e3`, pull request 132, build 280, installed). On
+2027-01-02 the owner asked for marked spells to show League's own pictures and for that to be merged
+with what shows off the Rift and the post-game window there, which they had chosen from mock-ups
+(`docs/log.md`, 2027-01-01 and 01-02).
 
 ## Where things stand
 
@@ -25,7 +26,7 @@ League's game is not running. Phases 0 to 11 are built. The review of 2026-12-22
 
 | Area | State | Proof |
 |---|---|---|
-| Gate | Green: lint, 2559 tests (223 more in Chromium, run 2027-01-02), secrets; about 3 minutes | `make gate` (run 2027-01-02); `uv run pytest -m browser` |
+| Gate | Green: lint, 2588 tests (237 more in Chromium, run 2027-01-02), secrets; about 3 minutes | `make gate` (run 2027-01-02); `uv run pytest -m browser` |
 | CI and builds | 12 jobs in `ci.yml`, the dependency audit counted as one, none may fail; green on the branch, the two macOS jobs included. The dependencies are audited weekly too. Each green `main` publishes `build-<n>`, a tag runs every check first | `.github/workflows/`; run it on a branch with `workflow_dispatch` |
 | Real game data | 48 games in the recordings repository, the newest of 2026-12-27 (a Practice Tool game; the newest real one is of 2026-11-15): 38 ARAM: Mayhem, 2 Swiftplay, 2 Draft Pick and 3 Ranked (one of each remade), 3 Practice Tool; and 46 fetched games beside them. All sound since 2026-12-22, when the owner sent them again: 46 had been damaged by an anonymizer fixed that day. Every number measured on them before then rests on a tenth of the samples | `uv run leagueasymode doctor <folder>` |
 | Repairing them | `uv run leagueasymode resend` on the owner's Mac lists the games, `--confirm` makes each copy again from its raw recording and replaces it. Run by the owner on 2026-12-22: 47 of 47 replaced | `tests/test_resend.py`; `docs/references/recordings.md` |
@@ -108,6 +109,10 @@ In `AGENTS.md`, this project's own included: every session reads that file.
    worse than always naming one half (38% against 44%)?
 15. **A win chance for ARAM: Mayhem**, trained on its own games and behind "Show experimental
     estimates" as the Rift's is: offered on 2026-12-27 and not answered.
+16. **Two additions to the boxes off the Rift**, drawn on 2027-01-02 and not built: the next building
+    to hit beside "Alive 5 v 2" when three or more ahead for ten seconds or more, and the two nexus
+    turrets beside an inhibitor's time, "Nexus open" once both are gone. What their games say for
+    each, and what else was looked for and not found: `docs/log.md`, 2027-01-02.
 
 ## Where everything is
 

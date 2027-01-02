@@ -38,6 +38,15 @@ ONE_MORE_QUESTION: Final = """() => new Promise((resolve) => {
 })"""
 
 
+# Every picture is a request of its own, as in a browser that does not reuse the one it has.
+NO_PICTURE_IS_REUSED: Final = """() => {
+    const source = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+    let count = 0;
+    Object.defineProperty(HTMLImageElement.prototype, 'src', {
+        ...source, set(address) { source.set.call(this, `${address}?${++count}`); }});
+}"""
+
+
 async def stand_in_for_the_pictures(page: Page, pictures: Mapping[str, bytes] | None) -> list[str]:
     """Have the page's questions for pictures answered with these, every one when none are named.
 
@@ -46,7 +55,7 @@ async def stand_in_for_the_pictures(page: Page, pictures: Mapping[str, bytes] | 
     asked_names: list[str] = []
 
     async def answer(route: Route) -> None:
-        name = route.request.url.rsplit("/", 1)[1]
+        name = route.request.url.rsplit("/", 1)[1].partition("?")[0]
         asked_names.append(name)
         picture = SPELL_PICTURE if pictures is None else pictures.get(name)
         if picture is None:
@@ -137,6 +146,27 @@ async def test_a_picture_that_never_comes_is_asked_for_less_and_less(tmp_path: P
         assert gaps == pytest.approx([3, 6, 12, 24, 48, 60, 60], abs=2)
 
 
+async def test_a_game_without_pictures_does_not_slow_the_next_one(tmp_path: Path) -> None:
+    # The page stays open from game to game. The second game's pictures come a few seconds into it.
+    pictures: dict[str, bytes] = {}
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        await stand_in_for_the_pictures(page, pictures)
+        await page.clock.install(time=0)
+        for _ in range(120):
+            await page.clock.run_for(1000)
+            await push_state(page, aram_with_marks())
+            await page.evaluate(ONE_MORE_QUESTION)
+        await push_state(page, OverlayState(is_game_running=False))
+        await push_state(page, aram_with_marks())
+        await page.evaluate(ONE_MORE_QUESTION)
+        pictures["SummonerFlash.png"] = SPELL_PICTURE
+        for _ in range(5):
+            await page.clock.run_for(1000)
+            await push_state(page, aram_with_marks())
+            await page.evaluate(ONE_MORE_QUESTION)
+        assert (await badges(page))[0] == ["Flash", "2:41"]
+
+
 async def test_a_picture_stays_the_same_one_while_its_row_is_drawn_again(tmp_path: Path) -> None:
     # The rows are drawn anew four times a second. A new picture each time could blink, for a
     # browser may take a moment to draw one even when it has it.
@@ -194,6 +224,23 @@ async def test_the_buttons_that_mark_a_spell_show_its_picture(tmp_path: Path) ->
         async with page.expect_request("**/marks") as marked:
             await buttons.nth(1).locator(".spell-picture").dispatch_event("pointerdown")
         assert (await marked.value).post_data_json == {"enemy_slot": 3, "spell": "summoner"}
+
+
+async def test_the_buttons_never_show_words_first_and_then_move(tmp_path: Path) -> None:
+    async with open_pushed_page(tmp_path, 1280, 720) as (page, _engine):
+        await stand_in_for_the_pictures(page, None)
+        await page.evaluate(NO_PICTURE_IS_REUSED)
+        state = aram_state_with_dead().model_copy(
+            update={"preferences": OverlayPreferences(click_to_mark=True)}
+        )
+        await push_state(page, state)
+        await page.wait_for_load_state("networkidle")
+        texts_at_once = await page.evaluate("""() => {
+            window.leagueasymodeSetDetailsHeld(true);
+            const buttons = document.querySelectorAll('.mark-button');
+            return [...buttons].map((button) => button.textContent);
+        }""")
+        assert set(texts_at_once) == {"", "R"}
 
 
 async def test_on_the_rift_a_marked_spell_shows_its_picture_too(tmp_path: Path) -> None:

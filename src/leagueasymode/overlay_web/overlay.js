@@ -18,7 +18,7 @@ import { listenForMarks, markButtonsElement, reportClickRegions } from "./markin
 import { formatTheirDamage, leadCount, modeRecordElements, numberedRowElement, overviewName, returnCount, } from "./off_rift.js";
 import { updateRoastCard } from "./roast_card.js";
 import { speak } from "./speech.js";
-import { spellPictureElement } from "./spell_pictures.js";
+import { badgePlace, forgetMissedPictures, loadTheSpellPictures, spellPictureElement, } from "./spell_pictures.js";
 const EVENTS_PATH = "/events";
 // The stream's event that says the engine is there while it has no new state to send.
 const SIGN_OF_LIFE_EVENT = "alive";
@@ -770,18 +770,6 @@ function cooldownsElement(card, runningCooldowns, gameTimeSeconds) {
     }));
     return element;
 }
-/** Return the place of a badge, by which its picture is kept: whose row, which spell, which mark of it. */
-function badgePlace(card, spell, markIndex) {
-    return `badge:${String(card.enemy_slot)}:${spell}:${String(markIndex)}`;
-}
-/** Ask for the pictures of every spell that may be marked, so that a mark has its picture at once. */
-function loadTheSpellPictures(enemyCards) {
-    for (const card of enemyCards) {
-        const [flash, summonerSpell] = card.marked_spells;
-        spellPictureElement(badgePlace(card, "flash", 0), flash?.picture_id ?? null, flash?.name ?? "");
-        spellPictureElement(badgePlace(card, "summoner", 0), summonerSpell?.picture_id ?? null, summonerSpell?.name ?? "");
-    }
-}
 /**
  * Return an enemy's own line on the Rift: role, champion and R, level, item gold, the death timer
  * and, beneath, the marked spells.
@@ -1100,6 +1088,7 @@ function renderEnemyStrip(nowMilliseconds) {
     if (received === null || !received.state.is_game_running || gameTimeSeconds === null) {
         strip.hidden = true;
         strip.replaceChildren();
+        forgetMissedPictures();
         return;
     }
     const areEstimatesShown = received.state.preferences.show_enemy_estimates;
