@@ -7,11 +7,11 @@ seconds or more until the next of theirs is back, or where there is "Time for" i
 five seconds before both teams are even by the respawns known then.
 
 You stayed too long when the box said that the time was up while you were alive, which it says only
-after a lead of the first kind, they then came
-back, and within twenty seconds you were dead and your team had lost more players than it killed,
-with no building of theirs fallen for it. Where you stood nobody can tell, for no answer of the
-game says it, so a death that had another reason counts too. By this rule it happened 32 times in
-the owner's 76 games of ARAM: Mayhem in Riot's match history, in 27 of them.
+after a lead of the first kind, they then came back, and within twenty seconds you were dead and
+your team had lost more players than it killed, with no building of theirs fallen for it. Where you
+stood nobody can tell, for no answer of the game says it, so a death that had another reason counts
+too. By this rule it happened 32 times in the owner's 76 games of ARAM: Mayhem in Riot's match
+history, in 27 of them.
 
 On the Howling Abyss only, whose buildings fall in one order.
 """
@@ -36,6 +36,9 @@ from leagueasymode.inference.structure_names import (
     read_turret_name,
 )
 from leagueasymode.overlay_state import HowlingAbyssBase
+
+# The feed's last entry, as the nexus falls or a team gives up.
+GAME_END_EVENT: Final = "GameEnd"
 
 # The box's own numbers, in `big_lead.ts` and `off_rift.ts`; what each is from is said there.
 BIG_LEAD: Final = 3
@@ -201,10 +204,15 @@ def big_leads(follower: DeathFollower) -> list[BigLead] | None:
         The leads; None for a game that has none to tell: on any other map, when spectating, and
         when a death or a building's fall may have been missed.
     """
-    snapshot = follower.last_snapshot()
+    last_snapshot = follower.last_snapshot()
     downtimes_by_player = follower.every_downtime()
-    if snapshot is None or downtimes_by_player is None or not howling_abyss_bases(snapshot):
+    if (
+        last_snapshot is None
+        or downtimes_by_player is None
+        or not howling_abyss_bases(last_snapshot)
+    ):
         return None
+    snapshot = _snapshot_at(last_snapshot, game_end_seconds_of(last_snapshot))
     your_key = next(
         (player_key(player) for player in snapshot.players if snapshot.is_active_player(player)),
         None,
@@ -219,6 +227,27 @@ def big_leads(follower: DeathFollower) -> list[BigLead] | None:
             stretches_by_lead, openings_seconds[1:]
         )
     ]
+
+
+def game_end_seconds_of(snapshot: GameSnapshot) -> float:
+    """Return when the game was over.
+
+    Its clock runs on over the victory screen, up to eight seconds in the recorded games.
+
+    Args:
+        snapshot: The game's last answer, whose feed holds the whole game.
+
+    Returns:
+        When the feed says that it ended; the answer's own time where it does not.
+    """
+    return next(
+        (
+            event.event_time_seconds
+            for event in reversed(snapshot.event_list.events)
+            if event.event_name == GAME_END_EVENT
+        ),
+        snapshot.game_data.game_time_seconds,
+    )
 
 
 def _stretches(

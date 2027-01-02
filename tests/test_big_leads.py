@@ -10,6 +10,7 @@ from pydantic import JsonValue
 
 from game_payloads import (
     DEFAULT_PLAYERS,
+    game_end_event,
     game_start_event,
     inhibitor_killed_event,
     turret_killed_event,
@@ -339,6 +340,27 @@ def test_a_lead_the_game_ends_in_says_so() -> None:
     assert short_past.is_until_the_end
     (long_past,) = leads_in(THREE_DOWN, end_seconds=63.0)
     assert not long_past.is_until_the_end
+
+
+@pytest.mark.parametrize(("ended_at", "is_until_the_end"), [(61.5, True), (62.5, False)])
+def test_the_game_is_over_when_the_feed_says_so_and_not_on_the_victory_screen(
+    ended_at: float, is_until_the_end: bool
+) -> None:
+    # Time was up at 0:47. The game goes on answering for some seconds after its end.
+    (lead,) = leads_in(THREE_DOWN, game_end_event(ended_at), end_seconds=ended_at + 7.5)
+    assert lead.is_until_the_end is is_until_the_end
+
+
+@pytest.mark.parametrize(("ended_at", "is_until_the_end"), [(72.0, True), (73.0, False)])
+def test_what_you_lost_while_down_ends_with_the_game_too(
+    ended_at: float, is_until_the_end: bool
+) -> None:
+    # You would be back at 1:12.5, which passes on the victory screen.
+    (lead,) = leads_in(
+        {**THREE_DOWN, **FIVE_FALL}, game_end_event(ended_at), end_seconds=ended_at + 7.5
+    )
+    assert lead.overstay is not None
+    assert lead.overstay.is_until_the_end is is_until_the_end
 
 
 def test_an_overstay_the_game_ends_in_says_so() -> None:

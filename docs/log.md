@@ -27,13 +27,17 @@ skill has the format.
   once more.
 - Four readers looked for faults in both, and four more tried to refute what they found. Fixed
   since: a lead that the last game ended in made the next one open with "Alive 5 v 5 Time's up", for
-  six seconds or for minutes; "Time's up" went on for up to 19 seconds when someone died or came back
-  under it; "Time for nexus turrets" went on for the second turret, and came seconds before the
+  six seconds or for minutes; "Time's up" went on for up to 19 seconds when someone died or came
+  back under it; "Time for nexus turrets" went on for the second turret, and came seconds before the
   inhibitor was back, which closes them; the card left out the leads that only "Time for" named, 35
-  of 275, and ended a lead at your death where the box kept it; and right after the update it counted
-  the games before without the oldest. Left as it is: a lead shorter than two answers of the game can
-  be told though the box never showed it; no recorded game has one that was called staying too long,
-  and asking for more would lose a true one.
+  of 275, and ended a lead at your death where the box kept it; and right after the update it
+  counted the games before without the oldest. Two more readers went over the repairs and found that
+  the lead which won a game could be told as "nothing fell", because League's clock runs on for up
+  to eight seconds over the victory screen: the card now ends the game where the feed does. Left as
+  it is: the card can tell a lead that the box had no time to show. That is one shorter than two
+  answers of the game (no recorded game has one that was called staying too long, and asking for
+  more would lose a true one), or two against none with the first of them back within three seconds,
+  seen once in 38 games.
 
 - Two additions to the boxes off the Rift, in ARAM and its Mayhem. The owner was shown both as
   drawings from their own games, with what the entry below says for each, and answered "Build both,

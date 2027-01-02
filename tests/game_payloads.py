@@ -55,6 +55,10 @@ def game_start_event() -> dict[str, JsonValue]:
     return {"EventID": 0, "EventName": "GameStart", "EventTime": 0.0}
 
 
+def game_end_event(event_time: float) -> dict[str, JsonValue]:
+    return {"EventID": 999, "EventName": "GameEnd", "EventTime": event_time, "Result": "Win"}
+
+
 def dragon_kill_event(
     event_id: int, event_time: float, killer_name: str, dragon_type: str = "Fire"
 ) -> dict[str, JsonValue]:

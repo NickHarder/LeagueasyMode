@@ -12,6 +12,7 @@ from game_payloads import (
     all_game_data,
     champion_kill_event,
     dragon_kill_event,
+    game_end_event,
     inhibitor_killed_event,
     turret_killed_event,
 )
@@ -174,7 +175,10 @@ def lead_summaries(
     winning_team_id: int | None,
     has_surrendered: bool = False,
 ) -> list[SummaryLead]:
-    """The big leads of an invented game in which their outer turret falls at 0:30."""
+    """The big leads of an invented game in which their outer turret falls at 0:30.
+
+    It answers for six seconds more after its end, as real ones do on the victory screen.
+    """
     writer = RecordingWriter(tmp_path / "game.jsonl")
     writer.write_started(
         started_at=datetime.datetime(2026, 11, 6, tzinfo=datetime.UTC),
@@ -182,7 +186,9 @@ def lead_summaries(
         poll_interval_seconds=0.5,
     )
     fall = turret_killed_event(900, 30.0, "Turret_TChaos_L1_P3_353_0", "Garen Main")
-    answers = answers_until(end_seconds, downtimes, other_events=[fall])
+    answers = answers_until(
+        end_seconds + 6.0, downtimes, other_events=[fall, game_end_event(end_seconds)]
+    )
     for number, answer in enumerate(answers):
         writer.write_snapshot(received_at_seconds=number / 2, payload=answer)
     writer.write_client_resource(

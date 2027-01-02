@@ -24,7 +24,7 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict
 
 from leagueasymode.game_state import GameEvent, GameSnapshot
-from leagueasymode.inference.big_leads import BigLead, Overstay
+from leagueasymode.inference.big_leads import BigLead, Overstay, game_end_seconds_of
 from leagueasymode.inference.gold import CHAMPION_KILL_EVENT, OTHER_TEAM, TURRET_KILLED_EVENT
 from leagueasymode.inference.howling_abyss import NextBuilding
 from leagueasymode.inference.objectives import (
@@ -271,7 +271,7 @@ def _summary_leads(game: RecordedGame, leads: Sequence[BigLead]) -> list[Summary
     """
     has_won = ally_result(game)
     has_nexus_fallen = has_a_nexus_fallen(game)
-    end_seconds = game.minute_snapshots[-1].game_data.game_time_seconds
+    end_seconds = game_end_seconds_of(game.minute_snapshots[-1])
     return [
         _summary_lead(
             lead,
