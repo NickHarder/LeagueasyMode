@@ -675,8 +675,8 @@ class OverlayPreferences(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     # The chances, the contests, `show_minimap` and `minimap_roamers_only` draw something only while
-    # the experimental estimates show; `show_minimap` also keeps the enemy strip above League's
-    # minimap, whether there is something to draw or not.
+    # the experimental estimates show; on the Rift `show_minimap` also keeps the enemy strip above
+    # League's minimap, whether there is something to draw or not.
     show_win_chance: bool = True
     show_fight_chance: bool = True
     show_contests: bool = True

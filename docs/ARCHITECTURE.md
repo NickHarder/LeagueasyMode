@@ -4,7 +4,7 @@ title: Architecture
 description: How LeagueasyMode is built, from League's local APIs through the Python engine to the overlay drawn over the game, with its trust boundaries, failure behavior, deviations from the plan, and each capability traced to a use case, an audit finding and a key metric.
 tags: [architecture]
 status: draft
-generated: { by: claude-code/cloud, at: 2027-01-02T19:08:25Z }
+generated: { by: claude-code/cloud, at: 2027-01-02T20:39:24Z }
 ---
 
 # Architecture
@@ -47,7 +47,9 @@ Since the owner's first real games the design leans hard toward restraint. At a 
 shows what is about to matter: a monster around its spawn, who is alive beside a lead, what of a base
 stands open, the buffs' and inhibitors' times, the spells marked and, in the first minutes, where
 their jungler goes. The details, the Tab overview and the spell buttons show only while Tab or
-Option is held, and only then does the window take a click. Off Summoner's Rift, the Rift's timers,
+Option is held (the setting for it can keep all but the overview up). During a game the window takes
+a click on the spell buttons alone, and on a widget while the player moves them; after one, on the
+roast card. Off Summoner's Rift, the Rift's timers,
 roles and models are left out. These came from the owner's own words, not the plan, and the
 deviation register records them.
 

@@ -419,7 +419,10 @@ body[data-engine="away"] :is(.strip, .callouts, .enemy-strip, .you-panel, .overv
   font-weight: 500;
 }
 
+/* The camps and the wards wrap before they make the strip wider than its side of the window: on one
+   line each, they reached under the callouts in the middle of a small one. */
 .camp-timers {
+  max-width: 32vw;
   color: var(--widget-muted);
   font-size: 10px;
   font-weight: 500;

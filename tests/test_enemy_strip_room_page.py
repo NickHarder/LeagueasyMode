@@ -230,7 +230,8 @@ async def test_off_the_rift_a_strip_kept_low_keeps_its_details_too(tmp_path: Pat
             "enemy-numbers": 5,
             "enemy-next-item": 5,
         }
-        assert (await strip_box(page))[3] <= OWNERS_HEIGHT + 0.5
+        # Down at the edge, and not kept above League's minimap as on the Rift.
+        assert (await strip_box(page))[3] == pytest.approx(OWNERS_HEIGHT, abs=0.5)
 
 
 def with_enemies(state: OverlayState, enemies: list[PlayerCard]) -> OverlayState:

@@ -89,8 +89,8 @@ const DESCRIPTIONS = {
     ],
 };
 // The switches of what shows only with the experimental estimates on. Without them each would draw
-// nothing, so they are left out until then; what each was set to is kept. The enemy strip stays above
-// League's minimap as before, unless the minimap layer was turned off.
+// nothing, so they are left out until then; what each was set to is kept. On the Rift the enemy
+// strip stays above League's minimap as before, unless the minimap layer was turned off.
 const EXPERIMENTAL_NAMES = new Set([
     "show_win_chance",
     "show_fight_chance",

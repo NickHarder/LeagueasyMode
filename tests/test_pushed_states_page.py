@@ -532,15 +532,18 @@ async def test_a_widget_dropped_at_the_bottom_edge_of_a_large_window_stays_there
         assert kept_box == pytest.approx(dropped_box, abs=1)
 
 
+@pytest.mark.parametrize("is_wide_font", [False, True])
 @pytest.mark.parametrize(
     ("width", "height", "callouts_scale"),
     [(1024, 768, 1.0), (1280, 720, 1.0), (1280, 720, 1.6), (1512, 982, 1.0)],
 )
 async def test_the_longest_callouts_stay_clear_of_the_overview_and_are_shown_whole(
-    tmp_path: Path, width: int, height: int, callouts_scale: float
+    tmp_path: Path, width: int, height: int, callouts_scale: float, *, is_wide_font: bool
 ) -> None:
     # In any font: in Inter the longest callout ran over the overview in a 1024-point window, and
-    # in a 1280-point one for a player who made the callouts bigger.
+    # in a 1280-point one for a player who made the callouts bigger. On 2027-01-02 the computer that
+    # checks each change, with a wider font than most, showed two more: the list of camps made the
+    # enemy strip so wide in a 1024-point window that the callouts ran under it.
     busiest = worst_case_state()
     state = busiest.model_copy(
         update={
@@ -552,16 +555,23 @@ async def test_the_longest_callouts_stay_clear_of_the_overview_and_are_shown_who
         }
     )
     async with open_pushed_page(tmp_path, width, height) as (page, _engine):
+        if is_wide_font:
+            await draw_in_a_wide_font(page)
+        # Without the callouts' entrance, which moves them down by 4 points as they come.
+        await page.emulate_media(reduced_motion="reduce")
         await hold_details(page, is_held=True)
         await push_state(page, state)
         callouts = page.locator("#callouts .callout")
         await expect(callouts).to_have_text([LONGEST_CALLOUT_TEXT] * 4)
         boxes = await widget_boxes(page)
         callouts_left, _top, callouts_right, callouts_bottom = boxes["callouts"]
-        assert callouts_left > boxes["overview"][2]
+        _left, overview_top, overview_right, _bottom = boxes["overview"]
+        # Wholly above it, as in the 1512-point window, they may be as wide as their text
+        # (`test_the_callouts_keep_their_width_while_the_overview_is_wholly_below_them`).
+        assert callouts_left > overview_right or callouts_bottom <= overview_top
         # Centered as ever, and clear of the enemy strip on the other side.
         assert callouts_left + callouts_right == pytest.approx(width, abs=1)
-        enemy_strip_left, enemy_strip_top, _right, _bottom = boxes["enemy-strip"]
+        enemy_strip_left, enemy_strip_top, *_right_and_bottom = boxes["enemy-strip"]
         assert callouts_right < enemy_strip_left or callouts_bottom < enemy_strip_top
         # No letter of a callout is cut off or runs out of it.
         overflows = await callouts.evaluate_all(
