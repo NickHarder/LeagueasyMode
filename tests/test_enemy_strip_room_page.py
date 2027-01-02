@@ -212,9 +212,24 @@ async def test_off_the_rift_a_strip_kept_low_keeps_its_details_too(tmp_path: Pat
         in_aram = everyday_state(preferences=detailed, layout=moved_strip(0.6)).model_copy(
             update={"is_summoners_rift": False, "dragon": None}
         )
-        await push_state(page, in_aram)
-        # Every enemy's clue there, where nobody is a jungler.
-        assert await page.evaluate(LINE_COUNTS) == {"gold-lead": 1, "enemy-seen": 5}
+        # The lines were clues to each enemy's place until 2027-01-02, which the engine has never
+        # made there; these are the two that it does make.
+        enemies = [
+            card.model_copy(
+                update={
+                    "last_clue": None,
+                    "combat_stats": busiest_enemy_card(slot, 900.0).combat_stats,
+                    "next_item": busiest_enemy_card(slot, 900.0).next_item,
+                }
+            )
+            for slot, card in enumerate(enemies_of(in_aram))
+        ]
+        await push_state(page, with_enemies(in_aram, enemies))
+        assert await page.evaluate(LINE_COUNTS) == {
+            "gold-lead": 1,
+            "enemy-numbers": 5,
+            "enemy-next-item": 5,
+        }
         assert (await strip_box(page))[3] <= OWNERS_HEIGHT + 0.5
 
 

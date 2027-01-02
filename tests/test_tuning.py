@@ -138,6 +138,18 @@ def test_a_file_written_before_the_suggestions_went_keeps_its_edits(tmp_path: Pa
     assert changed_values(tuning) == ["callouts.shown_seconds", earlier_default_place]
 
 
+def test_a_retired_part_left_empty_costs_the_file_none_of_its_edits(tmp_path: Path) -> None:
+    # As an owner leaves it who deletes their edits in it and not its braces. Any other unknown
+    # part is a misspelling, empty or not.
+    tuning_path = tmp_path / "tuning.json"
+    tuning_path.write_text('{"suggestions": {}, "callouts": {"shown_seconds": 12}}')
+    tuning, problem = load_tuning(tuning_path)
+    assert problem is None
+    assert changed_values(tuning) == ["callouts.shown_seconds"]
+    tuning_path.write_text('{"sugestions": {}, "callouts": {"shown_seconds": 12}}')
+    assert load_tuning(tuning_path) == (Tuning(), "sugestions: extra_forbidden")
+
+
 def test_what_was_edited_in_a_file_of_an_earlier_version_still_counts(tmp_path: Path) -> None:
     file_content = json.loads(WHOLE_FILE_OF_AN_EARLIER_VERSION.read_text())
     file_content["callouts"]["shown_seconds"] = 12.0

@@ -39,7 +39,8 @@ skill has the format.
   times too much, so that one Ryze could turn "half physical, half magic" into "63% of their damage is
   magic"; the Alive box came up for under a second at your return from the dead, or before 14:00 with
   nothing open; the test that the unproven estimates stay hidden passed with three of them on screen,
-  because it waited until the replay was over. And the documents, the help page and the settings page
+  because it waited until the replay was over; a tuning file whose retired "suggestions" part was left
+  empty lost every other edit in it. And the documents, the help page and the settings page
   said some of it wrong: what shows without the key, which callouts still reach anyone, which of the
   estimates have a switch, and that DR-03 scores the chance the overlay showed, which it does not.
 - The count off the Rift says how long a lead lasts, and the post-game window says what the big

@@ -114,6 +114,10 @@ RETIRED_NAMES: Final = NAMES_FROM_BEFORE_THE_REPAIRS | {
     "you.gold_per_magic_resist",
     "you.gold_per_health",
 }
+# The parts that held nothing else, which are gone with them.
+RETIRED_PARTS: Final = frozenset(
+    value_place.partition(".")[0] for value_place in RETIRED_NAMES
+) - frozenset(Tuning.model_fields)
 # What the published versions that had the first of those names wrote for values whose default is
 # another now. In a file with one of them they are that version's, not the owner's: 2.55 times as
 # wide a band was right for the experience estimated then, not for today's.
@@ -239,7 +243,8 @@ def _without_values(file_content: JsonValue, value_places: tuple[str, ...]) -> J
         value_places: The values to leave out, as `part.name`.
 
     Returns:
-        The rest, without a part all of whose values are left out: it may be gone as well.
+        The rest, without a part all of whose values are left out, for it may be gone as well, and
+        without one that is gone and was left empty.
     """
     if not isinstance(file_content, dict):
         return file_content
@@ -256,7 +261,7 @@ def _without_values(file_content: JsonValue, value_places: tuple[str, ...]) -> J
     return {
         part_name: kept_part
         for part_name, kept_part in kept_content.items()
-        if kept_part or not file_content[part_name]
+        if kept_part or (not file_content[part_name] and part_name not in RETIRED_PARTS)
     }
 
 

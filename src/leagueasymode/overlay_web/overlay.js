@@ -79,10 +79,8 @@ const SHOWN_CAMP_COUNT = 4;
 const SHOWN_WARD_COUNT = 3;
 // An enemy's likely place is shown once they have been unseen this long.
 const LOCATION_SHOWN_AFTER_SECONDS = 10;
-// An enemy's latest clue to their place is shown for this long after it, off the Rift.
-const CLUE_SHOWN_SECONDS = 120;
-// On it only their jungler's, and for this long: in recorded games they were still on that side 95
-// times in 100 ten seconds after, 80 after twenty and 61 after forty.
+// The latest clue to their jungler's place is shown for this long after it: in recorded games they
+// were still on that side 95 times in 100 ten seconds after, 80 after twenty and 61 after forty.
 const JUNGLER_CLUE_SHOWN_SECONDS = 20;
 // What a clue of theirs is worth showing for: a monster or a turret just taken. That they were in
 // base or in their jungle a moment ago says nothing of where they are.
@@ -581,10 +579,10 @@ export function formatNextItem(estimate) {
     }
     return parts.join(" \u00b7 ");
 }
-/** Return an enemy's latest clue to their place, "at Dragon 0:12 ago", or null once it is old. */
-export function formatLastClue(clue, gameTimeSeconds, shownSeconds) {
+/** Return the latest clue to an enemy's place, "at Dragon 0:12 ago", or null once it is old. */
+export function formatLastClue(clue, gameTimeSeconds) {
     const ageSeconds = gameTimeSeconds - clue.game_time_seconds;
-    if (ageSeconds > shownSeconds) {
+    if (ageSeconds > JUNGLER_CLUE_SHOWN_SECONDS) {
         return null;
     }
     return `${clue.place} ${formatCountdown(ageSeconds)} ago`;
@@ -796,7 +794,7 @@ function enemyNumbersElement(card) {
 function junglerClueText(card, gameTimeSeconds) {
     const clue = card.last_clue;
     const isShown = clue !== null && !card.is_dead && card.role === "JUNGLE" && JUNGLER_CLUE_KINDS.has(clue.kind);
-    return isShown ? formatLastClue(clue, gameTimeSeconds, JUNGLER_CLUE_SHOWN_SECONDS) : null;
+    return isShown ? formatLastClue(clue, gameTimeSeconds) : null;
 }
 /** Return an enemy's name as their row has it, a friend on the other team starred. */
 function enemyNameElement(card) {
@@ -939,11 +937,7 @@ function enemyRowElement(card, gameTimeSeconds, cooldowns, junglePaths, hasMarkB
         locationElement.textContent = locationText;
         row.append(locationElement);
     }
-    const lastClueText = isOnTheRift
-        ? junglerClueText(card, gameTimeSeconds)
-        : card.last_clue === null || card.is_dead
-            ? null
-            : formatLastClue(card.last_clue, gameTimeSeconds, CLUE_SHOWN_SECONDS);
+    const lastClueText = junglerClueText(card, gameTimeSeconds);
     if (lastClueText !== null) {
         const clueElement = document.createElement("span");
         clueElement.className = "enemy-seen";

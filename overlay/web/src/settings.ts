@@ -118,8 +118,9 @@ const DESCRIPTIONS: Readonly<Record<PreferenceName, readonly [string, string]>> 
     "Marks only the enemy jungler, and laners likely away from their lane, on the minimap layer; a laner holding their wave is left off. Off unless turned on.",
   ],
 };
-// The switches of what shows only with the experimental estimates on. Without them each would change
-// nothing, so they are left out until then; what each was set to is kept.
+// The switches of what shows only with the experimental estimates on. Without them each would draw
+// nothing, so they are left out until then; what each was set to is kept. The enemy strip stays above
+// League's minimap as before, unless the minimap layer was turned off.
 const EXPERIMENTAL_NAMES: ReadonlySet<PreferenceName> = new Set<PreferenceName>([
   "show_win_chance",
   "show_fight_chance",
